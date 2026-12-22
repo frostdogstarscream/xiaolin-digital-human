@@ -2,9 +2,10 @@
 plus isolated Peizong cognitive Mode-B fallback using Peizong's dedicated knowledge base & Bellona TTS.
 """
 import asyncio
+from collections import Counter
+from fay_audio import FayAudioInbox
 import audioop
 import base64
-from collections import deque
 import configparser
 import inspect
 import io
@@ -18,7 +19,7 @@ import uuid
 import wave
 import aiohttp
 import websockets
-from wake_gate import rms_from_db
+from wake_gate import PcmTail, rms_from_db
 
 ROOT = Path(__file__).resolve().parents[2]
 FAY_HTTP = os.environ.get('XIAOLIN_FAY_URL', 'http://127.0.0.1:5000').rstrip('/')
@@ -483,7 +484,7 @@ class FayVoiceBuffer:
         self.sustain_rms = int(self.onset_rms * 0.64)
 
     def reset(self):
-        self.preroll = deque(maxlen=4)
+        self.preroll = PcmTail(400)
         self.parts = []
         self.active = False
         self.onset_streak = 0
@@ -498,16 +499,15 @@ class FayVoiceBuffer:
         rms = audioop.rms(pcm, 2)
         if not self.active:
             if rms >= self.onset_rms:
-                self.onset_streak += 1
+                self.onset_streak += len(pcm) // 2
             else:
                 self.onset_streak = 0
                 self.preroll.append(pcm)
                 return False, None
             self.preroll.append(pcm)
-            if self.onset_streak >= 3:
+            if self.onset_streak >= 4800:  # 300 ms at 16 kHz
                 self.active = True
-                self.parts = list(self.preroll)
-                self.preroll.clear()
+                self.parts = [self.preroll.take()]
                 self.seconds = sum(len(p) for p in self.parts) / 32000.0
                 self.speech = self.seconds
                 self.silence = 0.0
@@ -630,7 +630,8 @@ class FayTurnRunner:
         self.ws_task = None
         self.ws_connected = False
         self.active_turn_id = None
-        self.audio_queue = asyncio.Queue(maxsize=64)
+        self.inbox = None
+        self.audio_metrics = Counter()
         self.running = False
 
     def start(self):
@@ -646,13 +647,6 @@ class FayTurnRunner:
             await asyncio.gather(self.ws_task, return_exceptions=True)
             self.ws_task = None
         self.ws_connected = False
-
-    def _drain_queue(self):
-        while not self.audio_queue.empty():
-            try:
-                self.audio_queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
 
     async def _ws_loop(self):
         while self.running:
@@ -672,21 +666,8 @@ class FayTurnRunner:
                         data = payload.get('Data') or {}
                         if data.get('Key') != 'audio':
                             continue
-                        if not self.active_turn_id:
-                            continue
-                        item = {
-                            'turn_id': self.active_turn_id,
-                            'value': str(data.get('Value') or ''),
-                            'http_value': str(data.get('HttpValue') or ''),
-                            'text': str(data.get('Text') or ''),
-                            'action': data.get('Action'),
-                            'is_first': bool(data.get('IsFirst')),
-                            'is_end': bool(data.get('IsEnd')),
-                        }
-                        try:
-                            self.audio_queue.put_nowait(item)
-                        except asyncio.QueueFull:
-                            pass
+                        if self.inbox and self.active_turn_id == self.inbox.turn_id:
+                            self.inbox.accept(data)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -722,12 +703,28 @@ class FayTurnRunner:
         session.playback_active = True
         await session.emit('response_started', response_id=response_id)
 
+        def expired():
+            return (turn.get('cancelled') or session.turn is not turn
+                    or (turn.get('_revoked') and not session.gateway.router.current(turn)))
+
         try:
-            kb_res = await session.gateway.router.search('knowledge', text, session.user, turn, avatar_id='peizong')
-            mem_res = await session.gateway.router.search('memory', text, session.user, turn, avatar_id='peizong')
-            if turn.get('cancelled') or session.turn is not turn:
+            # A read-only adapter can be injected by the private Peizong lab only.
+            reader = getattr(session, 'peizong_reader', None)
+            start = time.monotonic()
+            if reader is not None:
+                kb_res = await reader.lookup(session,turn,text)
+                mem_res = dict(status='disabled',matches=[])
+            else:
+                kb_res = await session.gateway.router.search('knowledge', text, session.user, turn, avatar_id='peizong')
+                if expired():
+                    return
+                mem_res = await session.gateway.router.search('memory', text, session.user, turn, avatar_id='peizong')
+            searched = time.monotonic()
+            if expired():
                 return
             await session.emit('capability_result', turn_id=turn['id'], result=dict(coordinated=True, knowledge=kb_res, memory=mem_res))
+            if expired():
+                return
             cfg = _read_bailian_tts_config()
             api_key = cfg.get('api_key')
             if not api_key:
@@ -742,6 +739,8 @@ class FayTurnRunner:
             sys_prompt += f'\n{env_ctx}\n请使用自然亲切、口语化的中文回复（120字以内，无Markdown）。'
             if context_blocks:
                 sys_prompt += '\n【范晓晴劳模创新示例馆知识库检索结果（请严格据此事实回答）】\n' + '\n'.join(context_blocks)
+            if turn.get('_revoked') and any(r.get('message') for r in (kb_res,mem_res)):
+                sys_prompt += '\n资料或记忆检索不完整，缺少证据时请说明无法核实。'
 
             url = 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions'
             headers = {'Authorization': 'Bearer ' + api_key, 'Content-Type': 'application/json'}
@@ -752,25 +751,43 @@ class FayTurnRunner:
                     {'role': 'user', 'content': text},
                 ],
             }
-            reply = ''
-            async with self.http.post(url, json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=25)) as resp:
-                if resp.status != 200:
-                    raise RuntimeError(f'Peizong Mode B HTTP {resp.status}')
-                payload = await resp.json()
-                reply = strip_control_tags((((payload.get('choices') or [{}])[0]).get('message') or {}).get('content') or '').strip()
+            reply = reader.answer(text,kb_res) if reader is not None else ''
+            if reader is not None:
+                body['messages'][0]['content'] += '用简短中文直接回答所问。资料无法证实的细节请说明无法核实，不猜测。'
+            if not reply:
+                async with self.http.post(url, json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=25)) as resp:
+                    if resp.status != 200:
+                        raise RuntimeError(f'Peizong Mode B HTTP {resp.status}')
+                    payload = await resp.json()
+                    reply = strip_control_tags((((payload.get('choices') or [{}])[0]).get('message') or {}).get('content') or '').strip()
             if not reply:
                 reply = '您好，这个问题我暂时没有检索到足够明确的资料。'
-            if turn.get('cancelled') or session.turn is not turn:
+            if expired():
                 return
             job['text'] = reply
             await session.emit('assistant_text', response_id=response_id, text=reply)
 
-            pcm = await synthesize_fallback_pcm16k(reply, voice='Bellona')
+            if reader is None:
+                pcm = await synthesize_fallback_pcm16k(reply, voice='Bellona')
+            else:
+                generated = time.monotonic()
+                pcm, hit = await reader.audio(reply, kb_res, synthesize_fallback_pcm16k)
+                if expired():
+                    return
+                await session.emit('m31_timing',route=kb_res.get('route'),audio_cache=hit,
+                    kb_ms=round((searched-start)*1000,2),llm_ms=round((generated-searched)*1000,2),
+                    tts_ms=round((time.monotonic()-generated)*1000,2))
+                if not pcm:
+                    raise RuntimeError('Missing test speech')
+            if expired():
+                return
             if pcm and not turn.get('cancelled') and session.turn is turn:
                 if session.gateway.settings.enabled('gestures'):
                     g = 'welcome-wave' if turn.get('wake_first') else infer_gesture_from_text(reply, avatar_id='peizong')
                     session.plan_gesture(g)
                 await session.emit('subtitle_cue', response_id=response_id, start=0.0, duration=len(pcm) / 32000.0, text=reply)
+                if expired():
+                    return
                 job['first_pcm_at'] = time.monotonic()
                 job['audio_bytes'] = len(pcm)
                 step = 3200
@@ -803,10 +820,14 @@ class FayTurnRunner:
                 session.clear_local()
                 await session.report_error('peizong_mode_b', '范总认知模式未完成：' + str(err)[:180], exc=err, turn_id=turn['id'])
         finally:
+            if turn.get('_revoked') and session.turn is turn and expired():
+                session.playback_active = False
+                job['cancelled'] = True
             if self.active_turn_id == turn['id']:
                 self.active_turn_id = None
-            session.idle.set()
-            session.wake_activity = time.monotonic()
+            if session.turn is turn:
+                session.idle.set()
+                session.wake_activity = time.monotonic()
 
     async def run_turn(self, session, turn, text):
         """Execute one Mode B turn (routed to Fay :5000 for Xiaolin or isolated KB+Bellona for Peizong)."""
@@ -814,7 +835,10 @@ class FayTurnRunner:
             await self.run_peizong_turn(session, turn, text)
             return
         self.start()
-        self._drain_queue()
+        context = session.actions.context(turn['epoch'])
+        if self.inbox:
+            self.inbox.close()
+        inbox = self.inbox = FayAudioInbox(turn['id'], context, self.audio_metrics)
         self.active_turn_id = turn['id']
         turn_id = turn['id']
         response_id = 'fay_' + uuid.uuid4().hex
@@ -843,7 +867,6 @@ class FayTurnRunner:
         await session.emit('response_started', response_id=response_id)
 
         chat_done = asyncio.Event()
-        seen_end_signal = False
         reply_parts = []
         audio_started = False
         gesture_planned = False
@@ -888,7 +911,7 @@ class FayTurnRunner:
                     'user': FAY_USER,
                     'stream': True,
                     'messages': [{'role': 'user', 'content': text}],
-                    'avatar_context': session.actions.context(turn['epoch']),
+                    'avatar_context': context,
                 }
                 async with self.http.post(
                     f'{FAY_HTTP}/v1/chat/completions',
@@ -926,24 +949,21 @@ class FayTurnRunner:
                 chat_done.set()
 
         async def pump_fay_ws():
-            nonlocal seen_end_signal
             idle_after_chat = 0.0
             while not turn.get('cancelled') and session.turn is turn:
                 try:
-                    item = await asyncio.wait_for(self.audio_queue.get(), timeout=0.35)
+                    item = await asyncio.wait_for(inbox.get(), timeout=0.35)
                 except asyncio.TimeoutError:
                     if chat_done.is_set():
                         idle_after_chat += 0.35
-                        if seen_end_signal and idle_after_chat >= 0.4:
-                            break
-                        if not audio_started and idle_after_chat >= 4.0:
-                            break
-                        if audio_started and idle_after_chat >= 5.0:
+                        if idle_after_chat >= (5.0 if audio_started else 4.0):
+                            if inbox.pending or (audio_started and inbox.last is not None):
+                                raise RuntimeError('Fay audio sequence gap')
+                            self.audio_metrics['missing_end' if audio_started else 'fallback'] += 1
                             break
                     continue
-
-                if item.get('turn_id') != turn_id:
-                    continue
+                if item is None:
+                    break
                 idle_after_chat = 0.0
                 audio_url = ''
                 http_val = item.get('http_value') or ''
@@ -956,25 +976,27 @@ class FayTurnRunner:
                 elif val.startswith('http'):
                     audio_url = val
 
-                if audio_url:
-                    try:
-                        async with self.http.get(audio_url, timeout=aiohttp.ClientTimeout(total=15)) as ar:
-                            if ar.status == 200:
-                                raw_audio = await ar.read()
-                                pcm16k = await asyncio.to_thread(decode_audio_to_pcm16k, raw_audio, audio_url)
-                                await pump_pcm_bytes(pcm16k, action_obj=item.get('action'), text_hint=item.get('text', ''))
-                    except Exception:
-                        pass
-                if item.get('is_end'):
-                    seen_end_signal = True
-                    if chat_done.is_set():
-                        break
+                if not audio_url:
+                    raise RuntimeError('Missing Fay audio location')
+                try:
+                    async with self.http.get(audio_url, timeout=aiohttp.ClientTimeout(total=15)) as ar:
+                        if ar.status != 200:
+                            raise RuntimeError('Fay audio HTTP failure')
+                        raw_audio = await ar.read()
+                    pcm16k = await asyncio.to_thread(decode_audio_to_pcm16k, raw_audio, audio_url)
+                    if not pcm16k:
+                        raise RuntimeError('Empty Fay audio')
+                except Exception:
+                    self.audio_metrics['download_or_decode_error'] += 1
+                    if audio_started:
+                        raise RuntimeError('Interrupted Fay audio stream') from None
+                    break  # synthesize once from the completed SSE response
+                await pump_pcm_bytes(pcm16k, action_obj=item.get('action'), text_hint=item.get('text', ''))
 
         sse_task = asyncio.create_task(fetch_sse())
         ws_task = asyncio.create_task(pump_fay_ws())
         try:
-            await sse_task
-            await ws_task
+            await asyncio.gather(sse_task, ws_task)
             if turn.get('cancelled') or session.turn is not turn:
                 return
             reply_text = (job['text'] or ''.join(reply_parts)).strip()
@@ -1014,7 +1036,13 @@ class FayTurnRunner:
                 session.clear_local()
                 await session.report_error('fay_agent', 'Fay 认知模式调用失败：' + str(err)[:180], exc=err, turn_id=turn_id)
         finally:
-            if self.active_turn_id == turn_id:
+            inbox.close()
+            for task in (sse_task,ws_task):
+                task.cancel()
+            await asyncio.gather(sse_task,ws_task,return_exceptions=True)
+            if self.inbox is inbox:
+                self.inbox = None
                 self.active_turn_id = None
-            session.idle.set()
-            session.wake_activity = time.monotonic()
+            if session.turn is turn:
+                session.idle.set()
+                session.wake_activity = time.monotonic()

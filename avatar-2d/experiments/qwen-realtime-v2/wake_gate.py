@@ -1,5 +1,4 @@
 """PCM utterance segmentation and customizable wake-prefix matching; no model/tool side effects."""
-from collections import deque
 import array
 import functools
 import io
@@ -118,6 +117,26 @@ def wav_bytes(pcm):
         audio.setnchannels(1);audio.setsampwidth(2);audio.setframerate(16000);audio.writeframes(pcm)
     return output.getvalue()
 
+class PcmTail:
+    """Keep the most recent mono 16 kHz PCM16 samples, independent of packet size."""
+    def __init__(self, milliseconds):
+        self.limit = milliseconds * 32
+        self.data = bytearray()
+
+    def append(self, pcm):
+        self.data.extend(pcm)
+        if len(self.data) > self.limit:
+            del self.data[:-self.limit]
+
+    def take(self):
+        data = bytes(self.data)
+        self.clear()
+        return data
+
+    def clear(self):
+        self.data.clear()
+
+
 class WakeBuffer:
     def __init__(self,silence_ms=900,vad_threshold=0.65,listen_db_threshold=-40):
         self.configure(silence_ms,vad_threshold,listen_db_threshold)
@@ -127,7 +146,7 @@ class WakeBuffer:
         base_limit=round(0.004+max(0.0,float(vad_threshold)-0.35)*0.022,5)
         self.rms_limit=max(base_limit,rms_from_db(listen_db_threshold)/32768.0)
     def reset(self):
-        self.preroll=deque(maxlen=3);self.parts=[];self.seconds=0.;self.silence=0.;self.speech=0.
+        self.preroll=PcmTail(300);self.parts=[];self.seconds=0.;self.silence=0.;self.speech=0.
     def feed(self,pcm):
         samples=array.array('h');samples.frombytes(pcm)
         if sys.byteorder!='little':samples.byteswap()
@@ -136,12 +155,12 @@ class WakeBuffer:
         speaking=rms>=self.rms_limit
         if not self.parts:
             if not speaking:self.preroll.append(pcm);return None
-            self.parts=list(self.preroll);self.preroll.clear();self.parts.append(pcm)
+            self.parts=[self.preroll.take(),pcm]
             self.seconds=sum(len(part) for part in self.parts)/32000;self.speech=duration;return None
         self.parts.append(pcm);self.seconds+=duration
         if speaking:self.silence=0.;self.speech+=duration
         else:self.silence+=duration
         if self.seconds>=12 or self.silence+1e-6>=self.silence_limit:
-            result=b''.join(self.parts) if self.speech>=.2 else None
+            result=b''.join(self.parts) if self.speech+1e-6>=.2 else None
             self.reset();return result
         return None

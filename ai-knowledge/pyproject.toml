@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-knowledge"
+version = "0.3.0"
+description = "Offline-capable knowledge and memory SDK"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+postgres = ["asyncpg>=0.30,<1"]
+search = ["asyncpg>=0.30,<1", "onnxruntime==1.21.1", "tokenizers==0.21.4", "numpy==1.26.4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.data-files]
+"share/ai-knowledge/migrations" = ["migrations/002_postgres.sql", "migrations/002b_membership.sql", "migrations/003_search.sql"]

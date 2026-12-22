@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小霖 · 展厅管理</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#102e42;font:15px/1.65 system-ui,"Microsoft Yahei",sans-serif}header{background:#112f45;color:white;padding:26px 5vw}main{max-width:960px;margin:32px auto;padding:0 18px}
+section{background:white;border:1px solid #dce5eb;padding:22px;border-radius:14px;margin-bottom:18px}
+h1,h2{font-weight:600;margin:0 0 15px;font-size:21px}h1{margin:0;font-size:24px}small{color:#637987}
+input,select,textarea,button{font:inherit;padding:8px 12px;border:1px solid #c4d2de;border-radius:7px;margin:5px;max-width:95%}button{background:#146d72;color:white;cursor:pointer;border:0}button.secondary{color:#22495f;background:#e8f1f5}button:hover{filter:brightness(.94)}
+input[type=password],textarea{width:95%}#msg{color:#9b4213}details{padding:12px 0;border-top:1px solid #dae6eb}li{margin:6px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#exit{float:right}
+</style>
+<header><button class="secondary" hidden id="exit">退出管理</button><h1>小霖 · 展厅管理</h1></header>
+<main>
+<section id="login"><h2>管理员验证</h2>
+<form id="auth"><input id="key" type="password" autocomplete="off" required placeholder="输入管理密钥"><button>进入后台</button></form>
+<small>管理凭据只保留在当前页面内存中，刷新后需要重新验证。</small></section>
+<p role="status" id="msg"></p>
+<div id="console" hidden>
+<section><h2>展示配置</h2>
+<label>实时模型<select id="model"><option value="qwen-audio-3.1-realtime-flash">千问 Flash</option><option value="doubao-seeduplex-3.0">豆包 Seeduplex 3.0 · 仅麦克风</option></select></label>
+<label>唤醒词<input id="wake_word"></label><p>
+<label><input type="checkbox" id="knowledge_enabled">业务知识</label>
+<label><input type="checkbox" id="gestures_enabled">自动动作</label>
+<label><input type="checkbox" id="barge_in_enabled">语音插话</label></p>
+<button id="save">保存配置</button><button class="secondary" id="reload">刷新</button>
+<button class="secondary" id="handoff">释放展示窗口</button>
+<p><small>更换模型后请重新唤醒。展厅模式关闭个人记忆、Fay 认知切换与业务工具写入。</small></p></section>
+<section><h2>小霖独立知识库 · M3.1</h2><div id="count"></div>
+<ul id="docs"></ul>
+<form id="add"><input id="title" placeholder="资料标题" maxlength="120" required><br>
+<textarea rows="4" id="body" required maxlength="4000" placeholder="填写已审核的业务资料，最长 4000 字"></textarea><br><button>发布资料</button></form>
+<form id="search"><input id="query" maxlength="500" required placeholder="输入检索问题"><button class="secondary">试查</button></form><pre id="hits"></pre></section>
+<section><h2>对话记录</h2><button id="logs">查看最近记录</button><button id="export" class="secondary">导出记录</button><div id="records"></div></section>
+</div></main>
+<script>
+const el=id=>document.getElementById(id);
+let token='';
+function signout(){token=''; location.reload();}
+el('exit').onclick=signout;
+async function api(path,method='GET',data){
+ const r=await fetch('/api/'+path,{method,cache:'no-store',headers:{'X-Xiaolin-Admin':token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
+ if(!r.ok)throw Error(r.status===403?'管理员验证失败':r.status===409?'请先结束当前对话':'操作未完成，请检查服务状态或参数');
+ if(path==='logs/export')return r.blob();
+ return r.json();
+}
+function task(f){return async e=>{e.preventDefault();el('msg').textContent='正在处理…';try{await f();el('msg').textContent='操作完成';}catch(err){el('msg').textContent=err.message;}}}
+async function list(){
+ const r=await api('capabilities');
+ el('count').textContent='已发布 '+r.count+' 条资料'+(r.count>500?'，仅显示最近 500 条':'');
+ el('docs').replaceChildren();el('hits').textContent='';
+ for(const d of r.documents){
+  const li=document.createElement('li'),b=document.createElement('button');li.textContent=d.title;b.className='secondary';b.textContent='撤回';
+  b.onclick=task(async()=>{if(confirm('确认撤回该资料？')){await api('knowledge/'+d.id,'DELETE');await list();}});
+  li.append(b);el('docs').append(li);
+ }
+}
+const flags=['gestures_enabled','knowledge_enabled','barge_in_enabled'];
+async function refresh(){
+ const cfg=await api('settings');
+ for(const k of flags)el(k).checked=cfg[k];
+ for(const k of ['model','wake_word'])el(k).value=cfg[k];
+ el('login').hidden=true;el('console').hidden=el('exit').hidden=false;
+ await list();
+}
+el('auth').onsubmit=task(async()=>{token=el('key').value.trim();el('key').value='';await refresh();});
+el('save').onclick=task(async()=>{await api('settings','PATCH',{model:el('model').value,wake_word:el('wake_word').value,...Object.fromEntries(flags.map(k=>[k,el(k).checked]))});await refresh();});
+el('reload').onclick=task(refresh);
+el('handoff').onclick=task(async()=>{if(confirm('确认断开当前展示窗口？'))await api('admin/release','POST');});
+el('add').onsubmit=task(async()=>{await api('knowledge','POST',{title:el('title').value,content:el('body').value});el('add').reset();await list();});
+el('search').onsubmit=task(async()=>{const r=await api('admin/search','POST',{query:el('query').value});el('hits').textContent=r.matches.map(x=>x.title+'\n'+x.content).join('\n\n')||'未检索到相关资料';});
+el('logs').onclick=task(async()=>{const r=await api('logs');el('records').replaceChildren();for(const row of r.entries){const d=document.createElement('details'),h=document.createElement('summary'),p=document.createElement('pre');h.textContent=row.status||row.kind;p.textContent=[row.user_text,row.assistant_text,row.error_message].filter(Boolean).join('\n');d.append(h,p);el('records').append(d);}});
+el('export').onclick=task(async()=>{const a=document.createElement('a');a.href=URL.createObjectURL(await api('logs/export'));a.download='xiaolin.jsonl';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);});
+addEventListener('pageshow',e=>{if(e.persisted)signout();});
+</script></html>

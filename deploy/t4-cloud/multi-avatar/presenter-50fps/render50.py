@@ -1,10 +1,11 @@
 """50 fps render loop for Multi-Avatar DiT-v2 (256x256 Dual-Reference GAN Student):
-- Zero-latency 10-frame lookahead pre-articulation ramp (closed-to-closed smoothstep)
+- Pre-articulation smoothstep over the buffered future frames
 - Solid alpha=1.0 across active speech + 22-frame (440ms) post-speech geometric lip-closure tail
 - 8-frame closed-mouth smoothstep ramp back to 0.0 (zero GPU overhead during pure idle!)
 - Atomic render-thread AvatarBundle hot-swap with zero WebRTC stream interruption
 """
 import numpy as np
+import time
 from engine_baseline import clear_queue, AudioFrameData
 
 LEFT_HIST_CHUNKS = 30  # 600ms rolling past context for Whisper encoder (adds 0ms latency)
@@ -39,7 +40,10 @@ def _compute_batch_envelopes(presenter, packets) -> list[float]:
             if pkt_u.type == 0:
                 first_speech_dist = idx_u + 1
                 break
-        if first_speech_dist is not None and first_speech_dist <= 4:
+        if first_speech_dist is not None and presenter.opt.r == 5:
+            t = min(1.0, max(0.0, (6 - first_speech_dist) / 4.0))
+            pre_a = t * t * (3.0 - 2.0 * t)
+        elif first_speech_dist is not None and first_speech_dist <= 4:
             pre_a = 1.0
         elif first_speech_dist is not None and first_speech_dist <= 10:
             t = (11.0 - first_speech_dist) / 7.0
@@ -51,11 +55,29 @@ def _compute_batch_envelopes(presenter, packets) -> list[float]:
     return alphas
 
 
+def _prime_render_thread(self):
+    # CUDA first-use work also happens on the media thread. Prime it before
+    # starting either RTP clock. Never enqueue dummy media or advance a pose.
+    start = time.monotonic()
+    pcm = np.zeros((LEFT_HIST_CHUNKS + self.batch_size + 10) * self.chunk, np.float32)
+    tokens = [self.pose] * self.batch_size
+    pred = self._infer(tokens, pcm)
+    self._compose(tokens[0], pred[0])
+    self._ema_pred = None
+    self._speech_recent = 0
+    self.stats['render_warmup_ms'] = round((time.monotonic()-start)*1000, 1)
+
+
 def render(self, quit_event):
     self.quit_event = quit_event
     try:
+        if self.opt.r == 5 and not quit_event.is_set():
+            _prime_render_thread(self)
         while not quit_event.is_set():
-            if self.output.get_buffer_size() >= 4:
+            # A small idle queue reduces start latency. Keep the full budget
+            # while running inference or closing a mouth after speech.
+            idle = self.opt.r == 5 and not self._post_speech_hold and not self._active_audio
+            if self.output.get_buffer_size() >= (3 if idle else 4):
                 quit_event.wait(0.005)
                 continue
             with self.lock:
@@ -69,6 +91,7 @@ def render(self, quit_event):
                         self.motion = None
                     self.preserve_motion_on_reset = False
                     self._post_speech_hold = 0
+                    self._active_audio = None
                     self._speech_recent = 0
                     self._ema_pred = None
                     clear_queue(self.asr.output_queue)
@@ -92,11 +115,13 @@ def render(self, quit_event):
                     p.type = 1
                     p.userdata = {}
 
+            render_at = time.monotonic()
             tokens = [self._advance(packets[i : i + 1]) for i in range(self.batch_size)]
             speaking = [p.type == 0 for p in packets]
             env_alphas = _compute_batch_envelopes(self, packets)
             need_infer = any(a > 1e-3 for a in env_alphas)
             pred = self._infer(tokens, pcm_window, packets=packets) if need_infer else [None] * self.batch_size
+            inferred_at = time.monotonic()
 
             for i, token in enumerate(tokens):
                 with self.lock:
@@ -109,6 +134,20 @@ def render(self, quit_event):
                     self.stats["video_frames"] += 1
                     self.stats["speech_frames"] += int(speaking[i])
                     for p in packets[i : i + 1]:
+                        if p.type == 0:
+                            if p.userdata.get("status") == "start":
+                                self._active_audio = p.userdata.get("id")
+                                p.userdata.update(_render_at=render_at, _inferred_at=inferred_at,
+                                                  _pushed_at=time.monotonic())
+                            if p.userdata.get("end"):
+                                self._active_audio = None
+                            if getattr(self.opt, "check_alignment", False):
+                                offset = (LEFT_HIST_CHUNKS + i) * self.chunk
+                                self.stats["alignment_checks"] += 1
+                                if not np.array_equal(p.data, pcm_window[offset:offset+self.chunk]):
+                                    self.stats["alignment_errors"] += 1
+                        elif self._active_audio:
+                            self.stats["speech_gaps"] += 1
                         self.output.push_audio_frame((p.data * 32767).clip(-32768, 32767).astype(np.int16), p.userdata)
     except Exception as exc:
         self.error = type(exc).__name__

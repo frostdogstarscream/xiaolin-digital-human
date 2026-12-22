@@ -64,6 +64,22 @@ class ReleaseTests(unittest.TestCase):
         stack.enter_context(patch.object(guard.time, "sleep"))
         stack.enter_context(patch.object(guard.time, "monotonic", side_effect=range(0, 10000, 100)))
 
+    def test_vad_preset_only_changes_candidate(self):
+        settings = self.initial / "state/settings.json"
+        original = dict(vad_silence_ms=900, wake_silence_ms=950, vad_threshold=0.7)
+        guard.save(settings, original)
+        candidate = staging.stage(600)
+        current = guard.read(Path(candidate["release"]) / "state/settings.json")
+        self.assertEqual(current["vad_silence_ms"], 600)
+        self.assertEqual(current["wake_silence_ms"], 950)
+        self.assertEqual(current["vad_threshold"], 0.7)
+        self.assertEqual(guard.read(settings), original)
+
+    def test_vad_preserves_existing_settings_without_override(self):
+        guard.save(self.initial / "state/settings.json", dict(vad_silence_ms=1350))
+        candidate = staging.stage()
+        self.assertEqual(guard.read(Path(candidate["release"]) / "state/settings.json")["vad_silence_ms"], 1350)
+
     def add_container(self, name, release, port, cid, key):
         env = [f"QWEN_DEMO_PORT={port}"]
         if key:
@@ -93,6 +109,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(sum(a.startswith("MULTI_AVATAR_RELEASE_ID=") for a in args), 1)
             cid = hashlib.sha256(name.encode()).hexdigest()
             self.add_container(name, record["release"], record["port"], cid, record["release_id"])
+            self.containers[name]["single"] = "XIAOLIN_ONLY=1" in args
             return cid
         if cmd == "exec" and args[1] == "xiaolin-nginx-1":
             if args[-1] == "reload":
@@ -108,7 +125,9 @@ class ReleaseTests(unittest.TestCase):
             guard.save(Path(rec["release"]) / "validation-multi-avatar.json",
                        dict(status="PASSED", release_id=rec["release_id"], port=rec["port"],
                             dimensions=[[1080, 1920]], received_fps=50.02,
-                            zero_drop_rtc_preserved=True, returned_to_xiaolin=True))
+                            zero_drop_rtc_preserved=not rec.get("xiaolin_only"), returned_to_xiaolin=True,
+                            peizong_blocked=True, video_codec="H264", avatars_verified=["xiaolin"], audio={"voiced":1},
+                            samples=[{}, {}, {}], vad_ms=rec.get("vad_ms")))
             return ""
         if cmd == "stop":
             obj = next(v for v in self.containers.values() if v["Id"] == args[-1])
@@ -126,7 +145,9 @@ class ReleaseTests(unittest.TestCase):
         for obj in self.containers.values():
             if obj["State"]["Running"] and obj["port"] == port:
                 return dict(status="ready", video_fps=50, release_id=obj["key"],
-                            rtc_state="connected" if self.busy else "absent", avatars=["xiaolin", "peizong"])
+                            rtc_state="connected" if self.busy else "absent", audio_queue=0, avatar_id="xiaolin",
+                            dialogue_mode="qwen_realtime", settings={"revision":guard.read(Path(obj["Mounts"][0]["Source"])/"state/settings.json").get("revision",1),"vad_silence_ms":600},
+                            avatars=["xiaolin"] if obj.get("single") else ["xiaolin", "peizong"])
         raise OSError("No live server")
 
     def prepared(self):
@@ -143,6 +164,19 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(guard.CONTROL.read_text(), "docker start " + self.old + "\n")
         self.assertEqual(guard.upstream(guard.NGINX.read_text()).group(1), "8775")
         self.assertEqual(self.route, 8775)
+
+    def test_single_release_requires_xiaolin_validation(self):
+        staging.EVAL_KB_DIR.mkdir()
+        (staging.EVAL_KB_DIR/"capabilities.sqlite3").touch()
+        rec=staging.stage(600,True)
+        self.assertFalse((Path(rec["release"])/"dit-v2-assets-peizong").exists())
+        startup.start(guard.read(guard.RECORD))
+        record=guard.read(guard.RECORD)
+        guard.validate(record)
+        self.assertFalse((Path(rec["release"])/".validating").exists())
+        activation.activate(record)
+        self.assertEqual(guard.read(guard.RUNTIME)["avatars"],["xiaolin"])
+        self.assertFalse(guard.read(guard.RUNTIME)["multi_avatar_enabled"])
 
     def test_two_consecutive_releases_and_stale_replay(self):
         for port in (8776, 8775):
@@ -175,6 +209,26 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(self.containers[self.old]["State"]["Running"])
         self.assertEqual(self.route, 8776)
         self.assertEqual(sum(c[-1] == "reload" for c in self.commands), 1)
+
+    def test_spare_requires_verified_draining_and_keeps_old_viewer(self):
+        staging.EVAL_KB_DIR.mkdir()
+        (staging.EVAL_KB_DIR/"capabilities.sqlite3").touch()
+        with self.assertRaises(RuntimeError):
+            staging.stage(600,True,spare=True)
+        rec = self.prepared()
+        self.busy = True
+        activation.activate(rec)
+        new = staging.stage(600,True,spare=True)
+        self.assertEqual(new["port"],8777)
+        self.assertEqual(new["draining_id"],rec["previous_id"])
+        startup.start(new)
+        latest=guard.read(guard.RECORD)
+        guard.validate(latest)
+        self.busy = False
+        activation.activate(latest)
+        self.assertEqual(self.route,8777)
+        self.assertTrue(self.containers[self.old]["State"]["Running"])
+        self.assertFalse(self.containers[rec["container"]]["State"]["Running"])
 
     def test_wrong_health_id_never_triggers_cutover(self):
         rec = self.prepared()

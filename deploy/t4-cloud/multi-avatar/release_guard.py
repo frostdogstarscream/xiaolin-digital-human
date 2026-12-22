@@ -17,9 +17,9 @@ NGINX = BASE / "releases/20261110-ports/deployment/nginx.conf"
 RUNTIME = DEPLOY / "current-runtime.json"
 CONTROL = DEPLOY / "control-current.sh"
 RECORD = DEPLOY / "multi-avatar-release.json"
-PORTS = {8775, 8776}
+PORTS = {8775, 8776, 8777}
 PREFIX = "xiaolin-formal50-multi-avatar"
-UPSTREAM = re.compile(r"(?m)^[ \t]*proxy_pass[ \t]+http://127\.0\.0\.1:(877[56])[ \t]*;")
+UPSTREAM = re.compile(r"(?m)^[ \t]*proxy_pass[ \t]+http://127\.0\.0\.1:(877[567])[ \t]*;")
 
 
 def require(ok, message):
@@ -68,7 +68,7 @@ def docker(*args, timeout=100):
 
 def upstream(text):
     matches = list(UPSTREAM.finditer(text))
-    require(len(matches) == 1, "Expected one 8775/8776 upstream")
+    require(len(matches) == 1, "Expected one formal upstream")
     return matches[0]
 
 
@@ -95,6 +95,14 @@ def active():
     return runtime, port, info
 
 
+def port_pair(record):
+    pair = (record["previous_port"], record["port"])
+    return pair in ((8775,8776),(8776,8775),(8777,8775)) or (
+        pair in ((8775,8777),(8776,8777)) and record.get("xiaolin_only") is True
+        and bool(re.fullmatch("[a-f0-9]{64}",record.get("draining_id","")))
+        and record["draining_id"] != record["previous_id"])
+
+
 def check(record):
     runtime, port, info = active()
     require(bool(record["formal_gpu"]) and record["previous_id"] == info["Id"], "Invalid release source")
@@ -109,7 +117,7 @@ def check(record):
             "Active release changed since staging")
     require(record["container"] != runtime["formal_container"]
             and record["release"] != runtime["formal_release"]
-            and {port, record["port"]} == PORTS, "Candidate overlaps active release")
+            and port_pair(record), "Candidate overlaps active release")
     return info
 
 
@@ -141,13 +149,18 @@ def health(port):
         conn.close()
 
 
-def wait_ready(port, release_id, seconds):
+def wait_ready(port, release_id, seconds, record):
+    single = record.get("xiaolin_only",False)
+    expected = {"xiaolin"} if single else {"xiaolin","peizong"}
     deadline = time.monotonic() + seconds
     while True:
         try:
             h = health(port)
             if (h.get("status") == "ready" and h.get("release_id") == release_id
-                    and set(h.get("avatars", ())) == {"xiaolin", "peizong"}
+                    and set(h.get("avatars", ())) == expected
+                    and (not single or (h.get("avatar_id") == "xiaolin"
+                         and h.get("settings",{}).get("vad_silence_ms")==record["vad_ms"]
+                         and h.get("dialogue_mode")=="qwen_realtime"))
                     and h.get("video_fps") == 50 and not h.get("render_error")):
                 return
         except (OSError, http.client.HTTPException, ValueError):
@@ -166,10 +179,25 @@ def candidate(record):
 
 
 def verify_report(record):
+    if record.get("kiosk"):
+        switched = read(Path(record["release"]) / "switch-validation.json")
+        require(switched.get("release_id")==record["release_id"] and switched.get("passed")
+                and switched.get("returned")=="qwen-audio-3.1-realtime-flash","Provider switch not validated")
+        normal = read(Path(record["release"]) / "normal-validation.json")
+        require(normal.get("release_id") == record["release_id"] and normal.get("kiosk")
+                and normal.get("turns", 0) >= 2 and normal.get("m31") and normal.get("access")
+                and normal.get("wake") and normal.get("interrupt")
+                and normal.get("model") == "qwen-audio-3.1-realtime-flash", "Kiosk checks missing")
     report = read(Path(record["release"]) / "validation-multi-avatar.json")
-    require(report.get("status") == "PASSED" and report.get("release_id") == record["release_id"]
+    if record.get("xiaolin_only"):
+        mode_ok = (report.get("video_codec")=="H264" and report.get("avatars_verified") == ["xiaolin"] and report.get("peizong_blocked") is True
+                   and report.get("audio",{}).get("voiced",0)>0 and len(report.get("samples",[]))>=3
+                   and report.get("vad_ms")==record["vad_ms"])
+    else:
+        mode_ok = report.get("zero_drop_rtc_preserved") is True
+    require(mode_ok and report.get("status") == "PASSED" and report.get("release_id") == record["release_id"]
             and report.get("port") == record["port"] and report.get("received_fps", 0) >= 46.5
-            and report.get("dimensions") == [[1080, 1920]] and report.get("zero_drop_rtc_preserved") is True
+            and report.get("dimensions") == [[1080, 1920]]
             and report.get("returned_to_xiaolin") is True, "No matching successful validation")
 
 
@@ -179,11 +207,33 @@ def validate(record):
     proof = release / "verified.json"
     proof.unlink(missing_ok=True)
     (release / "validation-multi-avatar.json").unlink(missing_ok=True)
-    wait_ready(record["port"], record["release_id"], 5)
-    docker("exec", record["candidate_id"], "python", "-u", "/formal/validate_multi_avatar_release.py",
-           timeout=360)
+    wait_ready(record["port"], record["release_id"], 5, record)
+    if record.get("kiosk"):
+        import release_safety as safety
+        require(not (release / "activated.json").exists(), "Already activated")
+        (release / "normal-validation.json").unlink(missing_ok=True)
+        safety.fingerprint(record)
+        (release / "switch-validation.json").unlink(missing_ok=True)
+    marker = release / ".validating"
+    if record.get("xiaolin_only"):
+        marker.touch(exist_ok=False)
+    try:
+        if record.get("kiosk"):
+            docker("exec", record["candidate_id"], "python", "-u", "/formal/validate_multi_avatar_release.py",
+                   "--switch", timeout=150)
+            time.sleep(2)
+            candidate(record)
+            before = safety.fingerprint(record)
+        docker("exec", record["candidate_id"], "python", "-u", "/formal/validate_multi_avatar_release.py",
+               timeout=360)
+    finally:
+        if record.get("xiaolin_only"):
+            marker.unlink(missing_ok=True)
     candidate(record)
     verify_report(record)
+    if record.get("kiosk"):
+        require(before == safety.fingerprint(record), "Candidate changed during validation")
+        save(release / "validated-state.json", before)
     save(proof, record)
     print("VERIFIED", record["release_id"])
 

@@ -192,6 +192,8 @@ class DialogueLogger:
                 )
                 self._prune_unlocked(db)
         except Exception as exc:
+            if getattr(self, 'raise_write_errors', False):
+                raise
             LOGGER.warning('DialogueLogger.start_turn skipped: %s', exc)
 
     def _update_turn_unlocked(self, db, turn_id, fields):
@@ -258,6 +260,8 @@ class DialogueLogger:
             if jsonl_row is not None:
                 self._append_jsonl(jsonl_row)
         except Exception as exc:
+            if getattr(self, 'raise_write_errors', False):
+                raise
             LOGGER.warning('DialogueLogger.update_turn skipped: %s', exc)
 
     def log_event(
@@ -349,6 +353,8 @@ class DialogueLogger:
             if turn_jsonl_row is not None:
                 self._append_jsonl(turn_jsonl_row)
         except Exception as err:
+            if getattr(self, 'raise_write_errors', False):
+                raise
             LOGGER.warning('DialogueLogger.log_event skipped: %s', err)
 
     def _counts_unlocked(self, db):

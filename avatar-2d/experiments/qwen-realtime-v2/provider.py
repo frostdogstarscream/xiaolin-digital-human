@@ -1,8 +1,37 @@
 """Workspace-pinned Qwen realtime transport with per-avatar voice routing."""
-import asyncio, configparser, inspect, json, os, uuid
+import asyncio, configparser, json, os, uuid
 from collections import deque
 from pathlib import Path
-import websockets
+import time
+from websockets.legacy.client import WebSocketClientProtocol, connect as ws_connect
+
+SEED_MODEL="doubao-seeduplex-3.0"
+SEED_VOICE="zh_female_vv_jupiter_bigtts"
+
+
+class TimedText(str):
+    pass
+
+
+class ArrivalProtocol(WebSocketClientProtocol):
+    """Stamp complete text messages before websockets puts them on its queue."""
+    async def read_message(self):
+        raw=await super().read_message()
+        if not isinstance(raw,str):return raw
+        at=time.monotonic()
+        result=TimedText(raw)
+        result.frame_at=at
+        return result
+
+
+async def read_event(ws):
+    raw=await ws.recv()
+    event=json.loads(raw)
+    event.pop('_frame_at',None)
+    event.pop('_signal',None)
+    if hasattr(raw,'frame_at'):event['_frame_at']=raw.frame_at
+    return event
+
 
 ROOT=Path(__file__).resolve().parents[2]
 MODEL='qwen-audio-3.1-realtime-flash'
@@ -23,6 +52,7 @@ AVATAR_VOICES={
 }
 
 def voice_for(avatar_id='xiaolin',model=MODEL):
+    if model==SEED_MODEL:return SEED_VOICE
     mapping=AVATAR_VOICES.get(avatar_id,AVATAR_VOICES['xiaolin'])
     return mapping.get(model,mapping['default'])
 
@@ -38,22 +68,29 @@ class ProviderError(RuntimeError): pass
 class QwenConnection:
     BENIGN_CLEANUP_TYPES=('response.cancel','input_audio_buffer.clear','conversation.item.truncate')
     def __init__(self,model=MODEL,instructions='',tools=None,coordinated=False,vad_threshold=0.65,vad_silence_ms=900,speech_rate=None,voice=None):
-        self.ws=None;self.key=None;self.model=model;self.voice=voice or VOICE;self.instructions=instructions;self.tools=tools or [];self.coordinated=coordinated
+        self._audio_started=False;self.ws=None;self.key=None;self.model=model;self.voice=voice or VOICE;self.instructions=instructions;self.tools=tools or [];self.coordinated=coordinated
         self.vad_threshold=float(vad_threshold);self.vad_silence_ms=int(vad_silence_ms)
         self.speech_rate=float(speech_rate) if speech_rate is not None else None
         self._benign_event_ids=deque(maxlen=32)
     def turn_detection_spec(self):
         return dict(type='server_vad',threshold=self.vad_threshold,silence_duration_ms=self.vad_silence_ms)
     async def update_vad(self,vad_threshold,vad_silence_ms):
+        if (float(vad_threshold),int(vad_silence_ms))==(self.vad_threshold,self.vad_silence_ms):return True
+        # Qwen rejects turn_detection changes after the first audio append.
+        if self._audio_started:return False
         self.vad_threshold=float(vad_threshold);self.vad_silence_ms=int(vad_silence_ms)
         if self.ws:await self.send('session.update',session=dict(turn_detection=self.turn_detection_spec()))
+        return True
     async def send(self,kind,**data):
+        if kind=='input_audio_buffer.append':self._audio_started=True
         event_id='evt_'+uuid.uuid4().hex
         if kind in self.BENIGN_CLEANUP_TYPES:
             self._benign_event_ids.append(event_id)
         await self.ws.send(json.dumps(dict(type=kind,event_id=event_id,**data),ensure_ascii=False))
     async def receive(self):
-        event=json.loads(await self.ws.recv())
+        event=await read_event(self.ws)
+        if event.get('type')=='input_audio_buffer.speech_started':
+            self.speech_count=getattr(self,'speech_count',0)+1
         if event.get('type')=='error':
             raw_err=event.get('error',{}) if isinstance(event.get('error'),dict) else {}
             key_val=self.key or '<unset>'
@@ -75,25 +112,52 @@ class QwenConnection:
             err.raw_error=sanitized
             raise err
         return event
-    async def connect(self):
+    async def open_link(self):
+        """Authenticate only. No session configuration or user content during local wake ASR."""
         self.key=api_key()
-        name='additional_headers' if 'additional_headers' in inspect.signature(websockets.connect).parameters else 'extra_headers'
+        name='extra_headers'
         kwargs={name:{'Authorization':'Bearer '+self.key},'open_timeout':15,'close_timeout':3,'max_size':8*1024*1024}
         try:
-            self.ws=await websockets.connect(URL.rsplit('=',1)[0]+'='+self.model,**kwargs)
+            if self.model==SEED_MODEL:raise ProviderError('Wrong provider route')
+            self.ws=await ws_connect(URL.rsplit('=',1)[0]+'='+self.model,create_protocol=ArrivalProtocol,**kwargs)
+            self.request_id=self.ws.response_headers.get('x-request-id')
             created=await asyncio.wait_for(self.receive(),20)
             if created.get('type')!='session.created':raise ProviderError('Missing session.created')
+            self.opened_at=time.monotonic()
+            self.speech_count=0
+        except (Exception, asyncio.CancelledError):
+            await self.close();raise
+
+    def take_link(self, other):
+        if (other.model!=self.model or self.ws or not other.ws or other.ws.closed
+                or other._audio_started or time.monotonic()-other.opened_at>3):
+            return False
+        self.ws,other.ws=other.ws,None
+        self.key,other.key=other.key,None
+        self.opened_at,self.request_id=other.opened_at,other.request_id
+        self.speech_count=0
+        return True
+
+    async def connect(self):
+        try:
+            self.preconnected=self.ws is not None
+            if not self.preconnected:await self.open_link()
             session_cfg=dict(modalities=['text','audio'],voice=self.voice,
                 instructions=self.instructions,tools=self.tools,
                 input_audio_format='pcm',output_audio_format='pcm',
                 turn_detection=self.turn_detection_spec())
+            if getattr(self,'test_disable_thinking',False) and self.model==MODEL:
+                session_cfg['enable_thinking']=False
             if self.speech_rate is not None:
                 session_cfg['speech_rate']=self.speech_rate
             await self.send('session.update',session=session_cfg)
             while True:
                 event=await asyncio.wait_for(self.receive(),20)
-                if event.get('type')=='session.updated':return event['session']
-        except Exception:
+                if event.get('type')=='session.updated':
+                    if getattr(self,'test_disable_thinking',False) and event['session'].get('enable_thinking') is not False:
+                        raise ProviderError('Unconfirmed validation mode')
+                    return event['session']
+        except (Exception, asyncio.CancelledError):
             await self.close();raise
     async def close(self):
         if self.ws:await self.ws.close();self.ws=None

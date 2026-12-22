@@ -7,18 +7,20 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 AVATAR = HERE.parents[2] / "avatar-2d"
 SCRIPTS = (
-    "stage_multi_avatar_release.py", "start_multi_avatar_candidate.py", "release_guard.py",
+    "release_safety.py", "rollback_xiaolin.py", "stage_multi_avatar_release.py", "start_multi_avatar_candidate.py", "release_guard.py",
     "validate_multi_avatar_release.py", "activate_multi_avatar_release.py",
     "ingest_peizong_kb.py", "demo_role_a_studio_kb_20260901.json",
 )
 QWEN = (
-    "capabilities.py", "provider.py", "wake_gate.py", "fay_bridge.py", "gateway50.py",
-    "index.html", "demo.js", "dialogue_logger.py", "human_turn_helpers.py",
+    "turn_manager.py","kiosk_policy.py","admin.html","capabilities.py", "provider.py", "reply_trace.py", "seeduplex.py", "wake_gate.py", "fay_bridge.py", "gateway50.py",
+    "index.html", "demo.js", "log_writer.py", "performance_monitor.py", "performance_monitor.js", "fay_audio.py", "adaptive_endpoint.py", "knowledge_bridge.py", "dialogue_logger.py", "human_turn_helpers.py",
 )
 
 
-def build(target):
+def build(target, xiaolin_only=False):
     files = {name: HERE / name for name in SCRIPTS}
+    if xiaolin_only:
+        del files["ingest_peizong_kb.py"], files["demo_role_a_studio_kb_20260901.json"]
     files["multi_avatar_pkg/service/gesture_planner.py"] = AVATAR / "service/gesture_planner.py"
     for name in ("engine50.py", "render50.py"):
         files["multi_avatar_pkg/presenter-50fps/" + name] = HERE / "presenter-50fps" / name
@@ -46,4 +48,6 @@ def build(target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path, help="New, unused output directory")
-    build(parser.parse_args().output)
+    parser.add_argument("--xiaolin-only", action="store_true")
+    args=parser.parse_args()
+    build(args.output,args.xiaolin_only)

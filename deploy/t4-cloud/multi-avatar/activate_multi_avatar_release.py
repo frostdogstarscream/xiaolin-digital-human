@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 import release_guard as guard
+import release_safety as safety
 
 
 def reload_nginx():
@@ -20,7 +21,7 @@ def activate(record):
     proof = guard.read(release / "verified.json")
     guard.require(proof == record, "Missing validation for this container startup")
     guard.verify_report(record)
-    guard.wait_ready(record["port"], key, 5)
+    guard.wait_ready(record["port"], key, 5, record)
 
     runtime_text = guard.RUNTIME.read_text()
     control_text = guard.CONTROL.read_text()
@@ -30,6 +31,9 @@ def activate(record):
                       f"{path.name} changed since staging")
     upstream = guard.upstream(original)
     changed = original[:upstream.start(1)] + str(record["port"]) + original[upstream.end(1):]
+    if record.get("kiosk"):
+        safety.verify_seal(record)
+        changed = safety.route(changed)
     pattern = r"(?<![\w.-])" + re.escape(old) + r"(?![\w.-])"
     control, count = re.subn(pattern, new, control_text)
     guard.require(count > 0, "Active container not found in control script")
@@ -43,14 +47,30 @@ def activate(record):
                    formal_port=record["port"], formal_gpu=record["formal_gpu"],
                    formal_lipsync="wav2lip", multi_avatar_enabled=True, avatars=["xiaolin", "peizong"],
                    peizong_material_version=record["peizong_material_version"])
+    if record.get("xiaolin_only"):
+        runtime.update(multi_avatar_enabled=False, avatars=["xiaolin"])
+        guard.require(not (release / ".validating").exists(), "Validation still running")
+        prior = guard.health(record["previous_port"])
+        guard.require(prior.get("status")=="ready" and not prior.get("provider_connected")
+                      and not prior.get("voice_awake") and prior.get("audio_queue")==0
+                      and prior.get("settings",{}).get("revision")==record["previous_revision"],
+                      "Active conversation or settings changed since staging")
     guard.candidate(record)
     try:
+        if record.get("kiosk"):
+            safety.drain(original, record, reload_nginx)
+            guard.candidate(record)
+            safety.verify_seal(record)
         # The Nginx file may be bind mounted individually. Retain its inode.
         guard.NGINX.write_text(changed)
         guard.docker("exec", "xiaolin-nginx-1", "nginx", "-t")
         guard.docker("update", "--restart=unless-stopped", new_id)
         guard.docker("exec", "xiaolin-nginx-1", "nginx", "-s", "reload")
-        guard.wait_ready(6444, key, 20)
+        guard.wait_ready(6444, key, 20, record)
+        if record.get("kiosk"):
+            safety.wait_http("/api/avatars", 200)
+            safety.wait_http("/setting", 403)
+            safety.wait_http("/api/logs", 403)
         guard.inspect_role(new, release, record["port"], new_id)
         guard.write(guard.CONTROL, control)
         guard.save(guard.RUNTIME, runtime)
@@ -74,7 +94,7 @@ def retire(record):
     new, old = record["container"], record["previous_container"]
     old_id, new_id = record["previous_id"], record["candidate_id"]
     guard.require(new == guard.PREFIX + "-" + key and old != new and old_id and new_id
-                  and {record["previous_port"], record["port"]} == guard.PORTS,
+                  and guard.port_pair(record),
                   "Unsafe retirement request")
     current, port, info = guard.active()
     guard.require(current["formal_container"] == new and port == record["port"]
@@ -83,7 +103,7 @@ def retire(record):
                   and guard.read(Path(record["release"]) / "activated.json") == record,
                   "Missing activation record")
     guard.inspect_role(old, Path(record["previous_release"]), record["previous_port"], old_id)
-    guard.wait_ready(6444, key, 5)
+    guard.wait_ready(6444, key, 5, record)
     prior = guard.health(record["previous_port"])
     if (prior.get("status") != "ready" or prior.get("rtc_state") not in ("absent", "closed")
             or prior.get("rtc_connected") or prior.get("provider_connected")):

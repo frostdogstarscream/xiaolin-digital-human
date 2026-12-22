@@ -21,6 +21,46 @@ def replace(text,old,new):
     assert text.count(old)==1,(old[:100],text.count(old))
     return text.replace(old,new)
 
+AUDIO_MARK='# avatar2d-audio-end-v1'
+
+def transform_audio_end(s):
+    """Fay assigns the last *audio* sequence to an empty end marker.
+
+    Its original buffer drops that marker when the payload has already left.
+    Send the final index independently. The receiver waits for missing payloads.
+    """
+    if AUDIO_MARK in s:
+        return s
+    s=replace(s,'                if is_end:#TODO 临时方案：如果结束标记，则延迟1秒处理,免得is end比前面的音频tts要快',
+              '                if is_end and username != "Avatar2D":')
+    s=replace(s,'            next_seq = state.get("next_seq")\n            if (next_seq is not None) and (seq < next_seq):',
+        '''            next_seq = state.get("next_seq")
+            # avatar2d-audio-end-v1
+            if username == "Avatar2D" and is_end_marker_only:
+                action = avatar_gestures.signal(username, conversation_id)
+                if not action:
+                    self.human_audio_order_map.pop(key, None)
+                    return 0
+                data["Action"] = action
+                state["end_seq"] = seq
+                if data.get("EmptyTurn") or (next_seq is not None and next_seq > seq):
+                    self.human_audio_order_map.pop(key, None)
+                # No queue or socket I/O under the ordering lock.
+                sent_messages.append(content)
+            if (next_seq is not None) and (seq < next_seq) and not sent_messages:''')
+    s=replace(s,'            if is_end_marker_only:\n                target_seq = None',
+        '''            if sent_messages:
+                pass  # terminal control carries no payload; do not reassign it to seq-1
+            elif is_end_marker_only:
+                target_seq = None''')
+    s=replace(s,'                    sent_count = self.__send_human_audio_ordered(\n                        end_content,',
+        '''                    if audio_username == "Avatar2D" and msg_no_from_interact is None:
+                        end_target_seq = 0
+                        end_content["Data"].update(EmptyTurn=True, CONV_MSG_NO=0)
+                    sent_count = self.__send_human_audio_ordered(
+                        end_content,''')
+    return s
+
 def transform_core(s):
     s=replace(s,'from core.action_signal import resolve_action_signal','from core.action_signal import resolve_action_signal\n'+IMPORT)
     begin=s.index('        if not no_reply:',s.index('    def on_interact('))
@@ -127,8 +167,10 @@ def main():
     changes=[];prepared=[]
     for rel,transform in [('core/fay_core.py',transform_core),('gui/flask_server.py',transform_gui),('llm/nlp_cognitive_stream.py',transform_nlp)]:
         path=FAY/rel;old=path.read_text(encoding='utf-8-sig')
-        if MARK in old:continue
-        new=transform(old);ast.parse(new);prepared.append((rel,path,old,new))
+        new=old if MARK in old else transform(old)
+        if rel=='core/fay_core.py':new=transform_audio_end(new)
+        if new==old:continue
+        ast.parse(new);prepared.append((rel,path,old,new))
     for rel,path,old,new in prepared:
         saved=backup/rel;saved.parent.mkdir(parents=True,exist_ok=True);saved.write_text(old,encoding='utf-8')
         path.write_text(new,encoding='utf-8')

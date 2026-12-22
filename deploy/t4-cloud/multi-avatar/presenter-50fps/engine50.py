@@ -5,10 +5,12 @@ Supports live zero-drop WebRTC switching between:
 """
 import json
 import math
+import queue
 import os
 import sys
 import time
 import types
+from itertools import islice
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -122,11 +124,48 @@ class FastWhisper50Hz:
 
 
 def step_audio_packets50(self):
+    # A complete first burst can replace *unrendered* idle slots in the
+    # feature FIFO. Leave two frames for pre-articulation, keep all 44
+    # feature frames, and never move already queued audio or video.
+    if self.fast_idle and self.stride_right_size==5 and self.queue.qsize()>=13 and self.parent is not None:
+        owner=self.parent
+        with owner.lock:
+            if not owner.reset_requested.is_set() and not owner._active_audio and not owner._post_speech_hold:
+                with self.queue.mutex:
+                    head=list(islice(self.queue.queue,13))
+                if (len(head)==13 and head[0].userdata.get('_burst_head') and head[0].userdata.get('status')=='start'
+                        and all(p.type==0 and p.userdata.get('generation')==owner.generation
+                                and p.userdata.get('id')==head[0].userdata.get('id') for p in head)):
+                    with self.output_queue.mutex:
+                        fifo=self.output_queue.queue
+                        if len(fifo)==5 and all(p.type==1 and not np.any(p.data) for p in fifo):
+                            head[0].userdata.update(_advanced=3,_read_at=time.monotonic())
+                            for i in range(3):
+                                packet=self.queue.get_nowait()
+                                fifo[2+i]=packet
+                                self.frames[-3+i]=packet.data
     for _ in range(self.batch_size):
-        packet = self.get_audio_frame()
+        # WebRTC already paces the 50 Hz stream. Avoid waiting 10 ms for
+        # each silent slot, especially during the lip-closure inference tail.
+        if self.fast_idle and getattr(self.parent, "custom_audiotype", 0) <= 1:
+            try:
+                packet = self.queue.get(timeout=0.001)
+            except queue.Empty:
+                packet = base.AudioFrameData(np.zeros(self.chunk, np.float32), 1)
+        else:
+            packet = self.get_audio_frame()
+        if packet.type == 0 and packet.userdata.get("status") == "start":
+            packet.userdata["_read_at"] = time.monotonic()
         self.frames.append(packet.data)
         self.output_queue.put(packet)
-    pcm_window = np.concatenate(self.frames)
+    # Keep the trained window size. The last output token needs five future
+    # chunks. Preview the next five, when available, without consuming them.
+    if self.fast_idle and self.stride_right_size == 5:
+        with self.queue.mutex:
+            preview = [p.data for p in islice(self.queue.queue, 5)]
+        pcm_window = np.concatenate(self.frames + preview + [self.preview_silence] * (5-len(preview)))
+    else:
+        pcm_window = np.concatenate(self.frames)
     self.feat_queue.put(pcm_window)
     self.frames = self.frames[-(LEFT_HIST_CHUNKS + self.stride_right_size) :]
 
@@ -258,7 +297,7 @@ class Assets:
         peizong_ckpt = Path(os.environ.get("PEIZONG_DIT_V2_CKPT", str(peizong_dir / "peizong_v2_dit_student256_v5_best.pth")))
         peizong_profile = Path(os.environ.get("PEIZONG_PROFILE_JSON", str(peizong_dir / "profile.json")))
         peizong_whisp = Path(os.environ.get("PEIZONG_CLOSED_WHISPER", str(peizong_dir / "peizong_v2_closed_whisper_5579.npy")))
-        if peizong_ckpt.exists() and (peizong_cache / "complete.json").exists() and peizong_profile.exists():
+        if os.environ.get("XIAOLIN_ONLY") != "1" and peizong_ckpt.exists() and (peizong_cache / "complete.json").exists() and peizong_profile.exists():
             self.bundles["peizong"] = AvatarBundle(
                 avatar_id="peizong",
                 profile_path=peizong_profile,
@@ -299,6 +338,10 @@ class Presenter(previous.Presenter):
         super().__init__(opt, bundle, callback)
         assert self.chunk == 320 and self.asr.chunk == 320
         self.asr.fps = 50
+        self.asr.fast_idle = os.environ.get('XIAOLIN_ONLY') == '1'
+        self.asr.preview_silence = np.zeros(self.chunk, np.float32)
+        self.stats.update(lookahead_frames=opt.r, alignment_checks=0, alignment_errors=0, speech_gaps=0)
+        self._active_audio = None
         self.asr.frames = [np.zeros(self.chunk, np.float32) for _ in range(LEFT_HIST_CHUNKS + self.opt.r)]
         self.asr.run_step = types.MethodType(step_audio_packets50, self.asr)
 
@@ -320,6 +363,8 @@ class Presenter(previous.Presenter):
                 finally:
                     self.stats[label + "_seconds"] = self.stats.get(label + "_seconds", 0.0) + time.perf_counter() - began
                     self.stats[label + "_calls"] = self.stats.get(label + "_calls", 0) + 1
+                    elapsed=round((time.perf_counter()-began)*1000,2)
+                    self.stats[label+"_max_ms"]=max(elapsed,self.stats.get(label+"_max_ms",0))
             setattr(target, name, measured)
 
         for target, name, label in [
@@ -471,11 +516,12 @@ class Presenter(previous.Presenter):
 
     def _compose(self, token, prediction, env_alpha: float = 1.0):
         name, index = token
-        frame = self.assets.frame(name, index).copy()
+        frame = self.assets.frame(name, index)
         if prediction is None or env_alpha <= 1e-3:
             self._ema_pred = None
             return frame
 
+        frame = frame.copy()
         if self.assets.smooth_boxes is not None:
             bx1, by1, bx2, by2 = [float(v) for v in self.assets.smooth_boxes[name][index]]
             h_f, w_f = frame.shape[:2]
@@ -580,6 +626,8 @@ class Presenter(previous.Presenter):
 def options(sessionid='', avatar_id='xiaolin'):
     opt = previous.options(sessionid)
     opt.avatar_id = avatar_id
+    if os.environ.get('XIAOLIN_ONLY') == '1' and avatar_id == 'xiaolin':
+        opt.r = 5
     return opt
 
 
