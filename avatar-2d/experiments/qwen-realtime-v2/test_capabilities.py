@@ -80,7 +80,20 @@ class Capabilities(unittest.IsolatedAsyncioTestCase):
         await self.router.remember(self.turn,'好的');self.assertEqual(self.router.store.rows('memory','user-a'),[])
         self.turn['cancelled']=False
         await self.router.remember(self.turn,'记住了');await self.router.remember(self.turn,'记住了')
+        await self.router.remember(self.turn,'[Tool: coordinate_turn]')
         self.assertEqual(len(Store(self.router.store.path).rows('memory','user-a')),1)
+    async def test_web_search_via_coordinator(self):
+        class _Resp:
+            status=200
+            async def __aenter__(self):return self
+            async def __aexit__(self,*a):pass
+            async def json(self):return {'choices':[{'message':{'content':'上海今天晴，气温4℃至18℃。'}}]}
+        self.http.post=lambda *a,**kw:_Resp()
+        cfg=dict(bailian_tts_api_key='not-a-secret')
+        with patch('capabilities.credentials',return_value=cfg):
+            res=await self.router.coordinate(self.turn,dict(attendance='skip',knowledge_query='',memory_query='',web_query='上海今天天气',gesture='idle'),lambda v:v)
+        self.assertEqual(res['web']['status'],'ok')
+        self.assertIn('上海今天晴',res['web']['summary'])
     async def test_index_failure_exposes_no_partial_document(self):
         count=0
         async def embed(text):

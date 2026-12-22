@@ -23,6 +23,7 @@ import uuid
 import wave
 import aiohttp
 import websockets
+from wake_gate import rms_from_db
 
 ROOT = Path(__file__).resolve().parents[2]
 FAY_HTTP = os.environ.get('XIAOLIN_FAY_URL', 'http://127.0.0.1:5000').rstrip('/')
@@ -38,7 +39,7 @@ DEFAULT_XIAOLIN_PERSONA = {
     'position': '专业亲切、自然温暖的女性数字人助手',
     'goal': '为用户提供清晰、准确、贴心的讲解与业务服务',
     'hobby': '科技数码、展览讲解、与人交流',
-    'additional': '说话亲切自然、口语化，默认一到两句话，不超过100字，不输出JSON或控制符号。',
+    'additional': '说话亲切自然、灵动有温度，像真实且博学的年轻数字人顾问。日常闲聊、幽默互动、生活百科、热点科普或开放话题都能自由舒展交流，详略随问题深浅自然调整，不生硬套模板或强行往业务介绍上绕；不输出JSON或控制符号。',
 }
 
 ACTION_CODE_MAP = {
@@ -201,7 +202,7 @@ def format_persona_prompt(attr):
     if additional:
         parts.append('性格与表达风格：' + additional)
     else:
-        parts.append('使用中文口语自然回答，默认一到两句话，不超过100字。不输出JSON或控制标签。')
+        parts.append('使用中文口语自然灵动地交流，详略随话题深浅自由调整，开放话题自由畅聊。不输出JSON或控制标签。')
     return ''.join(parts)
 
 
@@ -462,8 +463,16 @@ async def interrupt_fay(http):
 class FayVoiceBuffer:
     """16kHz int16 mono server-side VAD for Mode B (Fay brain)."""
 
-    def __init__(self):
+    def __init__(self, silence_ms=900, vad_threshold=0.65, listen_db_threshold=-40):
+        self.configure(silence_ms, vad_threshold, listen_db_threshold)
         self.reset()
+
+    def configure(self, silence_ms=900, vad_threshold=0.65, listen_db_threshold=-40):
+        self.silence_limit = max(0.4, min(2.5, float(silence_ms) / 1000.0))
+        base_onset = int(360 + max(0.0, float(vad_threshold) - 0.35) * 1050)
+        db_onset = rms_from_db(listen_db_threshold)
+        self.onset_rms = max(base_onset, db_onset)
+        self.sustain_rms = int(self.onset_rms * 0.64)
 
     def reset(self):
         self.preroll = deque(maxlen=4)
@@ -481,7 +490,7 @@ class FayVoiceBuffer:
         duration = (len(pcm) // 2) / 16000.0
         rms = audioop.rms(pcm, 2)
         if not self.active:
-            if rms >= 520:
+            if rms >= self.onset_rms:
                 self.onset_streak += 1
             else:
                 self.onset_streak = 0
@@ -500,13 +509,13 @@ class FayVoiceBuffer:
 
         self.parts.append(pcm)
         self.seconds += duration
-        if rms >= 340:
+        if rms >= self.sustain_rms:
             self.silence = 0.0
             self.speech += duration
         else:
             self.silence += duration
 
-        if self.seconds >= 12.0 or self.silence >= 0.55:
+        if self.seconds >= 12.0 or self.silence + 1e-6 >= self.silence_limit:
             result = b''.join(self.parts) if self.speech >= 0.25 else None
             self.reset()
             return False, result
@@ -697,6 +706,8 @@ class FayTurnRunner:
             'started': False,
             'audio_bytes': 0,
             'delta_count': 0,
+            'enqueued_ms': 0.0,
+            'last_progress_ms': -999.0,
             'text': '',
             'turn': turn,
             'calls': [],
@@ -705,6 +716,7 @@ class FayTurnRunner:
         if len(session.jobs) > 128:
             for k in list(session.jobs)[:-64]:
                 session.jobs.pop(k, None)
+        session.playback_active = True
         await session.emit('response_started', response_id=response_id)
 
         chat_done = asyncio.Event()
@@ -726,6 +738,14 @@ class FayTurnRunner:
                 session.plan_gesture(g)
                 gesture_planned = True
             audio_started = True
+            if text_hint:
+                await session.emit(
+                    'subtitle_cue',
+                    response_id=response_id,
+                    start=job['audio_bytes'] / 32000.0,
+                    duration=len(pcm16k) / 32000.0,
+                    text=text_hint,
+                )
             job['audio_bytes'] += len(pcm16k)
             job['pending'] += pcm16k
             count = max(0, (len(job['pending']) - 1) // 640) * 640
@@ -831,16 +851,31 @@ class FayTurnRunner:
                         await pump_pcm_bytes(fallback_pcm, None, full_text)
                 if job['audio_bytes']:
                     session.finish_audio(job)
+                input_to_pcm_ms = (job.get('first_pcm_at', job['created_at']) - (session.last_input_at or job['created_at'])) * 1000.0
+                audio_seconds = job['audio_bytes'] / 32000.0
+                dlog = getattr(session.gateway, 'dlog', None)
+                if dlog:
+                    dlog.update_turn(
+                        turn_id,
+                        assistant_text=full_text or job.get('text', ''),
+                        status='completed' if not job['audio_bytes'] else None,
+                        detail=dict(
+                            input_to_pcm_ms=round(input_to_pcm_ms, 1),
+                            audio_seconds=round(audio_seconds, 2),
+                            audio_bytes=job['audio_bytes'],
+                        ),
+                    )
                 await session.emit(
                     'response_done',
                     response_id=response_id,
                     status='completed',
-                    audio_seconds=job['audio_bytes'] / 32000.0,
-                    input_to_pcm_ms=(job.get('first_pcm_at', job['created_at']) - (session.last_input_at or job['created_at'])) * 1000.0,
+                    audio_seconds=audio_seconds,
+                    input_to_pcm_ms=input_to_pcm_ms,
                 )
                 if not job['audio_bytes']:
                     turn['completed'] = True
                     turn['answer'] = full_text
+                    session.playback_active = False
                     await session.emit('playback_done', response_id=response_id)
         except asyncio.CancelledError:
             sse_task.cancel()
@@ -850,7 +885,10 @@ class FayTurnRunner:
             sse_task.cancel()
             ws_audio_task.cancel()
             session.clear_local()
-            await session.emit('error', message='Fay 认知回复失败：' + str(exc)[:220])
+            if hasattr(session, 'report_error'):
+                await session.report_error('fay_turn', 'Fay 认知回复失败：' + str(exc)[:220], exc=exc, turn_id=turn_id)
+            else:
+                await session.emit('error', message='Fay 认知回复失败：' + str(exc)[:220])
         finally:
             if self.active_turn_id == turn_id:
                 self.active_turn_id = None

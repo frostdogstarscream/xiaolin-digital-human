@@ -4,21 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <link rel="icon" href="data:,">
-  <title>小霖 · 50fps 沉浸式数字人展台</title>
+  <title>小霖 · 全息数字人展台</title>
   <style>
     :root {
-      --bg-deep: #05080f;
-      --bg-panel: rgba(11, 18, 29, 0.86);
-      --glass: rgba(11, 19, 31, 0.68);
-      --glass-strong: rgba(9, 15, 25, 0.84);
+      --bg-black: #000000;
+      --bg-panel: rgba(11, 18, 29, 0.9);
+      --glass: rgba(12, 20, 32, 0.72);
       --border-soft: rgba(255, 255, 255, 0.14);
-      --border-hi: rgba(131, 215, 195, 0.42);
-      --text-main: #eef5f9;
+      --border-hi: rgba(124, 226, 204, 0.44);
+      --text-main: #f3f7fb;
       --text-dim: #9db4c4;
       --accent: #7ce2cc;
-      --accent-2: #58b8ff;
+      --holo-blue: #3ba4ff;
+      --holo-cyan: #7beeff;
+      --holo-amber: #ff783c;
       --accent-dark: #082722;
-      --warn: #ff9c7a;
+      --shadow-holo: 0 2px 12px rgba(0, 0, 0, 0.96), 0 0 3px rgba(0, 0, 0, 0.95);
     }
     * { box-sizing: border-box; }
     html, body {
@@ -26,46 +27,61 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background:
-        radial-gradient(60vw 60vh at 22% 24%, rgba(62, 168, 150, 0.16), transparent 65%),
-        radial-gradient(55vw 55vh at 78% 76%, rgba(56, 128, 214, 0.14), transparent 65%),
-        var(--bg-deep);
+      background: var(--bg-black);
       color: var(--text-main);
       font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
+    .hidden { display: none !important; }
+
     .studio {
       width: 100%;
       height: 100dvh;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 14px;
+      background: #000000;
       position: relative;
+      overflow: hidden;
     }
     .stage {
       position: relative;
-      height: min(96dvh, 1920px);
+      height: 100dvh;
       aspect-ratio: 9 / 16;
-      max-width: 100%;
-      background: #020408;
-      border-radius: 26px;
+      max-width: 100vw;
+      background: #000000;
       overflow: hidden;
-      box-shadow:
-        0 32px 96px rgba(0, 0, 0, 0.78),
-        0 0 0 1px rgba(255, 255, 255, 0.14);
       display: flex;
       align-items: center;
       justify-content: center;
       user-select: none;
+    }
+    @media (max-aspect-ratio: 10/16), (max-width: 720px) {
+      .stage {
+        width: 100vw;
+        height: 100dvh;
+        aspect-ratio: auto;
+      }
     }
     video#avatar {
       width: 100%;
       height: 100%;
       object-fit: cover;
       display: block;
-      background: #000;
+      background: #000000;
     }
+    .poster-fallback {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 2;
+      pointer-events: none;
+      transition: opacity 0.28s ease;
+    }
+    .poster-fallback.hidden-frame { opacity: 0; }
+
     .stage:fullscreen,
     .stage.stage-expanded {
       position: fixed;
@@ -74,197 +90,172 @@
       height: 100dvh;
       max-width: none;
       aspect-ratio: auto;
-      border-radius: 0;
-      box-shadow: none;
       z-index: 900;
-      background: #000;
+      background: #000000;
     }
     .stage:fullscreen video#avatar,
-    .stage.stage-expanded video#avatar {
+    .stage.stage-expanded video#avatar,
+    .stage:fullscreen .poster-fallback,
+    .stage.stage-expanded .poster-fallback {
       object-fit: contain;
     }
     .stage:fullscreen.fs-cover video#avatar,
-    .stage.stage-expanded.fs-cover video#avatar {
+    .stage.stage-expanded.fs-cover video#avatar,
+    .stage:fullscreen.fs-cover .poster-fallback,
+    .stage.stage-expanded.fs-cover .poster-fallback {
       object-fit: cover;
     }
-    .stage .top-hud,
-    .stage .bottom-dock,
-    .stage .scrim-top {
-      transition: opacity 0.35s ease, transform 0.35s ease;
-    }
-    .stage.fs-idle {
-      cursor: none;
-    }
-    .stage.fs-idle .top-hud,
-    .stage.fs-idle .bottom-dock,
-    .stage.fs-idle .scrim-top {
-      opacity: 0;
-      pointer-events: none;
-    }
-    .stage.fs-idle .subtitle-layer {
-      bottom: max(28px, env(safe-area-inset-bottom));
-    }
-    @media (max-aspect-ratio: 10/16), (max-width: 720px) {
-      .studio { padding: 0; }
-      .stage {
-        width: 100vw;
-        height: 100dvh;
-        max-height: none;
-        aspect-ratio: auto;
-        border-radius: 0;
-        box-shadow: none;
-      }
-      .stage:fullscreen video#avatar,
-      .stage.stage-expanded video#avatar {
-        object-fit: cover;
-      }
-      .stage:fullscreen.fs-contain video#avatar,
-      .stage.stage-expanded.fs-contain video#avatar {
-        object-fit: contain;
-      }
-    }
+    .stage.fs-idle { cursor: none; }
 
-    /* Ambient top & bottom contrast scrims */
-    .scrim-top {
+    /* ================= ZONE 1: TOP-LEFT WEATHER + DATE + CLOCK ================= */
+    .holo-ambient {
       position: absolute;
-      inset: 0 0 auto 0;
-      height: 132px;
-      background: linear-gradient(180deg, rgba(4, 8, 15, 0.72) 0%, rgba(4, 8, 15, 0.24) 60%, transparent 100%);
-      pointer-events: none;
-      z-index: 4;
-    }
-    .scrim-bottom {
-      position: absolute;
-      inset: auto 0 0 0;
-      height: 36%;
-      background: linear-gradient(0deg, rgba(4, 8, 15, 0.88) 0%, rgba(4, 8, 15, 0.48) 54%, transparent 100%);
-      pointer-events: none;
-      z-index: 4;
-    }
-
-    /* Top HUD */
-    .top-hud {
-      position: absolute;
-      top: max(12px, env(safe-area-inset-top));
-      left: 12px;
-      right: 12px;
+      left: 4.5%;
+      top: max(3.4%, env(safe-area-inset-top));
       z-index: 12;
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      pointer-events: none;
+      gap: 10px;
+      color: #ffffff;
+      text-shadow: var(--shadow-holo);
+      cursor: default;
     }
-    .hud-group {
-      display: flex;
+    .holo-weather-box {
+      display: inline-flex;
       align-items: center;
       gap: 6px;
-      flex-wrap: wrap;
-      pointer-events: auto;
     }
-    .glass-pill {
+    .holo-weather-icon {
+      width: clamp(19px, 2.25vh, 28px);
+      height: clamp(19px, 2.25vh, 28px);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+    .holo-weather-icon svg {
+      width: 100%;
+      height: 100%;
+      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.85));
+    }
+    .holo-temp-group {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.05;
+    }
+    .holo-temp {
+      font-size: clamp(18px, 2.4vh, 28px);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+    }
+    .holo-cond {
+      font-size: clamp(9.5px, 1vh, 11px);
+      color: rgba(255, 255, 255, 0.72);
+      margin-top: 2px;
+    }
+    .holo-datetime {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      line-height: 1.25;
+      padding-left: 8px;
+      border-left: 1px solid rgba(255, 255, 255, 0.22);
+    }
+    .holo-date {
+      font-size: clamp(10px, 1.1vh, 12.5px);
+      color: rgba(255, 255, 255, 0.88);
+      font-weight: 400;
+      white-space: nowrap;
+      padding-bottom: 3px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.3);
+    }
+    .holo-clock {
+      font-size: clamp(14px, 1.8vh, 21px);
+      font-weight: 500;
+      letter-spacing: 0.03em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ================= ZONE 2: TOP-RIGHT STATUS & DISCREET HOVER ADMIN ================= */
+    .holo-top-status {
+      position: absolute;
+      right: 5%;
+      top: max(4.2%, env(safe-area-inset-top));
+      z-index: 12;
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 6px 11px;
-      border-radius: 999px;
-      background: var(--glass);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid var(--border-soft);
-      color: var(--text-main);
-      font-size: 12px;
-      line-height: 1.2;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.26);
+      font-size: clamp(12px, 1.4vh, 15px);
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.9);
+      text-shadow: var(--shadow-holo);
+      pointer-events: none;
+      transition: opacity 0.25s ease;
     }
-    .live-dot {
-      width: 8px;
-      height: 8px;
+    .holo-status-dot {
+      width: 9px;
+      height: 9px;
       border-radius: 50%;
-      background: #f5b963;
-      box-shadow: 0 0 8px rgba(245, 185, 99, 0.75);
+      background: #8da2b5;
+      box-shadow: 0 0 8px rgba(141, 162, 181, 0.55);
       flex: none;
+      transition: background 0.25s ease, box-shadow 0.25s ease;
     }
-    .live-dot.connected {
-      background: var(--accent);
-      box-shadow: 0 0 10px rgba(124, 226, 204, 0.85);
-      animation: pulse-dot 2.4s ease-in-out infinite;
+    .holo-status-dot.waiting {
+      background: var(--holo-blue);
+      box-shadow: 0 0 12px rgba(59, 164, 255, 0.9);
     }
-    @keyframes pulse-dot {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.65; transform: scale(0.86); }
+    .holo-status-dot.awake,
+    .holo-status-dot.speaking {
+      background: var(--holo-amber);
+      box-shadow: 0 0 14px rgba(255, 120, 60, 0.95);
+      animation: dot-pulse 1.8s ease-in-out infinite;
     }
-    #persona-name {
-      font-weight: 650;
-      font-size: 13px;
-      color: #fff;
-    }
-    .divider {
-      width: 1px;
-      height: 11px;
-      background: rgba(255, 255, 255, 0.22);
-    }
-    .gesture-tag {
-      color: var(--accent);
-      font-weight: 500;
+    @keyframes dot-pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(0.84); opacity: 0.72; }
     }
 
-    /* A / B Switcher */
-    .mode-switch {
-      display: inline-flex;
-      padding: 3px;
-      border-radius: 999px;
-      background: var(--glass);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid var(--border-soft);
-      gap: 2px;
+    /* Discreet Admin Hover Bar (completely hidden in normal mouseless exhibition view) */
+    .admin-hover-bar {
+      position: absolute;
+      right: 12px;
+      top: max(12px, env(safe-area-inset-top));
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-4px);
+      transition: opacity 0.24s ease, transform 0.24s ease;
     }
-    .mode-pill {
-      border: 0;
-      background: transparent;
-      color: var(--text-dim);
-      padding: 5px 10px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: all 0.2s ease;
+    .stage.admin-revealed .admin-hover-bar {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0);
     }
-    .mode-pill:hover { color: #fff; }
-    .mode-pill.active {
-      background: linear-gradient(135deg, var(--accent), #5dc4f0);
-      color: var(--accent-dark);
-      font-weight: 650;
-      box-shadow: 0 2px 10px rgba(124, 226, 204, 0.35);
+    .stage.admin-revealed .holo-top-status {
+      opacity: 0;
     }
-
     .hud-btn {
       display: inline-flex;
       align-items: center;
       gap: 4px;
       border: 1px solid var(--border-soft);
-      background: var(--glass);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
+      background: rgba(12, 20, 32, 0.85);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
       color: var(--text-main);
       padding: 6px 10px;
-      min-height: 32px;
+      min-height: 30px;
       border-radius: 999px;
       font-size: 12px;
       cursor: pointer;
-      transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+      transition: background 0.18s ease, border-color 0.18s ease;
     }
-    .hud-btn:hover {
-      background: rgba(34, 52, 72, 0.78);
-      border-color: var(--border-hi);
-    }
-    .hud-btn:active { transform: scale(0.96); }
-    .hud-btn.active {
-      border-color: var(--accent);
-      color: var(--accent);
-    }
+    .hud-btn:hover { background: rgba(34, 52, 72, 0.9); border-color: var(--border-hi); }
+    .hud-btn.active { border-color: var(--accent); color: var(--accent); }
     .pill-count {
       background: rgba(124, 226, 204, 0.2);
       color: var(--accent);
@@ -273,47 +264,82 @@
       font-size: 11px;
       font-weight: 650;
     }
+    .pill-count.warn { background: rgba(255, 118, 87, 0.28); color: #ffb8a8; }
 
-    /* Floating sound prompt & reconnect CTA */
-    .center-cta {
+    /* ================= ZONE 3: LEFT-SHOULDER STANDBY GUIDE ================= */
+    .holo-left-col {
       position: absolute;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      z-index: 15;
+      left: 4.4%;
+      top: 13.8%;
+      width: 25.5%;
+      max-width: 268px;
+      z-index: 10;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      gap: 10px;
-      pointer-events: none;
+      align-items: flex-start;
+      text-align: left;
+      text-shadow: var(--shadow-holo);
     }
-    .cta-btn {
-      pointer-events: auto;
-      border: 1px solid var(--border-hi);
-      background: rgba(10, 22, 34, 0.78);
-      backdrop-filter: blur(18px);
-      color: #fff;
-      padding: 11px 20px;
-      border-radius: 999px;
-      font-size: 14px;
+    .holo-guide {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: clamp(7px, 1.05vh, 12px);
+      transition: opacity 0.28s ease, transform 0.28s ease;
+    }
+    .holo-guide.hidden-guide {
+      display: none;
+    }
+    .holo-role-badge {
+      font-size: clamp(10px, 1.08vh, 12px);
       font-weight: 600;
+      letter-spacing: 0.04em;
+      color: rgba(123, 238, 255, 0.92);
+      padding-bottom: 4px;
+      border-bottom: 1px solid rgba(123, 238, 255, 0.28);
+      width: 100%;
+    }
+    .holo-guide-step {
+      font-size: clamp(10.5px, 1.16vh, 13px);
+      line-height: 1.48;
+      color: rgba(255, 255, 255, 0.92);
+    }
+    .holo-guide-step .step-num {
+      color: var(--holo-cyan);
+      font-weight: 650;
+      margin-right: 4px;
+    }
+    .holo-samples {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+      margin-top: 4px;
+    }
+    .holo-sample-chip {
+      border: 0;
+      padding: 2px 0;
+      background: transparent;
+      color: rgba(214, 240, 255, 0.92);
+      font: inherit;
+      font-size: clamp(10.5px, 1.12vh, 12.5px);
+      text-align: left;
       cursor: pointer;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-      animation: float-cta 2.6s ease-in-out infinite;
+      text-shadow: var(--shadow-holo);
+      transition: color 0.16s ease, transform 0.16s ease;
     }
-    @keyframes float-cta {
-      0%, 100% { transform: translateY(0); }
-      50% { transform: translateY(-4px); }
+    .holo-sample-chip:hover {
+      color: #ffffff;
+      transform: translateX(3px);
     }
-    .hidden { display: none !important; }
 
-    /* Cinema Live Subtitles */
+    /* Cinema Live Subtitles (Bottom-Centered Frosted Glass Two-Line KTV) */
     .subtitle-layer {
       position: absolute;
       left: 16px;
       right: 16px;
-      bottom: calc(92px + env(safe-area-inset-bottom));
-      z-index: 10;
+      bottom: calc(max(6.2%, 52px) + env(safe-area-inset-bottom));
+      z-index: 13;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -340,6 +366,10 @@
       overflow: hidden;
       text-overflow: ellipsis;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+      transition: opacity 0.35s ease;
+    }
+    .subtitle-user.caption-user-fading {
+      opacity: 0.38;
     }
     .subtitle-assistant {
       max-width: 94%;
@@ -363,135 +393,195 @@
       border-color: rgba(124, 226, 204, 0.42);
       box-shadow: 0 12px 34px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(124, 226, 204, 0.16);
     }
+    .caption-line { display: block; overflow-wrap: anywhere; }
+    .caption-previous { opacity: 0.56; font-size: 0.88em; }
+    .caption-current { color: #ffffff; }
+    .caption-current.caption-clause-enter { animation: caption-fade-in 0.16s ease-out; }
+    @keyframes caption-fade-in {
+      from { opacity: 0.72; }
+      to { opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .caption-current.caption-clause-enter { animation: none; }
+    }
+    .sub-spoken { color: #ffffff; }
+    .sub-upcoming { color: rgba(255, 255, 255, 0.58); }
 
-    /* Toast / Error strip above dock */
+    /* ================= ZONE 4: RIGHT-SHOULDER BLUE SPECTRUM + PROMPT + GLOWING MIC ================= */
+    .holo-right-col {
+      position: absolute;
+      right: 4.2%;
+      top: 24.5%;
+      width: 23%;
+      max-width: 240px;
+      z-index: 11;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      text-align: center;
+    }
+    .holo-wave {
+      width: 100%;
+      height: clamp(32px, 4.2vh, 52px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(3px, 0.45vw, 5px);
+      pointer-events: none;
+    }
+    .holo-wave-bar {
+      width: clamp(2.5px, 0.34vw, 4px);
+      height: 4px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, #7beeff 0%, #3ba4ff 55%, #1d64e8 100%);
+      box-shadow: 0 0 8px rgba(59, 164, 255, 0.55);
+      transition: background 0.25s ease;
+    }
+    .holo-wave.pre-sleep .holo-wave-bar {
+      background: linear-gradient(180deg, #ffd19b 0%, #ff8547 100%);
+      box-shadow: 0 0 10px rgba(255, 133, 71, 0.65);
+    }
+    .holo-wave.barge-over .holo-wave-bar {
+      background: linear-gradient(180deg, #ffd68a 0%, #ff8a2b 60%, #ff581a 100%);
+      box-shadow: 0 0 12px rgba(255, 128, 43, 0.85);
+    }
+    .holo-prompt-state {
+      font-size: clamp(11px, 1.32vh, 14px);
+      font-weight: 500;
+      color: rgba(232, 245, 255, 0.9);
+      text-shadow: var(--shadow-holo);
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+    .mic-orb {
+      width: clamp(44px, 5.2vh, 58px);
+      height: clamp(44px, 5.2vh, 58px);
+      border-radius: 50%;
+      border: 1.5px solid rgba(123, 238, 255, 0.72);
+      background: radial-gradient(circle at 35% 30%, #3da9ff 0%, #1660e0 68%, #0b3996 100%);
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      box-shadow:
+        0 0 20px rgba(45, 142, 255, 0.65),
+        0 0 42px rgba(45, 142, 255, 0.25),
+        inset 0 1px 4px rgba(255, 255, 255, 0.45);
+      transition: transform 0.16s ease, box-shadow 0.25s ease, opacity 0.2s ease, border-color 0.25s ease;
+    }
+    .mic-orb svg { width: 46%; height: 46%; fill: currentColor; }
+    .mic-orb:disabled { opacity: 0.45; cursor: not-allowed; }
+    .mic-orb:active { transform: scale(0.95); }
+    .mic-orb.listening {
+      box-shadow: 0 0 24px rgba(61, 169, 255, 0.8), 0 0 48px rgba(61, 169, 255, 0.35);
+    }
+    .mic-orb.awake {
+      border-color: #9ff6ff;
+      box-shadow: 0 0 28px rgba(96, 198, 255, 0.95), 0 0 56px rgba(59, 164, 255, 0.5);
+    }
+    .mic-orb.pre-sleep {
+      border-color: #ffb685;
+      background: radial-gradient(circle at 35% 30%, #ff9b59 0%, #d45520 75%, #8a2c0c 100%);
+      box-shadow: 0 0 26px rgba(255, 130, 64, 0.85);
+    }
+    .mic-orb.barge-over {
+      border-color: #ffbd70;
+      box-shadow: 0 0 28px rgba(255, 132, 42, 0.92), 0 0 54px rgba(255, 102, 26, 0.45);
+    }
+
+    /* ================= ZONE 5: BOTTOM PEDESTAL PROMPT & SAFE OVERLAY CTAs ================= */
+    .holo-bottom-tip {
+      position: absolute;
+      bottom: max(2.2%, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 12;
+      font-size: clamp(13px, 1.5vh, 17px);
+      font-weight: 500;
+      letter-spacing: 0.14em;
+      color: rgba(255, 255, 255, 0.9);
+      text-shadow: var(--shadow-holo);
+      white-space: nowrap;
+      cursor: pointer;
+      padding: 4px 12px;
+      border: 0;
+      background: transparent;
+    }
+    .center-cta {
+      position: absolute;
+      bottom: calc(max(12.5%, 104px) + env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+      max-width: 90%;
+    }
+    .connect-banner {
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(10, 18, 30, 0.72);
+      border: 1px solid rgba(123, 238, 255, 0.25);
+      color: #d6ecf5;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .cta-btn {
+      pointer-events: auto;
+      border: 1px solid rgba(123, 238, 255, 0.55);
+      background: rgba(10, 22, 36, 0.82);
+      backdrop-filter: blur(14px);
+      color: #fff;
+      padding: 9px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      animation: float-cta 2.6s ease-in-out infinite;
+    }
+    @keyframes float-cta {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-3px); }
+    }
+
     .stage-toast {
       position: absolute;
       left: 16px;
       right: 16px;
-      bottom: calc(74px + env(safe-area-inset-bottom));
-      z-index: 11;
+      top: max(56px, calc(env(safe-area-inset-top) + 52px));
+      z-index: 16;
       display: flex;
       justify-content: center;
       pointer-events: none;
     }
     .error-pill {
-      padding: 5px 12px;
-      border-radius: 999px;
-      background: rgba(68, 22, 18, 0.85);
-      border: 1px solid rgba(255, 156, 122, 0.45);
-      color: #ffd5c7;
-      font-size: 12px;
+      pointer-events: auto;
       max-width: 92%;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(126, 28, 28, 0.88);
+      border: 1px solid rgba(255, 160, 146, 0.45);
+      color: #ffe2dc;
+      font-size: 12px;
       text-align: center;
+      cursor: pointer;
     }
     .error-pill:empty { display: none; }
 
-    /* Bottom Floating Glass Dock */
-    .bottom-dock {
-      position: absolute;
-      left: 12px;
-      right: 12px;
-      bottom: max(14px, env(safe-area-inset-bottom));
-      z-index: 12;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 8px 10px;
-      border-radius: 22px;
-      background: rgba(10, 17, 28, 0.78);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 1px solid var(--border-soft);
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48);
-    }
-    .mic-orb {
-      flex: none;
-      height: 42px;
-      padding: 0 14px;
-      border-radius: 999px;
-      border: 1px solid rgba(124, 226, 204, 0.35);
-      background: rgba(24, 48, 56, 0.85);
-      color: var(--accent);
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      transition: all 0.2s ease;
-    }
-    .mic-orb.listening {
-      background: linear-gradient(135deg, #1b685c, #18516d);
-      color: #fff;
-      border-color: var(--accent);
-      box-shadow: 0 0 0 0 rgba(124, 226, 204, 0.55);
-      animation: mic-halo 2s infinite;
-    }
-    .mic-orb.awake {
-      background: linear-gradient(135deg, var(--accent), #4dbff2);
-      color: var(--accent-dark);
-      border-color: #fff;
-      box-shadow: 0 0 18px rgba(124, 226, 204, 0.55);
-    }
-    .mic-orb:disabled { opacity: 0.45; cursor: default; animation: none; }
-    @keyframes mic-halo {
-      0% { box-shadow: 0 0 0 0 rgba(124, 226, 204, 0.5); }
-      70% { box-shadow: 0 0 0 10px rgba(124, 226, 204, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(124, 226, 204, 0); }
-    }
-    .dock-form {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .dock-form input {
-      flex: 1;
-      min-width: 0;
-      height: 42px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: rgba(255, 255, 255, 0.06);
-      color: #fff;
-      border-radius: 14px;
-      padding: 0 13px;
-      font-size: 14px;
-      outline: none;
-    }
-    .dock-form input::placeholder { color: #8da5b6; }
-    .dock-form input:focus { border-color: var(--accent); background: rgba(255, 255, 255, 0.09); }
-    .dock-btn {
-      flex: none;
-      height: 42px;
-      padding: 0 14px;
-      border-radius: 14px;
-      border: 1px solid var(--border-soft);
-      background: rgba(34, 52, 72, 0.85);
-      color: #edf5fa;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .dock-btn.primary {
-      background: linear-gradient(135deg, var(--accent), #5bc0f2);
-      color: var(--accent-dark);
-      border-color: transparent;
-    }
-    .dock-btn.warn {
-      background: rgba(255, 138, 101, 0.2);
-      border-color: rgba(255, 156, 122, 0.55);
-      color: #ffcdb9;
-    }
-    .dock-btn:disabled { opacity: 0.42; cursor: default; }
-
-    /* Slide-over Workbench Drawer */
+    /* ================= RIGHT SLIDE-OVER WORKBENCH DRAWER (REMOTE DEBUG / SETTINGS) ================= */
     .drawer-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(2, 6, 12, 0.56);
-      backdrop-filter: blur(4px);
       z-index: 950;
+      background: rgba(2, 6, 12, 0.58);
+      backdrop-filter: blur(6px);
       display: flex;
       justify-content: flex-end;
     }
@@ -499,13 +589,13 @@
       width: min(460px, 100vw);
       height: 100%;
       background: var(--bg-panel);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
       border-left: 1px solid var(--border-soft);
+      padding: 14px 16px 18px;
+      overflow-y: auto;
       display: flex;
       flex-direction: column;
-      padding: 18px;
-      color: var(--text-main);
       box-shadow: -20px 0 60px rgba(0, 0, 0, 0.55);
     }
     .drawer-head {
@@ -516,274 +606,369 @@
       padding-bottom: 10px;
       border-bottom: 1px solid rgba(255, 255, 255, 0.1);
     }
-    .drawer-head h2 { margin: 0; font-size: 16px; }
-    .drawer-sub { font-size: 12px; color: var(--text-dim); }
-    .tabs { display: flex; gap: 6px; margin: 12px 0; }
-    .tabs button {
-      flex: 1;
-      padding: 8px 6px;
-      border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: rgba(255, 255, 255, 0.05);
-      color: var(--text-main);
-      font-size: 13px;
-      cursor: pointer;
-    }
-    .tabs button.selected {
-      background: linear-gradient(135deg, var(--accent), #5bc0f2);
-      color: var(--accent-dark);
-      border-color: transparent;
-      font-weight: 650;
-    }
-    .view {
-      display: flex;
-      flex-direction: column;
-      flex: 1;
-      min-height: 0;
-      overflow: auto;
-      padding-right: 2px;
-    }
-    .config {
-      padding: 11px 12px;
-      background: rgba(6, 12, 20, 0.72);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      margin-bottom: 10px;
-      font-size: 12px;
-    }
-    .config > div {
-      display: flex;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 2px 0;
-    }
-    .muted { color: var(--text-dim); font-size: 12px; }
-    .buttons { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
-    .panel-btn {
-      padding: 8px 12px;
-      border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      background: rgba(34, 52, 72, 0.85);
-      color: #fff;
-      font-size: 13px;
-      cursor: pointer;
-    }
-    .panel-btn.primary {
-      background: linear-gradient(135deg, var(--accent), #5bc0f2);
-      color: var(--accent-dark);
-      border-color: transparent;
-      font-weight: 650;
-    }
-    .panel-btn:disabled { opacity: 0.45; cursor: default; }
-    #messages {
-      flex: 1;
-      min-height: 180px;
-      overflow: auto;
-      margin: 10px 0;
-      background: rgba(6, 12, 20, 0.75);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 12px;
-    }
-    .message {
-      padding: 9px 12px;
-      margin: 8px 0;
-      border-radius: 12px;
-      background: rgba(32, 51, 70, 0.82);
-      white-space: pre-wrap;
-      word-break: break-word;
-      font-size: 13px;
-    }
-    .message.user { background: rgba(25, 74, 67, 0.85); margin-left: 24px; }
-    .message.assistant { margin-right: 16px; }
-    .message label { display: block; font-size: 11px; color: var(--text-dim); margin-bottom: 2px; }
-    .switch {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 11px 0;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.09);
-      gap: 12px;
-    }
-    .switch input { flex: none; width: 20px; height: 20px; accent-color: var(--accent); }
-    .switch small { display: block; color: var(--text-dim); font-size: 12px; }
-    .drawer-panel select,
-    .drawer-panel textarea,
-    .drawer-panel input[type="text"],
-    #knowledge-title {
-      font: inherit;
-      background: rgba(6, 12, 20, 0.82);
-      color: var(--text-main);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      border-radius: 10px;
-      padding: 9px 11px;
-      width: 100%;
-      margin: 6px 0 10px;
-    }
-    .drawer-panel textarea { min-height: 135px; resize: vertical; }
-    .doc { padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.09); font-size: 13px; }
-    .doc button { float: right; padding: 3px 9px; font-size: 12px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 138, 101, 0.18); color: #ffd4c6; cursor: pointer; }
-    #audit { font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--text-dim); }
-    #settings-message, #knowledge-message { color: var(--accent); font-size: 12px; margin: 8px 0; min-height: 18px; }
-    #metrics { font-size: 12px; color: var(--text-dim); margin: 4px 0; }
-    .fay-quick {
-      display: flex;
-      gap: 8px;
-      margin: 8px 0;
-    }
-    .fay-quick button { flex: 1; }
-
-    /* Fay Native Admin Modal */
-    .fay-modal-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 980;
-      background: rgba(2, 6, 12, 0.72);
-      backdrop-filter: blur(8px);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-    }
-    .fay-modal-card {
-      width: min(1240px, 96vw);
-      height: min(88dvh, 880px);
-      background: #0d1522;
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      border-radius: 20px;
-      overflow: hidden;
-      display: flex;
-      flex-direction: column;
-      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.72);
-    }
-    .fay-modal-bar {
+    .drawer-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
+    .drawer-sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+    .drawer-quick-bar {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      padding: 10px 14px;
-      background: rgba(16, 26, 40, 0.96);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      gap: 8px;
+      margin: 10px 0 4px;
+      padding: 8px;
+      border-radius: 14px;
+      background: rgba(6, 12, 20, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.08);
     }
-    .fay-modal-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-    .fay-modal-tab {
-      padding: 6px 12px;
+    .quick-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .mode-switch {
+      display: inline-flex;
+      padding: 3px;
       border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
       background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border-soft);
+      gap: 2px;
+    }
+    .mode-pill {
+      border: 0;
+      background: transparent;
       color: var(--text-dim);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .mode-pill.active {
+      background: linear-gradient(135deg, var(--accent), #5dc4f0);
+      color: var(--accent-dark);
+      font-weight: 650;
+    }
+    .drawer-panel .task-preset { cursor: default; white-space: nowrap; gap: 4px; }
+    .drawer-panel .task-preset select {
+      width: auto; margin: 0; padding: 0 2px; border: 0; border-radius: 6px;
+      background: transparent; color: inherit; font: inherit; color-scheme: dark; cursor: pointer;
+    }
+    .drawer-panel .task-preset select option { background: #182533; }
+    .task-preset-status { flex: 1 0 100%; font-size: 11px; color: var(--accent); padding: 2px 4px 0; }
+    .task-preset-status:empty { display: none; }
+
+    .tabs { display: flex; gap: 5px; margin: 10px 0 12px; flex-wrap: wrap; }
+    .tabs button {
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-dim);
+      padding: 7px 11px;
+      border-radius: 10px;
       font-size: 12px;
       cursor: pointer;
     }
-    .fay-modal-tab.active {
-      background: var(--accent);
-      color: var(--accent-dark);
-      border-color: transparent;
-      font-weight: 650;
+    .tabs button.selected {
+      background: rgba(124, 226, 204, 0.16);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
     }
-    .fay-modal-actions { display: flex; align-items: center; gap: 8px; }
-    .fay-modal-actions a {
-      color: var(--accent);
+    .view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+    .config {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 6px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(6, 12, 20, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      margin-bottom: 10px;
       font-size: 12px;
-      text-decoration: none;
-      padding: 6px 10px;
-      border-radius: 999px;
-      border: 1px solid rgba(124, 226, 204, 0.3);
     }
-    .fay-frame-wrap {
+    .config > div { display: flex; justify-content: space-between; gap: 8px; }
+    .config strong { color: #fff; font-weight: 550; text-align: right; word-break: break-all; }
+    .muted { color: var(--text-dim); font-size: 12px; line-height: 1.5; }
+    .buttons { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+    .panel-btn {
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-main);
+      padding: 8px 13px;
+      border-radius: 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .panel-btn:hover { background: rgba(255, 255, 255, 0.14); }
+    .panel-btn.primary { background: linear-gradient(135deg, var(--accent), #52bddb); color: var(--accent-dark); border-color: transparent; font-weight: 650; }
+    .panel-btn.warn { background: rgba(255, 118, 87, 0.2); border-color: rgba(255, 140, 112, 0.45); color: #ffd4c9; }
+    .panel-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+
+    .drawer-ask-form {
+      display: flex;
+      gap: 6px;
+      margin: 6px 0;
+    }
+    .drawer-ask-form input {
       flex: 1;
-      min-height: 0;
-      background: #f5f7fa;
-      overflow: auto;
+      min-width: 0;
+      margin: 0;
+      padding: 8px 11px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: rgba(5, 11, 18, 0.85);
+      color: #fff;
+      font-size: 13px;
+      outline: none;
     }
-    .fay-frame-wrap iframe {
-      width: 100%;
-      height: 100%;
-      min-width: 900px;
-      border: 0;
-      display: block;
+    .drawer-ask-form input:focus { border-color: var(--accent); }
+
+    #messages {
+      flex: 1;
+      min-height: 180px;
+      overflow-y: auto;
+      padding: 10px;
+      border-radius: 12px;
+      background: rgba(5, 10, 18, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      margin-top: 8px;
     }
+    .message { margin-bottom: 10px; }
+    .message label { display: block; font-size: 11px; color: var(--accent); margin-bottom: 2px; font-weight: 600; }
+    .message.user label { color: #7ac4ff; }
+    .message span { display: block; white-space: pre-wrap; line-height: 1.5; font-size: 13px; }
+    #metrics { margin-top: 8px; font-size: 12px; color: var(--accent); min-height: 18px; }
+
+    label.switch {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 2px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); cursor: pointer;
+    }
+    label.switch small { display: block; color: var(--text-dim); font-size: 11px; margin-top: 2px; }
+    select, textarea, input[type="text"], #knowledge-title {
+      width: 100%; background: rgba(6, 12, 20, 0.86); color: var(--text-main);
+      border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 10px; padding: 9px 11px;
+      font: inherit; font-size: 13px; margin: 5px 0 9px;
+    }
+    textarea { min-height: 100px; resize: vertical; }
+    .cfg-card {
+      padding: 10px 12px; border-radius: 12px; background: rgba(6, 12, 20, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.1); margin-bottom: 10px;
+    }
+    .cfg-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .cfg-badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(124, 226, 204, 0.16); color: var(--accent); transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease; }
+    .cfg-badge.speaking-over-threshold { background: rgba(255, 126, 41, 0.25); color: #ffb980; border: 1px solid rgba(255, 145, 66, 0.55); }
+    .cfg-badge.below-listen { background: rgba(132, 164, 186, 0.16); color: #9db4c4; }
+    .preset-row { display: flex; gap: 6px; margin-bottom: 8px; }
+    .preset-btn {
+      flex: 1; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.05); color: var(--text-dim); font-size: 12px; cursor: pointer;
+    }
+    .preset-btn.active { background: rgba(124, 226, 204, 0.2); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .range-slider { width: 100%; accent-color: var(--accent); cursor: pointer; margin: 2px 0 6px; }
+    .range-slider.warn { accent-color: #ff9c7a; }
+    .db-meter-wrap { margin: 8px 0 10px; }
+    .db-meter-track {
+      position: relative; height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden;
+      transition: box-shadow 0.14s ease, background 0.14s ease;
+    }
+    .db-meter-track.speaking-over-threshold {
+      background: rgba(255, 126, 41, 0.16);
+      box-shadow: 0 0 0 1px rgba(255, 145, 66, 0.72), 0 0 12px rgba(255, 120, 48, 0.3);
+    }
+    .db-meter-fill {
+      height: 100%; width: 0%; background: linear-gradient(90deg, #3ac29b, #7ce2cc);
+      transition: width 0.08s linear, background 0.14s ease, box-shadow 0.14s ease;
+    }
+    .db-meter-fill.below-listen {
+      background: rgba(132, 164, 186, 0.44);
+    }
+    .db-meter-fill.speaking-over-threshold {
+      background: linear-gradient(90deg, #ffad3b, #ff7b29 60%, #ff5518);
+      box-shadow: 0 0 10px rgba(255, 126, 41, 0.78);
+    }
+    .db-mark { position: absolute; top: 0; bottom: 0; width: 2px; transform: translateX(-1px); }
+    .db-mark.listen { background: #58b8ff; }
+    .db-mark.barge { background: #ff7b6b; }
+    .db-sliders { display: grid; gap: 4px; }
+    .fay-quick { display: flex; gap: 8px; margin-bottom: 10px; }
+    .fay-quick button { flex: 1; }
+    .doc {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 8px 10px; border-radius: 10px; background: rgba(6, 12, 20, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.08); margin-top: 6px; font-size: 12px;
+    }
+    .doc button { border: 0; background: transparent; color: #ff9c7a; cursor: pointer; }
+    #audit { font-size: 11px; color: var(--text-dim); white-space: pre-wrap; margin-top: 8px; max-height: 220px; overflow-y: auto; }
+    .log-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .filter-pill {
+      padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.05); color: var(--text-dim); font-size: 12px; cursor: pointer;
+    }
+    .filter-pill.active { background: rgba(124, 226, 204, 0.2); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .log-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+    .log-card {
+      padding: 10px 12px; border-radius: 12px; background: rgba(6, 12, 20, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.09); border-left: 3px solid var(--accent); font-size: 12px;
+    }
+    .log-card.error { border-left-color: #ff7b6b; background: rgba(46, 15, 16, 0.45); }
+    .log-card.warn { border-left-color: #f5b963; }
+    .log-card.interrupted { border-left-color: #58b8ff; }
+    .log-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; color: var(--text-dim); font-size: 11px; }
+    .log-status { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(124, 226, 204, 0.16); color: var(--accent); }
+    .log-status.error { background: rgba(255, 123, 107, 0.22); color: #ffb5ab; }
+    .log-status.warn { background: rgba(245, 185, 99, 0.22); color: #ffd996; }
+    .log-status.interrupted { background: rgba(88, 184, 255, 0.2); color: #a8dcff; }
+    .log-line { margin: 3px 0; word-break: break-word; line-height: 1.45; }
+    .log-err-msg { color: #ffc7bd; margin: 4px 0; word-break: break-word; }
+    .log-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; color: var(--text-dim); font-size: 11px; }
+    .log-card details { margin-top: 6px; }
+    .log-card summary { cursor: pointer; color: var(--text-dim); font-size: 11px; }
+    .log-card pre {
+      margin: 6px 0 0; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.45);
+      color: #c8d8e6; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto;
+    }
+    .audit-fold { margin-top: 12px; padding: 8px 10px; border-radius: 10px; background: rgba(6, 12, 20, 0.65); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .audit-fold summary { cursor: pointer; font-size: 12px; color: var(--text-dim); }
+
+    /* Fay Native Admin Modal */
+    .fay-modal-backdrop {
+      position: fixed; inset: 0; z-index: 980; background: rgba(2, 6, 12, 0.72);
+      backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .fay-modal-card {
+      width: min(1240px, 96vw); height: min(88dvh, 880px); background: #0d1522;
+      border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 20px; overflow: hidden; display: flex; flex-direction: column;
+    }
+    .fay-modal-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 14px; background: rgba(16, 26, 40, 0.96); border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .fay-modal-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .fay-modal-tab {
+      padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06); color: var(--text-dim); font-size: 12px; cursor: pointer;
+    }
+    .fay-modal-tab.active { background: var(--accent); color: var(--accent-dark); border-color: transparent; font-weight: 650; }
+    .fay-modal-actions { display: flex; align-items: center; gap: 8px; }
+    .fay-modal-actions a { color: var(--accent); font-size: 12px; text-decoration: none; padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(124, 226, 204, 0.3); }
+    .fay-frame-wrap { flex: 1; min-height: 0; background: #f5f7fa; overflow: auto; }
+    .fay-frame-wrap iframe { width: 100%; height: 100%; min-width: 900px; border: 0; display: block; }
   </style>
 </head>
 <body>
   <div class="studio">
-    <section class="stage" aria-label="数字人展示舞台">
-      <video id="avatar" autoplay playsinline muted></video>
-      <div class="scrim-top"></div>
-      <div class="scrim-bottom"></div>
+    <section class="stage" aria-label="全息数字人展台">
+      <video id="avatar" autoplay playsinline muted poster="/api/poster"></video>
+      <img id="poster-fallback" class="poster-fallback" src="/api/poster" alt="" onerror="this.style.display='none'">
 
-      <!-- Top Glass HUD -->
-      <header class="top-hud">
-        <div class="hud-group">
-          <div class="glass-pill" id="status-pill" title="点击查看连接详情">
-            <span class="live-dot" id="rtc-dot"></span>
-            <strong id="persona-name">小霖</strong>
-            <span class="divider"></span>
-            <span id="state">连接中</span>
-            <span class="divider"></span>
-            <span id="gesture-state" class="gesture-tag">自然待机</span>
-          </div>
-          <div class="mode-switch" role="group" aria-label="对话模式切换">
-            <button type="button" id="mode-qwen" class="mode-pill active" data-mode="qwen_realtime" title="端到端低延迟实时语音 + 挂载Fay人设与MCP">⚡ 极速语音</button>
-            <button type="button" id="mode-fay" class="mode-pill" data-mode="fay_agent" title="完整Fay认知流：人设、qa.csv、仿生记忆、MCP与TTS">🧠 Fay 认知</button>
+      <!-- Zone 1: Top-Left Weather + Date + Clock (matches MP4) -->
+      <div id="holo-ambient" class="holo-ambient" title="连续点击三次可打开控制台">
+        <div id="holo-weather-box" class="holo-weather-box hidden">
+          <span id="holo-weather-icon" class="holo-weather-icon" aria-hidden="true"></span>
+          <div class="holo-temp-group">
+            <span id="holo-temp" class="holo-temp">--°C</span>
+            <span id="holo-cond" class="holo-cond"></span>
           </div>
         </div>
-
-        <div class="hud-group">
-          <button type="button" id="sound" class="hud-btn" title="开启或查看音频状态">🔊 声音</button>
-          <button type="button" id="subtitle-btn" class="hud-btn active" title="切换字幕显示模式">💬 字幕·智能</button>
-          <button type="button" id="fay-persona-btn" class="hud-btn" title="打开Fay原生性格与人设控制台">🎭 人设</button>
-          <button type="button" id="fay-mcp-btn" class="hud-btn" title="打开Fay原生MCP服务管理">🔌 MCP <span id="mcp-count-badge" class="pill-count">0</span></button>
-          <button type="button" id="workbench-btn" class="hud-btn" title="对话记录、模型能力与业务资料">⚙️ 工作台</button>
-          <button type="button" id="fs-fit-btn" class="hud-btn hidden" title="切换全屏画面比例（完整全身 / 铺满屏幕）">📐 完整全身</button>
-          <button type="button" id="fullscreen" class="hud-btn" aria-pressed="false" title="切换人物全屏展示（双击人物画面也可切换）">⛶ 人物全屏</button>
+        <div class="holo-datetime">
+          <div id="holo-date" class="holo-date">--月--日 星期-</div>
+          <div id="holo-clock" class="holo-clock">--:--</div>
         </div>
-      </header>
-
-      <!-- Centered Sound / Reconnect CTA -->
-      <div class="center-cta">
-        <button type="button" id="sound-prompt" class="cta-btn hidden">🔊 点击开启小霖声音</button>
-        <button type="button" id="reconnect" class="cta-btn" hidden>↻ 重新连接音视频</button>
       </div>
 
-      <!-- Cinema Live Subtitles -->
-      <div id="subtitle-layer" class="subtitle-layer faded" aria-live="polite">
+      <!-- Zone 2: Top-Right Status Indicator + Discreet Hover Admin Bar -->
+      <div id="holo-top-status" class="holo-top-status">
+        <span id="rtc-dot" class="holo-status-dot"></span>
+        <span id="holo-status-text">连接中…</span>
+      </div>
+      <div id="admin-hover-bar" class="admin-hover-bar">
+        <button type="button" id="sound" class="hud-btn" title="开启或关闭声音">🔇 点击开声</button>
+        <button type="button" id="workbench-btn" class="hud-btn" title="控制台 (Ctrl+K)">⚙️ 控制台 <span id="error-count-badge" class="pill-count warn hidden">0</span></button>
+        <button type="button" id="fs-fit-btn" class="hud-btn hidden" title="切换全屏画面比例">📐 完整全身</button>
+        <button type="button" id="fullscreen" class="hud-btn" aria-pressed="false" title="切换全屏">⛶ 全屏</button>
+      </div>
+
+      <!-- Zone 3: Left-Shoulder Floating Standby Guide -->
+      <div id="holo-left-col" class="holo-left-col">
+        <div id="holo-guide" class="holo-guide">
+          <div id="holo-role-badge" class="holo-role-badge">小霖 · 全息语音交互</div>
+          <div class="holo-guide-step"><span class="step-num">1.</span>对我说“<b id="holo-wake-word" style="color:#fff;">小霖小霖</b>”唤醒对话，也可直呼唤醒词连同问题一起说。</div>
+          <div class="holo-guide-step">
+            <span class="step-num">2.</span>试着问我：
+            <div id="holo-samples" class="holo-samples"></div>
+          </div>
+          <div class="holo-guide-step"><span class="step-num">3.</span>回答途中说“<b style="color:#fff;">停止回复</b>”或“<b style="color:#fff;">打断</b>”随时插话；说“<b style="color:#fff;">再见</b>”自动退回待机。</div>
+        </div>
+      </div>
+
+      <!-- Zone 4: Right-Shoulder Dynamic Blue Wave + Status Label + Glowing Mic -->
+      <div id="holo-right-col" class="holo-right-col">
+        <div id="holo-wave" class="holo-wave" aria-hidden="true"></div>
+        <div id="holo-prompt-state" class="holo-prompt-state">准备连接中…</div>
+        <button type="button" id="mic" class="mic-orb" disabled title="点击开启或关闭语音唤醒" aria-label="语音交互麦克风">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5-3c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Bottom-Centered Cinema Live Subtitles -->
+      <div id="subtitle-layer" class="subtitle-layer hidden faded" aria-live="polite">
         <div id="subtitle-user" class="subtitle-user hidden"></div>
         <div id="subtitle-assistant" class="subtitle-assistant hidden"></div>
       </div>
 
-      <div class="stage-toast">
-        <div class="error-pill" id="error" role="alert"></div>
+      <!-- Zone 5: Bottom Pedestal Voice-Interrupt Tip & Initial Browser Activation CTA -->
+      <button type="button" id="holo-bottom-tip" class="holo-bottom-tip">说 小霖小霖 唤醒</button>
+
+      <div class="center-cta">
+        <div id="connect-banner" class="connect-banner">小霖正在就位，音视频连接中…</div>
+        <button type="button" id="sound-prompt" class="cta-btn hidden">轻触屏幕开启全息声音与语音监听</button>
+        <button type="button" id="reconnect" class="cta-btn" hidden>↻ 重新连接音视频</button>
       </div>
 
-      <!-- Bottom Floating Dock -->
-      <footer class="bottom-dock">
-        <button type="button" id="mic" class="mic-orb" disabled>🎙️ 开启唤醒</button>
-        <button type="button" id="interrupt" class="dock-btn warn" disabled>⏹ 打断</button>
-        <form id="question" class="dock-form">
-          <input id="text" aria-label="输入问题" placeholder="说“小霖小霖”，或输入问题…" maxlength="500" autocomplete="off">
-          <button type="submit" id="send" class="dock-btn primary" disabled>发送</button>
-        </form>
-      </footer>
+      <div class="stage-toast">
+        <div class="error-pill" id="error" role="alert" title="点击查看日志详情"></div>
+      </div>
     </section>
   </div>
 
-  <!-- Slide-over Workbench Drawer -->
-  <aside id="workbench-drawer" class="drawer-backdrop hidden" aria-label="数字人工作台">
+  <!-- Slide-over Workbench Drawer (accessible via top-right hover / triple-click clock / Ctrl+K / ?console=1) -->
+  <aside id="workbench-drawer" class="drawer-backdrop hidden" aria-label="数字人控制台">
     <section class="drawer-panel">
       <div class="drawer-head">
         <div>
-          <h2>数字人工作台</h2>
+          <h2><span id="persona-name">小霖</span> · 控制台</h2>
           <div class="drawer-sub" id="rtc">音视频连接中</div>
+          <div class="drawer-sub" id="status-pill"><span id="state">连接中</span> · <span id="gesture-state">自然待机</span></div>
         </div>
         <button type="button" id="close-workbench" class="panel-btn">✕ 关闭</button>
       </div>
 
+      <div class="drawer-quick-bar">
+        <div class="mode-switch" role="group" aria-label="对话模式切换">
+          <button type="button" id="mode-qwen" class="mode-pill active" data-mode="qwen_realtime" title="端到端低延迟实时语音 + 挂载Fay人设与MCP">⚡ 极速语音</button>
+          <button type="button" id="mode-fay" class="mode-pill" data-mode="fay_agent" title="完整Fay认知流：人设、qa.csv、仿生记忆、MCP与TTS">🧠 Fay 认知</button>
+        </div>
+        <div class="quick-pills">
+          <label id="fay-task-wrap" class="hud-btn task-preset hidden" title="切换当前展示任务场景">
+            <span aria-hidden="true">📋</span><span class="task-preset-label">任务</span>
+            <select id="fay-task" aria-label="任务预设" disabled>
+              <option value="" disabled>载入中</option>
+              <option>部门接待</option>
+              <option>项目讲解</option>
+              <option>通用问答</option>
+            </select>
+          </label>
+          <button type="button" id="subtitle-btn" class="hud-btn active" title="切换字幕显示模式">💬 字幕·智能</button>
+          <button type="button" id="fay-persona-btn" class="hud-btn" title="打开Fay原生性格与人设控制台">🎭 人设</button>
+          <button type="button" id="fay-mcp-btn" class="hud-btn" title="打开Fay原生MCP服务管理">🔌 MCP <span id="mcp-count-badge" class="pill-count">0</span></button>
+        </div>
+        <div class="task-preset-status" id="fay-task-status" role="status"></div>
+      </div>
+
       <nav class="tabs">
-        <button type="button" class="selected" data-view="chat">对话</button>
-        <button type="button" data-view="settings">模型与能力</button>
-        <button type="button" data-view="knowledge">知识与记录</button>
+        <button type="button" class="selected" data-view="chat">💬 对话调试</button>
+        <button type="button" data-view="voice">🎙️ 语音断点</button>
+        <button type="button" data-view="model">🧠 模型能力</button>
+        <button type="button" data-view="knowledge">📚 知识库</button>
+        <button type="button" data-view="logs">📋 日志</button>
       </nav>
 
       <section id="chat-view" class="view">
@@ -792,22 +977,125 @@
           <div><span class="muted">实时模型</span><strong id="current-model">qwen-audio-3.1-realtime-flash</strong></div>
           <div><span class="muted">音色 / 形象</span><strong>longanqian_v3.1 · 50fps DiT-v2</strong></div>
           <div><span class="muted">唤醒状态</span><span id="wake-state">唤醒词：小霖小霖</span></div>
+          <div><span class="muted">断点策略</span><span id="current-vad-summary">900ms · 防回声保护</span></div>
         </div>
 
+        <form id="question" class="drawer-ask-form">
+          <input id="text" aria-label="远程调试输入问题" placeholder="输入调试问题直接提问…" maxlength="500" autocomplete="off">
+          <button type="submit" id="send" class="panel-btn primary" disabled>发送</button>
+        </form>
+
         <div class="buttons">
+          <button type="button" id="interrupt" class="panel-btn warn" disabled>⏹ 打断播报</button>
           <button type="button" id="sleep" class="panel-btn" disabled>返回待唤醒</button>
-          <button type="button" id="stop" class="panel-btn" disabled>停止对话</button>
+          <button type="button" id="stop" class="panel-btn" disabled>停止语音</button>
         </div>
 
         <div id="messages" aria-live="polite"></div>
         <div id="metrics"></div>
         <div class="muted" style="margin-top:6px;">
           <span id="capability-status">正在读取能力开关</span><br>
-          点击「🎭 人设」或「🔌 MCP」可直接管理 Fay 性格配置与 MCP 工具，保存后自动同步。
+          快捷键 <b>Ctrl+K</b> 或鼠标移至舞台右上角可随时打开控制台。
         </div>
       </section>
 
-      <section id="settings-view" class="view hidden">
+      <section id="voice-view" class="view hidden">
+        <div class="cfg-card">
+          <div class="cfg-head">
+            <b>自定义唤醒词</b>
+            <span id="wake-word-badge" class="cfg-badge">小霖小霖</span>
+          </div>
+          <div class="preset-row">
+            <button type="button" class="preset-btn active" data-wake-preset="小霖小霖">小霖小霖</button>
+            <button type="button" class="preset-btn" data-wake-preset="你好小霖">你好小霖</button>
+            <button type="button" class="preset-btn" data-wake-preset="嗨小霖">嗨小霖</button>
+          </div>
+          <input type="text" id="wake-word-input" aria-label="自定义唤醒词" placeholder="输入唤醒词，多个别名可用逗号分隔（2–12字）" maxlength="80" value="小霖小霖" autocomplete="off">
+          <small class="muted">支持中文或英文短语，多个别名用逗号分隔（如：小霖小霖，数字管家）；保存后立即热更新，不中断视频画面。</small>
+        </div>
+
+        <div class="cfg-card">
+          <div class="cfg-head">
+            <b>对话断句静音时长</b>
+            <span id="vad-silence-val" class="cfg-badge">900 ms · 标准</span>
+          </div>
+          <div class="preset-row">
+            <button type="button" class="preset-btn" data-vad-ms="600">灵敏 · 600ms</button>
+            <button type="button" class="preset-btn active" data-vad-ms="900">标准 · 900ms</button>
+            <button type="button" class="preset-btn" data-vad-ms="1300">从容 · 1300ms</button>
+          </div>
+          <input type="range" id="vad-silence-range" class="range-slider" min="400" max="2000" step="50" value="900" aria-label="断句静音时长毫秒数">
+          <small class="muted">说话停顿超过该时长后判定说完；调大可防止思考或换气时被抢话。</small>
+        </div>
+
+        <label class="switch">
+          <span>
+            <b>允许小霖说话时自由语音插话</b>
+            <small>关闭时：高分贝防回声保护 + 支持喊“停止回复 / 打断”口令切断播报；开启时：达到插话分贝持续0.4秒直接全双工插话。</small>
+          </span>
+          <input id="barge_in_enabled" type="checkbox">
+        </label>
+
+        <div class="cfg-card" style="margin-top:10px;">
+          <div class="cfg-head">
+            <b>实时麦克风电平 &amp; 分贝门限</b>
+            <span id="mic-db-val" class="cfg-badge">未开启麦克风</span>
+          </div>
+          <div class="db-meter-wrap">
+            <div id="mic-db-track" class="db-meter-track">
+              <div id="mic-db-fill" class="db-meter-fill"></div>
+              <div id="listen-db-mark" class="db-mark listen" title="平时收音门限"></div>
+              <div id="barge-db-mark" class="db-mark barge" title="播报插话门限"></div>
+            </div>
+          </div>
+          <div class="db-sliders">
+            <label for="listen-db-range" class="muted">平时收音门限：<b id="listen-db-val">-40 dBFS</b>（蓝线，过滤展厅底噪）</label>
+            <input type="range" id="listen-db-range" class="range-slider" min="-60" max="-20" step="1" value="-40">
+            <label for="barge-db-range" class="muted">播报插话/口令门限：<b id="barge-db-val">-24 dBFS</b>（红线；小霖说话时声音大于该阈值，电平条立即变橙色）</label>
+            <input type="range" id="barge-db-range" class="range-slider warn" min="-38" max="-10" step="1" value="-24">
+          </div>
+          <label class="switch" style="border-bottom:0;padding-bottom:2px;">
+            <span>
+              <b>启用浏览器自动增益（AGC）</b>
+              <small>建议保持关闭：开启时安静期会自动放大远处闲聊声，易误触发。</small>
+            </span>
+            <input id="mic_agc_enabled" type="checkbox">
+          </label>
+        </div>
+
+        <div style="margin-top:6px;">
+          <label for="vad-threshold-choice" class="muted">收音抗噪灵敏度</label>
+          <select id="vad-threshold-choice">
+            <option value="0.50">轻声灵敏（0.50 · 安静室内）</option>
+            <option value="0.65">抗噪标准（0.65 · 推荐默认）</option>
+            <option value="0.78">强抗噪（0.78 · 嘈杂展厅/人群）</option>
+          </select>
+
+          <label for="wake-silence-choice" class="muted">唤醒词“小霖小霖”连贯停顿容忍</label>
+          <select id="wake-silence-choice">
+            <option value="600">紧凑（600 ms）</option>
+            <option value="900">标准（900 ms · 推荐）</option>
+            <option value="1300">宽松（1300 ms）</option>
+          </select>
+
+          <label for="idle-timeout-choice" class="muted">唤醒后空闲自动休眠</label>
+          <select id="idle-timeout-choice">
+            <option value="30" selected>30 秒无交互自动休眠（推荐）</option>
+            <option value="60">60 秒无交互自动休眠</option>
+            <option value="180">3 分钟无交互自动休眠</option>
+            <option value="0">常驻不自动休眠</option>
+          </select>
+        </div>
+
+        <p class="muted" style="margin:8px 0;">仅修改语音断点配置时，50fps 画面与当前已唤醒会话不断开，下一句话立即生效。</p>
+        <div class="buttons">
+          <button type="button" id="save-voice-settings" class="panel-btn primary">保存语音断点配置</button>
+          <button type="button" id="reset-voice-defaults" class="panel-btn">恢复默认推荐</button>
+        </div>
+        <div id="voice-settings-message" role="status"></div>
+      </section>
+
+      <section id="model-view" class="view hidden">
         <div class="fay-quick">
           <button type="button" id="open-fay-from-settings" class="panel-btn">🎭 管理 Fay 人设</button>
           <button type="button" id="open-mcp-from-settings" class="panel-btn">🔌 管理 MCP 服务</button>
@@ -848,13 +1136,13 @@
           <input id="memory_enabled" type="checkbox">
         </label>
         <label class="switch">
-          <span>自动手势<small>每轮至多一个动作，同动作冷却15秒</small></span>
+          <span>自动手势<small>每轮动作冷却保护，长回复自然补手势</small></span>
           <input id="gestures_enabled" type="checkbox">
         </label>
 
         <p class="muted" style="margin:10px 0;">仅切换模式 A/B 或能力开关时，50fps 画面保持不断流；仅切换唇动模型时自动重建音视频。</p>
         <div class="buttons">
-          <button type="button" id="save-settings" class="panel-btn primary">保存并应用</button>
+          <button type="button" id="save-model-settings" class="panel-btn primary">保存模型与能力配置</button>
           <button type="button" id="reload-settings" class="panel-btn">重新读取</button>
           <button type="button" id="sync-fay-now" class="panel-btn">同步 Fay 状态</button>
         </div>
@@ -863,19 +1151,37 @@
 
       <section id="knowledge-view" class="view hidden">
         <b>业务资料</b>
-        <p class="muted">支持录入文本资料。入库与检索复用现有向量与重排模型。</p>
+        <p id="knowledge-desc" class="muted">支持录入文本资料。入库与检索复用现有向量与重排模型。</p>
         <input id="knowledge-title" aria-label="资料标题" placeholder="资料标题" maxlength="100">
         <textarea id="knowledge-content" aria-label="资料正文" placeholder="粘贴业务资料正文（最多12000字）" maxlength="12000"></textarea>
         <div class="buttons">
           <button type="button" id="add-knowledge" class="panel-btn primary">入库资料</button>
-          <button type="button" id="refresh-capabilities" class="panel-btn">刷新记录</button>
+          <button type="button" id="refresh-capabilities" class="panel-btn">刷新资料列表</button>
         </div>
         <div id="knowledge-message" role="status"></div>
         <div id="knowledge-documents"></div>
         <p id="retrieval-models" class="muted"></p>
         <p id="memory-count" class="muted"></p>
-        <b>能力调用记录</b>
-        <div id="audit"></div>
+      </section>
+
+      <section id="logs-view" class="view hidden">
+        <div class="log-toolbar">
+          <button type="button" class="filter-pill active" data-log-filter="all">全部</button>
+          <button type="button" class="filter-pill" data-log-filter="error">❌ 仅异常</button>
+          <button type="button" class="filter-pill" data-log-filter="interrupted">⚡ 被打断</button>
+          <button type="button" class="filter-pill" data-log-filter="turn">💬 完整对话</button>
+        </div>
+        <div class="buttons">
+          <button type="button" id="refresh-logs" class="panel-btn">↻ 刷新</button>
+          <button type="button" id="export-logs" class="panel-btn">⬇ 导出 .jsonl</button>
+          <button type="button" id="clear-logs" class="panel-btn">🗑 清空</button>
+        </div>
+        <div id="logs-summary" class="muted" style="margin:6px 0;">打开本页签自动加载历史对话与报错日志</div>
+        <div id="logs-list" class="log-list"></div>
+        <details class="audit-fold">
+          <summary>工具与能力底层审计（最近 30 条）</summary>
+          <div id="audit"></div>
+        </details>
       </section>
     </section>
   </aside>
@@ -900,6 +1206,6 @@
     </div>
   </div>
 
-  <script src="/demo.js?v=20261117-fullscreen2"></script>
+  <script src="/demo.js?v=20261125-wake-meter"></script>
 </body>
 </html>

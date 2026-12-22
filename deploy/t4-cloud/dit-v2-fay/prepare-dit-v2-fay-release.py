@@ -41,6 +41,10 @@ for name in ["qwen-realtime-v2", "presenter-v2-1080", "presenter-50fps"]:
 
 qwen_dir = root / "experiments/qwen-realtime-v2"
 for fname in [
+    "dialogue_logger.py",
+    "human_turn_helpers.py",
+    "provider.py",
+    "wake_gate.py",
     "fay_bridge.py",
     "capabilities.py",
     "gateway.py",
@@ -136,7 +140,15 @@ for needle in ("'engine50'", "configure_video", "xiaolin-dit-v2-256gan", "materi
 gw50_path = qwen_dir / "gateway50.py"
 gw50_path.write_text(gw_src, encoding="utf-8")
 
-for check_file in (qwen_dir / "fay_bridge.py", qwen_dir / "capabilities.py", gw50_path):
+for check_file in (
+    qwen_dir / "dialogue_logger.py",
+    qwen_dir / "human_turn_helpers.py",
+    qwen_dir / "provider.py",
+    qwen_dir / "wake_gate.py",
+    qwen_dir / "fay_bridge.py",
+    qwen_dir / "capabilities.py",
+    gw50_path,
+):
     compile(check_file.read_text(encoding="utf-8"), str(check_file), "exec")
 
 shutil.copy2(STAGING / "validate-dit-v2-fay-release.py", release / "validate-dit-v2-fay-release.py")

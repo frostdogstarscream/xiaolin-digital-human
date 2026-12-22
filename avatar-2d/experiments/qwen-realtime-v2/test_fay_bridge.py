@@ -60,12 +60,27 @@ class FayBridgeTests(unittest.TestCase):
             if s:
                 started_count += 1
         self.assertEqual(started_count, 1)
-        for _ in range(7):
+        # 0.6s pause must NOT cut off under new 900ms default
+        for _ in range(6):
+            _, u = vad.feed(silence)
+            self.assertIsNone(u)
+        for _ in range(4):
             _, u = vad.feed(silence)
             if u is not None:
                 utterance = u
         self.assertIsNotNone(utterance)
         self.assertGreaterEqual(len(utterance), 3200 * 4)
+
+        # Custom faster cutoff via configure()
+        vad.configure(silence_ms=500, vad_threshold=0.50)
+        for _ in range(4):
+            vad.feed(loud)
+        utt_fast = None
+        for _ in range(6):
+            _, u = vad.feed(silence)
+            if u is not None:
+                utt_fast = u
+        self.assertIsNotNone(utt_fast)
 
     def test_decode_wav_to_pcm16k(self):
         buf = io.BytesIO()

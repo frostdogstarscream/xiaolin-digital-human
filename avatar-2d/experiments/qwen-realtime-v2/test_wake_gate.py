@@ -1,5 +1,5 @@
 import math,struct,unittest
-from wake_gate import WakeBuffer,wake_question,wav_bytes
+from wake_gate import WakeBuffer,normalize_wake_word,primary_wake_word,wake_question,wav_bytes
 import io,wave
 
 class WakeTests(unittest.TestCase):
@@ -11,6 +11,20 @@ class WakeTests(unittest.TestCase):
     def test_not_a_wake_prefix(self):
         for text in ['我要打卡','唤醒词是不是小霖小霖','请不要说小霖小霖','我叫小林','小霖']:
             self.assertIsNone(wake_question(text))
+    def test_custom_wake_word_homophones_aliases_and_english(self):
+        spec=normalize_wake_word('小智小智，数字管家，Hi Xiaolin')
+        self.assertEqual(spec,'小智小智，数字管家，Hi Xiaolin')
+        self.assertEqual(primary_wake_word(spec),'小智小智')
+        self.assertEqual(wake_question('小志小志，今天天气怎么样？',spec),'今天天气怎么样？')
+        self.assertEqual(wake_question('你好，数字管家，介绍一下项目。',spec),'介绍一下项目。')
+        self.assertEqual(wake_question('hi xiaolin, tell me a joke',spec),'tell me a joke')
+        self.assertIsNone(wake_question('小霖小霖，你好',spec))
+        self.assertIsNone(wake_question('我认识小智小智',spec))
+        self.assertIsNone(wake_question('Hi Xiaolin123',spec))
+    def test_custom_wake_word_validation(self):
+        for bad in ('','呀','太长了一二三四五六七八九十甲乙','停止回复','小霖*小霖','a,b,c,d,e,f,g'):
+            with self.assertRaises(ValueError):
+                normalize_wake_word(bad)
     def test_silence_never_recognized(self):
         buffer=WakeBuffer()
         for _ in range(200):self.assertIsNone(buffer.feed(bytes(3200)))
