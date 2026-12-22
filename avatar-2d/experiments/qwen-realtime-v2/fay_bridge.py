@@ -1,10 +1,5 @@
-"""Bridge to the local Fay core (5000), Fay MCP service (5010), and Fay human output WS (10002).
-
-Supports:
-  1. Mode A (qwen_realtime): live persona sync from Fay config.attribute + dynamic discovery
-     and execution of all enabled online MCP tools from Fay MCP Center (5010).
-  2. Mode B (fay_agent): full Fay cognitive flow (FunASR STT -> Fay /v1/chat/completions SSE
-     subtitles -> Fay WS 10002 TTS audio/action stream + DashScope fallback TTS -> 50fps engine).
+"""Bridge to the local Fay core (5000), Fay MCP service (5010), Fay human output WS (10002),
+plus isolated Peizong cognitive Mode-B fallback using Peizong's dedicated knowledge base & Bellona TTS.
 """
 import asyncio
 import audioop
@@ -42,6 +37,16 @@ DEFAULT_XIAOLIN_PERSONA = {
     'additional': '说话亲切自然、灵动有温度，像真实且博学的年轻数字人顾问。日常闲聊、幽默互动、生活百科、热点科普或开放话题都能自由舒展交流，详略随问题深浅自然调整，不生硬套模板或强行往业务介绍上绕；不输出JSON或控制符号。',
 }
 
+DEFAULT_PEIZONG_PERSONA = {
+    'name': '范晓晴',
+    'gender': '女',
+    'job': '你是示例馆数字讲解员范晓晴。请用中文简洁回答，不输出 JSON 或命令。',
+    'position': '示例角色甲',
+    'goal': '为访客介绍已授权的示例内容',
+    'hobby': '阅读',
+    'additional': '使用简短自然的中文回答。不要输出 JSON 或命令。',
+}
+
 ACTION_CODE_MAP = {
     'greeting.hello': 'welcome-wave',
     'greeting.welcome': 'welcome-wave',
@@ -50,11 +55,13 @@ ACTION_CODE_MAP = {
     'dialogue.explain': 'explain-open-palms',
     'dialogue.recommend': 'explain-open-palms',
     'dialogue.summary': 'explain-open-palms',
+    'dialogue.emphasize': 'explain-emphasize',
     'guidance.invite': 'welcome-wave',
 }
 BEHAVIOR_MAP = {
     'nod': 'acknowledge-nod',
     'explain': 'explain-open-palms',
+    'emphasize': 'explain-emphasize',
     'invite': 'welcome-wave',
     'welcome': 'welcome-wave',
     'goodbye': 'goodbye-wave',
@@ -64,7 +71,7 @@ BEHAVIOR_MAP = {
 def map_fay_action(action_obj):
     if isinstance(action_obj, dict):
         gesture = str(action_obj.get('gesture') or '')
-        if gesture in ('welcome-wave', 'goodbye-wave', 'acknowledge-nod', 'explain-open-palms'):
+        if gesture in ('welcome-wave', 'goodbye-wave', 'acknowledge-nod', 'explain-open-palms', 'explain-emphasize'):
             return gesture
         code = str(action_obj.get('code') or '')
         behavior = str(action_obj.get('behavior') or '')
@@ -75,7 +82,7 @@ def map_fay_action(action_obj):
     return 'idle'
 
 
-def infer_gesture_from_text(text):
+def infer_gesture_from_text(text, avatar_id='xiaolin'):
     value = str(text or '').strip()
     if not value:
         return 'idle'
@@ -83,6 +90,8 @@ def infer_gesture_from_text(text):
         return 'goodbye-wave'
     if any(word in value for word in ('欢迎', '你好', '您好', '很高兴认识', '很高兴见到', '初次见面')):
         return 'welcome-wave'
+    if avatar_id == 'peizong' and any(word in value for word in ('获奖', '一等奖', '二等奖', '银奖', '劳动模范', '最佳实践', '华彩杯', '绽放杯', '重要成果', '突破')):
+        return 'explain-emphasize'
     if len(value) >= 24 and any(ch in value for ch in ('，', '。', '；', '1.', '、')):
         return 'explain-open-palms'
     if any(word in value for word in ('好的', '没问题', '收到', '明白', '可以的', '当然可以')):
@@ -443,7 +452,6 @@ async def ensure_fay_live(http, running: bool, timeout_s=25.0):
                 pass
             async with http.post(f'{FAY_HTTP}/api/stop-live', timeout=aiohttp.ClientTimeout(total=timeout_s)) as r:
                 ok = r.status == 200
-            # fay_booter.stop() disconnects MCP clients; immediately restore online & autostart MCP servers for Mode A.
             if ok:
                 await reconnect_mcp_servers(http, target_ids=prev_online, include_autostart=True)
             return ok
@@ -484,7 +492,6 @@ class FayVoiceBuffer:
         self.speech = 0.0
 
     def feed(self, pcm):
-        """Feed 16kHz int16 PCM chunk. Returns (speech_started: bool, utterance_pcm: bytes | None)."""
         if not pcm or len(pcm) % 2:
             return False, None
         duration = (len(pcm) // 2) / 16000.0
@@ -523,7 +530,6 @@ class FayVoiceBuffer:
 
 
 def decode_audio_to_pcm16k(raw_bytes, filename=''):
-    """Decode WAV or MP3/compressed bytes into 16kHz mono int16 little-endian PCM."""
     if not raw_bytes:
         return b''
     if raw_bytes[:4] == b'RIFF' and raw_bytes[8:12] == b'WAVE':
@@ -544,7 +550,6 @@ def decode_audio_to_pcm16k(raw_bytes, filename=''):
             frames, _ = audioop.ratecv(frames, 2, 1, sr, 16000, None)
         return frames
 
-    # Compressed formats (e.g., MP3 from edge-tts) decoded via PyAV
     import av
     resampler = av.AudioResampler(format='s16', layout='mono', rate=16000)
     out = bytearray()
@@ -557,12 +562,13 @@ def decode_audio_to_pcm16k(raw_bytes, filename=''):
     return bytes(out)
 
 
-async def synthesize_fallback_pcm16k(text):
+async def synthesize_fallback_pcm16k(text, voice=None):
     """Synthesize reply via DashScope Realtime TTS when Fay core WS 10002 emits no audio."""
     cfg = _read_bailian_tts_config()
     api_key = cfg.get('api_key')
     if not api_key or not str(text or '').strip():
         return b''
+    chosen_voice = (voice or '').strip() or cfg['voice']
     out_chunks = bytearray()
     rate_state = None
     url = f"{cfg['realtime_url']}?model={cfg['realtime_model']}"
@@ -583,7 +589,7 @@ async def synthesize_fallback_pcm16k(text):
                 return b''
             await send('session.update', session={
                 'mode': 'commit',
-                'voice': cfg['voice'],
+                'voice': chosen_voice,
                 'language_type': 'Chinese',
                 'response_format': 'pcm',
                 'sample_rate': 24000,
@@ -688,8 +694,125 @@ class FayTurnRunner:
                 await asyncio.sleep(2.0)
             self.ws_connected = False
 
+    async def run_peizong_turn(self, session, turn, text):
+        """Isolated cognitive Mode B flow for Peizong using Peizong Studio KB + Bellona TTS (never mutates Xiaolin Fay :5000)."""
+        from human_turn_helpers import strip_control_tags
+        response_id = 'pz_modeb_' + uuid.uuid4().hex
+        session.response = response_id
+        session.idle.clear()
+        job = {
+            'id': response_id,
+            'generation': session.p.generation,
+            'created_at': time.monotonic(),
+            'pending': b'',
+            'rate_state': None,
+            'started': False,
+            'audio_bytes': 0,
+            'delta_count': 0,
+            'enqueued_ms': 0.0,
+            'last_progress_ms': -999.0,
+            'text': '',
+            'turn': turn,
+            'calls': [],
+        }
+        session.jobs[response_id] = job
+        if len(session.jobs) > 128:
+            for k in list(session.jobs)[:-64]:
+                session.jobs.pop(k, None)
+        session.playback_active = True
+        await session.emit('response_started', response_id=response_id)
+
+        try:
+            kb_res = await session.gateway.router.search('knowledge', text, session.user, turn, avatar_id='peizong')
+            mem_res = await session.gateway.router.search('memory', text, session.user, turn, avatar_id='peizong')
+            if turn.get('cancelled') or session.turn is not turn:
+                return
+            await session.emit('capability_result', turn_id=turn['id'], result=dict(coordinated=True, knowledge=kb_res, memory=mem_res))
+            cfg = _read_bailian_tts_config()
+            api_key = cfg.get('api_key')
+            if not api_key:
+                raise RuntimeError('未配置百炼 API Key')
+            context_blocks = []
+            for m in kb_res.get('matches', []):
+                context_blocks.append(f"[{m['title']}] {m['content']}")
+            for m in mem_res.get('matches', []):
+                context_blocks.append(f"[过往记忆] {m['content']}")
+            sys_prompt = format_persona_prompt(session.gateway.peizong_persona)
+            env_ctx = session.gateway.env_context()
+            sys_prompt += f'\n{env_ctx}\n请使用自然亲切、口语化的中文回复（120字以内，无Markdown）。'
+            if context_blocks:
+                sys_prompt += '\n【范晓晴劳模创新示例馆知识库检索结果（请严格据此事实回答）】\n' + '\n'.join(context_blocks)
+
+            url = 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions'
+            headers = {'Authorization': 'Bearer ' + api_key, 'Content-Type': 'application/json'}
+            body = {
+                'model': 'qwen-plus',
+                'messages': [
+                    {'role': 'system', 'content': sys_prompt},
+                    {'role': 'user', 'content': text},
+                ],
+            }
+            reply = ''
+            async with self.http.post(url, json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=25)) as resp:
+                if resp.status != 200:
+                    raise RuntimeError(f'Peizong Mode B HTTP {resp.status}')
+                payload = await resp.json()
+                reply = strip_control_tags((((payload.get('choices') or [{}])[0]).get('message') or {}).get('content') or '').strip()
+            if not reply:
+                reply = '您好，这个问题我暂时没有检索到足够明确的资料。'
+            if turn.get('cancelled') or session.turn is not turn:
+                return
+            job['text'] = reply
+            await session.emit('assistant_text', response_id=response_id, text=reply)
+
+            pcm = await synthesize_fallback_pcm16k(reply, voice='Bellona')
+            if pcm and not turn.get('cancelled') and session.turn is turn:
+                if session.gateway.settings.enabled('gestures'):
+                    g = 'welcome-wave' if turn.get('wake_first') else infer_gesture_from_text(reply, avatar_id='peizong')
+                    session.plan_gesture(g)
+                await session.emit('subtitle_cue', response_id=response_id, start=0.0, duration=len(pcm) / 32000.0, text=reply)
+                job['first_pcm_at'] = time.monotonic()
+                job['audio_bytes'] = len(pcm)
+                step = 3200
+                for off in range(0, len(pcm), step):
+                    if turn.get('cancelled') or session.turn is not turn:
+                        break
+                    chunk = pcm[off:off + step]
+                    if off + step >= len(pcm):
+                        job['pending'] = chunk
+                        session.finish_audio(job)
+                    else:
+                        session.enqueue(job, chunk, end=False)
+                        job['delta_count'] += 1
+            elif not turn.get('cancelled') and session.turn is turn:
+                turn['completed'] = True
+                turn['answer'] = reply
+                session.playback_active = False
+                await session.emit('playback_done', response_id=response_id, total_ms=0)
+            await session.emit('response_done', response_id=response_id, status='completed', audio_seconds=job['audio_bytes'] / 32000.0, input_to_pcm_ms=0)
+            session.gateway.dlog.update_turn(
+                turn['id'],
+                assistant_text=reply,
+                status='completed' if job['audio_bytes'] == 0 else None,
+                detail=dict(audio_seconds=round(job['audio_bytes'] / 32000.0, 2)),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            if not turn.get('cancelled') and session.turn is turn:
+                session.clear_local()
+                await session.report_error('peizong_mode_b', '范总认知模式未完成：' + str(err)[:180], exc=err, turn_id=turn['id'])
+        finally:
+            if self.active_turn_id == turn['id']:
+                self.active_turn_id = None
+            session.idle.set()
+            session.wake_activity = time.monotonic()
+
     async def run_turn(self, session, turn, text):
-        """Execute one Mode B turn through Fay /v1/chat/completions + WS 10002 audio + fallback TTS."""
+        """Execute one Mode B turn (routed to Fay :5000 for Xiaolin or isolated KB+Bellona for Peizong)."""
+        if turn.get('avatar_id') == 'peizong':
+            await self.run_peizong_turn(session, turn, text)
+            return
         self.start()
         self._drain_queue()
         self.active_turn_id = turn['id']
@@ -802,93 +925,94 @@ class FayTurnRunner:
             finally:
                 chat_done.set()
 
-        async def consume_ws_audio():
+        async def pump_fay_ws():
             nonlocal seen_end_signal
-            # Wait for WS audio chunks during SSE streaming and for a short grace window after chat_done.
-            post_done_deadline = None
-            while not (turn.get('cancelled') or session.turn is not turn):
-                if chat_done.is_set() and post_done_deadline is None:
-                    post_done_deadline = time.monotonic() + (8.0 if audio_started else 1.8)
-                if seen_end_signal and self.audio_queue.empty():
-                    break
-                if post_done_deadline is not None and time.monotonic() >= post_done_deadline and self.audio_queue.empty():
-                    break
+            idle_after_chat = 0.0
+            while not turn.get('cancelled') and session.turn is turn:
                 try:
-                    item = await asyncio.wait_for(self.audio_queue.get(), timeout=0.2)
+                    item = await asyncio.wait_for(self.audio_queue.get(), timeout=0.35)
                 except asyncio.TimeoutError:
+                    if chat_done.is_set():
+                        idle_after_chat += 0.35
+                        if seen_end_signal and idle_after_chat >= 0.4:
+                            break
+                        if not audio_started and idle_after_chat >= 4.0:
+                            break
+                        if audio_started and idle_after_chat >= 5.0:
+                            break
                     continue
+
                 if item.get('turn_id') != turn_id:
                     continue
-                if item.get('is_end'):
-                    seen_end_signal = True
-                val = item.get('value') or item.get('http_value') or ''
-                fname = os.path.basename(val.replace('\\', '/')) if val else ''
-                if fname:
+                idle_after_chat = 0.0
+                audio_url = ''
+                http_val = item.get('http_value') or ''
+                val = item.get('value') or ''
+                if http_val.startswith('http'):
+                    audio_url = http_val
+                elif '/audio/' in val:
+                    idx = val.find('/audio/')
+                    audio_url = FAY_HTTP + val[idx:]
+                elif val.startswith('http'):
+                    audio_url = val
+
+                if audio_url:
                     try:
-                        async with self.http.get(f'{FAY_HTTP}/audio/{fname}', timeout=aiohttp.ClientTimeout(total=15)) as aresp:
-                            if aresp.status == 200:
-                                raw_audio = await aresp.read()
-                                pcm = decode_audio_to_pcm16k(raw_audio, fname)
-                                if pcm:
-                                    if chat_done.is_set():
-                                        post_done_deadline = time.monotonic() + 10.0
-                                    await pump_pcm_bytes(pcm, item.get('action'), item.get('text') or '')
+                        async with self.http.get(audio_url, timeout=aiohttp.ClientTimeout(total=15)) as ar:
+                            if ar.status == 200:
+                                raw_audio = await ar.read()
+                                pcm16k = await asyncio.to_thread(decode_audio_to_pcm16k, raw_audio, audio_url)
+                                await pump_pcm_bytes(pcm16k, action_obj=item.get('action'), text_hint=item.get('text', ''))
                     except Exception:
                         pass
-                if seen_end_signal and self.audio_queue.empty():
-                    break
+                if item.get('is_end'):
+                    seen_end_signal = True
+                    if chat_done.is_set():
+                        break
 
         sse_task = asyncio.create_task(fetch_sse())
-        ws_audio_task = asyncio.create_task(consume_ws_audio())
+        ws_task = asyncio.create_task(pump_fay_ws())
         try:
             await sse_task
-            await ws_audio_task
-            if not turn.get('cancelled') and session.turn is turn:
-                full_text = ''.join(reply_parts).strip()
-                if full_text and not audio_started:
-                    fallback_pcm = await synthesize_fallback_pcm16k(full_text)
-                    if fallback_pcm and not turn.get('cancelled') and session.turn is turn:
-                        await pump_pcm_bytes(fallback_pcm, None, full_text)
-                if job['audio_bytes']:
-                    session.finish_audio(job)
-                input_to_pcm_ms = (job.get('first_pcm_at', job['created_at']) - (session.last_input_at or job['created_at'])) * 1000.0
-                audio_seconds = job['audio_bytes'] / 32000.0
-                dlog = getattr(session.gateway, 'dlog', None)
-                if dlog:
-                    dlog.update_turn(
-                        turn_id,
-                        assistant_text=full_text or job.get('text', ''),
-                        status='completed' if not job['audio_bytes'] else None,
-                        detail=dict(
-                            input_to_pcm_ms=round(input_to_pcm_ms, 1),
-                            audio_seconds=round(audio_seconds, 2),
-                            audio_bytes=job['audio_bytes'],
-                        ),
-                    )
-                await session.emit(
-                    'response_done',
-                    response_id=response_id,
-                    status='completed',
-                    audio_seconds=audio_seconds,
-                    input_to_pcm_ms=input_to_pcm_ms,
+            await ws_task
+            if turn.get('cancelled') or session.turn is not turn:
+                return
+            reply_text = (job['text'] or ''.join(reply_parts)).strip()
+            if reply_text and job['audio_bytes'] == 0:
+                fallback_pcm = await synthesize_fallback_pcm16k(reply_text)
+                if fallback_pcm and not turn.get('cancelled') and session.turn is turn:
+                    await pump_pcm_bytes(fallback_pcm, text_hint=reply_text)
+            if job['audio_bytes'] > 0 and not turn.get('cancelled') and session.turn is turn:
+                session.finish_audio(job)
+            elif not turn.get('cancelled') and session.turn is turn:
+                turn['completed'] = True
+                turn['answer'] = reply_text
+                session.playback_active = False
+                await session.emit('playback_done', response_id=response_id, total_ms=0)
+            await session.emit(
+                'response_done',
+                response_id=response_id,
+                status='completed',
+                audio_seconds=job['audio_bytes'] / 32000.0,
+                input_to_pcm_ms=0,
+            )
+            if reply_text:
+                session.gateway.dlog.update_turn(
+                    turn_id,
+                    assistant_text=reply_text,
+                    status='completed' if job['audio_bytes'] == 0 else None,
+                    detail=dict(audio_seconds=round(job['audio_bytes'] / 32000.0, 2), fay_audio_bytes=job['audio_bytes']),
                 )
-                if not job['audio_bytes']:
-                    turn['completed'] = True
-                    turn['answer'] = full_text
-                    session.playback_active = False
-                    await session.emit('playback_done', response_id=response_id)
         except asyncio.CancelledError:
             sse_task.cancel()
-            ws_audio_task.cancel()
+            ws_task.cancel()
             raise
-        except Exception as exc:
+        except Exception as err:
             sse_task.cancel()
-            ws_audio_task.cancel()
-            session.clear_local()
-            if hasattr(session, 'report_error'):
-                await session.report_error('fay_turn', 'Fay 认知回复失败：' + str(exc)[:220], exc=exc, turn_id=turn_id)
-            else:
-                await session.emit('error', message='Fay 认知回复失败：' + str(exc)[:220])
+            ws_task.cancel()
+            if not turn.get('cancelled') and session.turn is turn:
+                session.clear_local()
+                await session.report_error('fay_agent', 'Fay 认知模式调用失败：' + str(err)[:180], exc=err, turn_id=turn_id)
         finally:
             if self.active_turn_id == turn_id:
                 self.active_turn_id = None

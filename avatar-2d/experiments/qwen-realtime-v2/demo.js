@@ -8,7 +8,7 @@ const demo=window.qwenDemo={
   soundUnlocked:false,speaking:false,coordinating:false,thinking:false,userSpeaking:false,
   micDb:-100,lastActivityAt:Date.now(),
   lastPlaybackEndedAt:0,bargeHitUntil:0,postPlayTimer:null,
-  activeView:'chat',logFilter:'all',unreadErrors:0
+  avatarId:'xiaolin',avatarsCatalog:[],activeAvatarInfo:null,activeView:'chat',logFilter:'all',unreadErrors:0
 };
 demo.takeoverPending=new URLSearchParams(location.search).get('takeover')==='1';
 const stage=document.querySelector('.stage');
@@ -214,6 +214,90 @@ function animateHoloWave(now){
   updateHoloPromptText(preSleep);
   requestAnimationFrame(animateHoloWave);
 }
+
+const GESTURE_LABELS={'welcome-wave':'迎宾挥手','goodbye-wave':'告别挥手','acknowledge-nod':'点头确认','explain-open-palms':'伸手讲解','explain-emphasize':'单手侧伸引导',idle:'自然待机'};
+function bindWakePresetButtons(){
+  for(const btn of document.querySelectorAll('[data-wake-preset]')){
+    btn.onclick=()=>{
+      if($('#wake-word-input'))$('#wake-word-input').value=btn.dataset.wakePreset;
+      for(const b of document.querySelectorAll('[data-wake-preset]'))b.classList.toggle('active',b===btn);
+      if($('#wake-word-badge'))$('#wake-word-badge').textContent=primaryWakeWord(btn.dataset.wakePreset);
+    };
+  }
+}
+function applyAvatarState(avatarId,avatarsCatalog,voice){
+  if(Array.isArray(avatarsCatalog)&&avatarsCatalog.length)demo.avatarsCatalog=avatarsCatalog;
+  const aid=avatarId||demo.avatarId||'xiaolin';
+  const prevAid=demo.avatarId;
+  demo.avatarId=aid;
+  const info=(demo.avatarsCatalog||[]).find(a=>a.id===aid)||null;
+  demo.activeAvatarInfo=info;
+  const name=info?.name||(aid==='peizong'?'范晓晴':'小霖');
+  document.title=name+' · 全息数字人展台';
+  if($('#persona-name'))$('#persona-name').textContent=name;
+  if($('#barge-persona-label'))$('#barge-persona-label').textContent=name;
+  if($('#barge-persona-label2'))$('#barge-persona-label2').textContent=name;
+  if($('#avatar-choice'))$('#avatar-choice').value=aid;
+  for(const btn of document.querySelectorAll('[data-avatar-switch]')){
+    btn.classList.toggle('active',btn.dataset.avatarSwitch===aid);
+  }
+  if($('#current-voice-avatar')){
+    $('#current-voice-avatar').textContent=info?.voice_label||(voice?`${voice} · 50fps DiT-v2`:'longanqian_v3.1 · 50fps DiT-v2');
+  }
+  const presetsRow=$('#wake-presets-row');
+  if(presetsRow&&info?.wake_presets?.length){
+    presetsRow.replaceChildren();
+    for(const preset of info.wake_presets){
+      const b=document.createElement('button');
+      b.type='button';b.className='preset-btn';b.dataset.wakePreset=preset;
+      b.textContent=primaryWakeWord(preset);
+      presetsRow.append(b);
+    }
+    bindWakePresetButtons();
+  }
+  const musetalkOpt=$('#lipsync-choice option[value="musetalk"]');
+  if(musetalkOpt)musetalkOpt.disabled=(aid==='peizong');
+  if(aid==='peizong'&&$('#lipsync-choice'))$('#lipsync-choice').value='wav2lip';
+  const supportsFay=info?(info.supports_fay_admin!==false):(aid==='xiaolin');
+  $('#fay-persona-btn')?.classList.toggle('hidden',!supportsFay);
+  $('#open-fay-from-settings')?.classList.toggle('hidden',!supportsFay);
+  if(aid==='peizong')taskWrap?.classList.add('hidden');
+  if(prevAid!==aid&&$('#poster-fallback')&&!$('#poster-fallback').classList.contains('hidden-frame')){
+    $('#poster-fallback').src='/api/poster?avatar='+encodeURIComponent(aid)+'&t='+Date.now();
+  }
+  renderHoloSamples();
+  updateControls();
+}
+async function switchAvatar(targetId){
+  if(!targetId||targetId===demo.avatarId)return;
+  const btns=[...document.querySelectorAll('[data-avatar-switch]')];
+  btns.forEach(b=>{b.disabled=true;});
+  if($('#avatar-choice'))$('#avatar-choice').disabled=true;
+  const prevState=$('#state')?.textContent||'';
+  state('切换数字人…');
+  try{
+    const res=await api('/api/avatar',{method:'POST',body:JSON.stringify({avatar_id:targetId})});
+    applyAvatarState(res.avatar_id,res.avatars,res.voice);
+    applySettings(res.settings);
+    applyFaySummary(res.fay);
+    const info=demo.activeAvatarInfo;
+    const pname=info?.name||(targetId==='peizong'?'范晓晴':'小霖');
+    state('已切换 · '+pname);
+    $('#metrics').textContent='已零断流切换至：'+pname;
+    if(demo.activeView==='knowledge')refreshCapabilities().catch(()=>{});
+  }catch(reason){
+    error('数字人切换失败：'+reason.message);
+    if(prevState)state(prevState);
+  }finally{
+    btns.forEach(b=>{b.disabled=false;});
+    if($('#avatar-choice'))$('#avatar-choice').disabled=false;
+  }
+}
+for(const btn of document.querySelectorAll('[data-avatar-switch]')){
+  btn.onclick=()=>switchAvatar(btn.dataset.avatarSwitch);
+}
+$('#avatar-choice')?.addEventListener('change',e=>switchAvatar(e.target.value));
+
 function primaryWakeWord(raw){
   const parts=String(raw||'').split(/[,，/、;；|\n]+/).map(s=>s.trim()).filter(Boolean);
   return parts[0]||'小霖小霖';
@@ -226,6 +310,7 @@ function syncWakeWordUI(raw,forceInput=false){
   const word=primaryWakeWord(spec);
   if($('#holo-wake-word'))$('#holo-wake-word').textContent=word;
   if($('#wake-word-badge'))$('#wake-word-badge').textContent=word;
+  if($('#wake-word-choice-label'))$('#wake-word-choice-label').textContent=word;
   const input=$('#wake-word-input');
   if(input&&(forceInput||document.activeElement!==input))input.value=spec;
   for(const btn of document.querySelectorAll('[data-wake-preset]')){
@@ -311,13 +396,15 @@ const SAMPLE_SETS={
 function renderHoloSamples(){
   const box=$('#holo-samples');
   if(!box)return;
-  const presets=demo.fay?.profile_presets;
+  const info=demo.activeAvatarInfo;
+  const aid=demo.avatarId||'xiaolin';
+  const presets=aid==='xiaolin'?demo.fay?.profile_presets:null;
   const task=presets?.['任务'];
   const badge=$('#holo-role-badge');
   if(badge){
-    badge.textContent=presets?'徐州移动 · 数智化支撑中心':((demo.fay?.persona_name||'小霖')+' · 全息语音交互');
+    badge.textContent=aid==='peizong'?(info?.role_badge||'范晓晴 · 劳模创新示例馆'):(presets?'徐州移动 · 数智化支撑中心':((demo.fay?.persona_name||info?.name||'小霖')+' · 全息语音交互'));
   }
-  const items=(presets&&SAMPLE_SETS[task])?SAMPLE_SETS[task]:(presets?SAMPLE_SETS['部门接待']:SAMPLE_SETS['__default']);
+  const items=aid==='peizong'?(info?.samples||['介绍一下范晓晴劳模创新示例馆','示例馆有哪些创新管理制度？','示例馆近年取得了哪些主要获奖成果？']):((presets&&SAMPLE_SETS[task])?SAMPLE_SETS[task]:(presets?SAMPLE_SETS['部门接待']:SAMPLE_SETS['__default']));
   box.replaceChildren();
   for(const q of items){
     const btn=document.createElement('button');
@@ -702,7 +789,8 @@ function updateControls(){
   }
   const tip=$('#holo-bottom-tip');
   if(tip){
-    if(!connected)tip.textContent='小霖正在就位…';
+    const curName=demo.activeAvatarInfo?.name||($('#persona-name')?.textContent||'小霖');
+    if(!connected)tip.textContent=curName+'正在就位…';
     else if(demo.speaking||demo.coordinating||demo.thinking||demo.wakeState==='awake')tip.textContent='说 停止回复 打断';
     else if(demo.listening)tip.textContent='说 '+currentWakeWord()+' 唤醒';
     else tip.textContent='轻触屏幕开启全息语音';
@@ -837,7 +925,7 @@ function applyFaySummary(fay){
   demo.fay=fay;
   if(fay.persona_name)$('#persona-name').textContent=fay.persona_name;
   $('#mcp-count-badge').textContent=String(fay.mcp_tool_count||0);
-  if(fay.profile_presets?.['任务']){
+  if((demo.avatarId||'xiaolin')==='xiaolin'&&fay.profile_presets?.['任务']){
     taskWrap?.classList.remove('hidden');
     if(taskPicker&&!taskSaving){
       taskPicker.value=fay.profile_presets['任务'];
@@ -859,7 +947,7 @@ function controlConnect(){
     const event=JSON.parse(message.data);demo.events.push(event);if(demo.events.length>300)demo.events.shift();
     if(event.type==='ready'){
       wsGotReady=true;demo.session=event.session_id;demo.takeoverPending=false;reconnectAttempts=0;const cleanUrl=new URL(location.href);cleanUrl.searchParams.delete('takeover');history.replaceState(null,'',cleanUrl);
-      applySettings(event.settings);applyFaySummary(event.fay);
+      applyAvatarState(event.avatar_id||event.settings?.avatar_id,event.avatars,event.voice);applySettings(event.settings);applyFaySummary(event.fay);
       state('准备连接');
       try{await connectRtc();}catch(reason){if(demo.ws===ws)reconnectMedia(reason.message);}
     }else if(event.type==='provider_ready'){
@@ -928,15 +1016,18 @@ function controlConnect(){
       demo.speaking=false;demo.thinking=false;demo.coordinating=false;demo.userSpeaking=false;refreshMicMeterUI();updateControls();
       state(demo.mic?(demo.wakeState==='awake'?'请说出您的问题':('待唤醒·'+currentWakeWord())):'已打断');
       stopCaption(true);
+    }else if(event.type==='avatar_changed'){
+      demo.speaking=false;demo.thinking=false;demo.coordinating=false;demo.userSpeaking=false;stopCaption(true);
+      applyAvatarState(event.avatar_id||event.settings?.avatar_id,event.avatars,event.voice);applySettings(event.settings);applyFaySummary(event.fay);
     }else if(event.type==='settings_changed'){
-      reconnectAttempts=0;applySettings(event.settings);applyFaySummary(event.fay);
+      reconnectAttempts=0;if(event.avatar_id||event.avatars)applyAvatarState(event.avatar_id||event.settings?.avatar_id,event.avatars,event.voice);applySettings(event.settings);applyFaySummary(event.fay);
       if($('#settings-message'))$('#settings-message').textContent='已保存，下一轮使用新配置';
     }else if(event.type==='fay_synced'){
       applyFaySummary(event.fay);
     }else if(event.type==='coordinating'){demo.coordinating=true;demo.thinking=true;updateControls();state('能力调用中');}
     else if(event.type==='capability_result'){demo.lastCapability=event.result;}
     else if(event.type==='gesture'||event.type==='gesture_state'){
-      const labels={'welcome-wave':'迎宾挥手','goodbye-wave':'告别挥手','acknowledge-nod':'点头确认','explain-open-palms':'伸手讲解',idle:'自然待机'};
+      const labels=GESTURE_LABELS;
       $('#gesture-state').textContent=labels[event.gesture]||'自然待机';
     }else if(event.type==='error'){
       demo.speaking=false;demo.thinking=false;demo.coordinating=false;updateControls();
@@ -1181,7 +1272,7 @@ function makeLogCard(entry){
   const ts=document.createElement('span');ts.textContent=entry.created?new Date(entry.created*1000).toLocaleString():'';
   head.append(left,ts);card.append(head);
   if(entry.user_text){const u=document.createElement('div');u.className='log-line';u.textContent='你：'+entry.user_text;card.append(u);}
-  if(entry.assistant_text){const a=document.createElement('div');a.className='log-line';a.textContent='小霖：'+entry.assistant_text;card.append(a);}
+  if(entry.assistant_text){const a=document.createElement('div');a.className='log-line';a.textContent=($('#persona-name')?.textContent||'小霖')+'：'+entry.assistant_text;card.append(a);}
   if(entry.error_message||entry.error_code){
     const e=document.createElement('div');e.className='log-err-msg';
     e.textContent=(entry.error_code?'['+entry.error_code+'] ':'')+(entry.error_message||'');
@@ -1305,11 +1396,7 @@ window.addEventListener('message',event=>{
 
 $('#vad-silence-range').oninput=e=>updateVadSliderUI(e.target.value);
 for(const btn of document.querySelectorAll('[data-vad-ms]'))btn.onclick=()=>updateVadSliderUI(btn.dataset.vadMs);
-for(const btn of document.querySelectorAll('[data-wake-preset]'))btn.onclick=()=>{
-  if($('#wake-word-input'))$('#wake-word-input').value=btn.dataset.wakePreset;
-  for(const b of document.querySelectorAll('[data-wake-preset]'))b.classList.toggle('active',b===btn);
-  if($('#wake-word-badge'))$('#wake-word-badge').textContent=primaryWakeWord(btn.dataset.wakePreset);
-};
+bindWakePresetButtons();
 if($('#wake-word-input'))$('#wake-word-input').oninput=e=>{
   const val=e.target.value;
   for(const b of document.querySelectorAll('[data-wake-preset]'))b.classList.toggle('active',b.dataset.wakePreset===val.trim());
@@ -1342,7 +1429,7 @@ $('#save-voice-settings').onclick=()=>saveVoicePatch({
   mic_agc_enabled:Boolean($('#mic_agc_enabled').checked),
 },'已实时生效（视频与当前唤醒不断流）');
 $('#reset-voice-defaults').onclick=()=>saveVoicePatch({
-  wake_word:'小霖小霖',vad_silence_ms:900,vad_threshold:0.65,barge_in_enabled:false,wake_silence_ms:900,idle_timeout_seconds:30,
+  wake_word:(demo.activeAvatarInfo?.default_wake_word||'小霖小霖'),vad_silence_ms:900,vad_threshold:0.65,barge_in_enabled:false,wake_silence_ms:900,idle_timeout_seconds:30,
   listen_db_threshold:-40,barge_in_db_threshold:-24,mic_agc_enabled:false,
 },'已恢复并应用默认推荐语音配置');
 
@@ -1355,7 +1442,7 @@ $('#save-model-settings').onclick=async()=>{
   $('#save-model-settings').disabled=true;
   $('#settings-message').textContent='正在保存并应用模型与能力配置…';
   try{
-    const value={dialogue_mode:$('#dialogue-mode-choice').value,model:$('#model-choice').value,lipsync_backend:$('#lipsync-choice').value};
+    const value={avatar_id:($('#avatar-choice')?.value||demo.avatarId||'xiaolin'),dialogue_mode:$('#dialogue-mode-choice').value,model:$('#model-choice').value,lipsync_backend:$('#lipsync-choice').value};
     for(const name of flagNames)value[name]=$('#'+name).checked;
     const result=await api('/api/settings',{method:'PATCH',body:JSON.stringify(value)});
     applySettings(result);

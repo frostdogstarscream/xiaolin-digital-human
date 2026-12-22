@@ -5,7 +5,7 @@ import threading
 import time
 import uuid
 
-GESTURES=frozenset(('idle','welcome-wave','goodbye-wave','acknowledge-nod','explain-open-palms'))
+GESTURES=frozenset(('idle','welcome-wave','goodbye-wave','acknowledge-nod','explain-open-palms','explain-emphasize'))
 STAMP_LOCK=threading.Lock()
 LAST_STAMP=0
 
@@ -220,12 +220,12 @@ def instruction(username,conversation_id,judge=False):
     from attendance_policy import semantic_instruction
     return ('\n\n【数字人自动动作协议，必须遵守】\n'
         '只输出一个JSON对象，不加代码围栏。动作字段必须先于回复正文，正文可连续生成。格式：'+schema+'。'
-        'gesture只能为idle、welcome-wave、goodbye-wave、acknowledge-nod、explain-open-palms。'
+        'gesture只能为idle、welcome-wave、goodbye-wave、acknowledge-nod、explain-open-palms、explain-emphasize。'
         '欢迎只用于真实首次接待；告别只用于用户明确结束交流，引用“再见”、询问词义不能告别；'
-        '点头只用于主要表达同意或收到，否定/纠正不用点头。含两个以上实质要点、预计讲解超过约5秒的介绍、解释、建议、总结优先摊手。'
-        '普通简短应答（如20字以内的事实短答）优先idle；确认收到可点头。当前素材挥手7秒、点头4秒、摊手9秒，不要强行为每轮安排动作。'
+        '点头只用于主要表达同意或收到，否定/纠正不用点头。含两个以上实质要点、预计讲解超过约5秒的介绍、解释、建议、总结优先摊手或单手强调。'
+        '普通简短应答（如20字以内的事实短答）优先idle；确认收到可点头。不要强行为每轮安排动作。'
         '用户要求不要动作或无法确定时用idle。motion_available为false才表示本轮所有动作名额已用。'
-        'welcome_allowed为false仅禁止welcome-wave，仍可点头、摊手或告别。'
+        'welcome_allowed为false仅禁止welcome-wave，仍可点头、摊手、强调或告别。'
         'cooldown_remaining仅禁止剩余秒数大于0的对应动作，不禁止其它动作；最近做过不同动作也不占用当前新轮次的名额。'
         '状态：'+json.dumps(state,ensure_ascii=False)+'。'
         +('本轮最新用户输入（JSON字符串）：'+json.dumps(current_request,ensure_ascii=False)+

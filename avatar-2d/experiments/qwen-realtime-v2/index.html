@@ -290,6 +290,39 @@
     .holo-guide.hidden-guide {
       display: none;
     }
+        .holo-avatar-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      margin-bottom: 8px;
+      border-radius: 999px;
+      background: rgba(8, 16, 28, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(123, 238, 255, 0.34);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    }
+    .avatar-chip {
+      border: 0;
+      background: transparent;
+      color: rgba(214, 240, 255, 0.85);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font: inherit;
+      font-size: clamp(10.5px, 1.12vh, 12.5px);
+      font-weight: 550;
+      cursor: pointer;
+      transition: background 0.18s ease, color 0.18s ease;
+      white-space: nowrap;
+    }
+    .avatar-chip:hover { color: #ffffff; background: rgba(123, 238, 255, 0.14); }
+    .avatar-chip.active {
+      background: linear-gradient(135deg, var(--accent), #5dc4f0);
+      color: var(--accent-dark);
+      font-weight: 650;
+    }
+    .avatar-chip:disabled { opacity: 0.6; cursor: wait; }
     .holo-role-badge {
       font-size: clamp(10px, 1.08vh, 12px);
       font-weight: 600;
@@ -885,7 +918,11 @@
       </div>
 
       <!-- Zone 3: Left-Shoulder Floating Standby Guide -->
-      <div id="holo-left-col" class="holo-left-col">
+            <div id="holo-left-col" class="holo-left-col">
+        <div id="holo-avatar-switch" class="holo-avatar-switch" role="group" aria-label="切换数字人形象">
+          <button type="button" class="avatar-chip active" data-avatar-switch="xiaolin">小霖</button>
+          <button type="button" class="avatar-chip" data-avatar-switch="peizong">范晓晴</button>
+        </div>
         <div id="holo-guide" class="holo-guide">
           <div id="holo-role-badge" class="holo-role-badge">小霖 · 全息语音交互</div>
           <div class="holo-guide-step"><span class="step-num">1.</span>对我说“<b id="holo-wake-word" style="color:#fff;">小霖小霖</b>”唤醒对话，也可直呼唤醒词连同问题一起说。</div>
@@ -947,6 +984,10 @@
           <button type="button" id="mode-fay" class="mode-pill" data-mode="fay_agent" title="完整Fay认知流：人设、qa.csv、仿生记忆、MCP与TTS">🧠 Fay 认知</button>
         </div>
         <div class="quick-pills">
+          <div class="mode-switch" role="group" aria-label="数字人切换">
+            <button type="button" class="mode-pill active" data-avatar-switch="xiaolin">小霖</button>
+            <button type="button" class="mode-pill" data-avatar-switch="peizong">范晓晴</button>
+          </div>
           <label id="fay-task-wrap" class="hud-btn task-preset hidden" title="切换当前展示任务场景">
             <span aria-hidden="true">📋</span><span class="task-preset-label">任务</span>
             <select id="fay-task" aria-label="任务预设" disabled>
@@ -975,7 +1016,7 @@
         <div class="config">
           <div><span class="muted">当前引擎</span><strong id="current-engine">极速语音（Qwen + Fay同步）</strong></div>
           <div><span class="muted">实时模型</span><strong id="current-model">qwen-audio-3.1-realtime-flash</strong></div>
-          <div><span class="muted">音色 / 形象</span><strong>longanqian_v3.1 · 50fps DiT-v2</strong></div>
+          <div><span class="muted">音色 / 形象</span><strong id="current-voice-avatar">longanqian_v3.1 · 50fps DiT-v2</strong></div>
           <div><span class="muted">唤醒状态</span><span id="wake-state">唤醒词：小霖小霖</span></div>
           <div><span class="muted">断点策略</span><span id="current-vad-summary">900ms · 防回声保护</span></div>
         </div>
@@ -1005,7 +1046,7 @@
             <b>自定义唤醒词</b>
             <span id="wake-word-badge" class="cfg-badge">小霖小霖</span>
           </div>
-          <div class="preset-row">
+          <div id="wake-presets-row" class="preset-row">
             <button type="button" class="preset-btn active" data-wake-preset="小霖小霖">小霖小霖</button>
             <button type="button" class="preset-btn" data-wake-preset="你好小霖">你好小霖</button>
             <button type="button" class="preset-btn" data-wake-preset="嗨小霖">嗨小霖</button>
@@ -1030,7 +1071,7 @@
 
         <label class="switch">
           <span>
-            <b>允许小霖说话时自由语音插话</b>
+            <b>允许<span id="barge-persona-label">小霖</span>说话时自由语音插话</b>
             <small>关闭时：高分贝防回声保护 + 支持喊“停止回复 / 打断”口令切断播报；开启时：达到插话分贝持续0.4秒直接全双工插话。</small>
           </span>
           <input id="barge_in_enabled" type="checkbox">
@@ -1051,7 +1092,7 @@
           <div class="db-sliders">
             <label for="listen-db-range" class="muted">平时收音门限：<b id="listen-db-val">-40 dBFS</b>（蓝线，过滤展厅底噪）</label>
             <input type="range" id="listen-db-range" class="range-slider" min="-60" max="-20" step="1" value="-40">
-            <label for="barge-db-range" class="muted">播报插话/口令门限：<b id="barge-db-val">-24 dBFS</b>（红线；小霖说话时声音大于该阈值，电平条立即变橙色）</label>
+            <label for="barge-db-range" class="muted">播报插话/口令门限：<b id="barge-db-val">-24 dBFS</b>（红线；<span id="barge-persona-label2">小霖</span>说话时声音大于该阈值，电平条立即变橙色）</label>
             <input type="range" id="barge-db-range" class="range-slider warn" min="-38" max="-10" step="1" value="-24">
           </div>
           <label class="switch" style="border-bottom:0;padding-bottom:2px;">
@@ -1071,7 +1112,7 @@
             <option value="0.78">强抗噪（0.78 · 嘈杂展厅/人群）</option>
           </select>
 
-          <label for="wake-silence-choice" class="muted">唤醒词“小霖小霖”连贯停顿容忍</label>
+          <label for="wake-silence-choice" class="muted">唤醒词“<b id="wake-word-choice-label">小霖小霖</b>”连贯停顿容忍</label>
           <select id="wake-silence-choice">
             <option value="600">紧凑（600 ms）</option>
             <option value="900">标准（900 ms · 推荐）</option>
@@ -1100,6 +1141,12 @@
           <button type="button" id="open-fay-from-settings" class="panel-btn">🎭 管理 Fay 人设</button>
           <button type="button" id="open-mcp-from-settings" class="panel-btn">🔌 管理 MCP 服务</button>
         </div>
+
+                <label for="avatar-choice" class="muted">数字人形象与知识库</label>
+        <select id="avatar-choice">
+          <option value="xiaolin">小霖（50fps DiT-v2 · 通用讲解）</option>
+          <option value="peizong">范晓晴 / 范总（50fps DiT-v2 v5 · 劳模创新示例馆）</option>
+        </select>
 
         <label for="dialogue-mode-choice" class="muted">对话大脑模式</label>
         <select id="dialogue-mode-choice">
@@ -1206,6 +1253,6 @@
     </div>
   </div>
 
-  <script src="/demo.js?v=20261125-wake-meter"></script>
+  <script src="/demo.js?v=20261217-multi-avatar"></script>
 </body>
 </html>
