@@ -1144,6 +1144,7 @@ class Gateway:
         l_model=getattr(bundle,'lipsync_model',None) or ('xiaolin-dit-v2-256gan' if self.settings.value['lipsync_backend']=='wav2lip' else 'musetalk-1.5')
         return web.json_response(dict(
             status='ready',
+            release_id=os.getenv('MULTI_AVATAR_RELEASE_ID'),
             avatar_id=aid,
             avatars=self.assets.available_avatars() if hasattr(self.assets,'available_avatars') else ['xiaolin'],
             model=self.settings.value['model'],

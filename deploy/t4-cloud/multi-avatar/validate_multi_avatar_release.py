@@ -1,4 +1,4 @@
-"""End-to-end validation of candidate xiaolin-formal50-multi-avatar on 8775:
+"""End-to-end validation of the staged multi-avatar candidate:
   1. Health & /api/avatars catalog check
   2. Live 50fps 1080x1920 WebRTC connection (Xiaolin initial)
   3. Zero-drop hot switch Xiaolin -> Peizong WITHOUT disconnecting WebRTC (check pure-black bg frame, samplevoice voice, persona=范晓晴, wake_word=你好范总)
@@ -16,7 +16,13 @@ import aiohttp
 import numpy as np
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 
-PORT = int(os.environ.get("QWEN_DEMO_PORT", "8775"))
+if not __debug__:
+    raise RuntimeError("Validation requires Python assertions")
+PORT = int(os.environ["QWEN_DEMO_PORT"])
+RELEASE_ID = os.environ["MULTI_AVATAR_RELEASE_ID"]
+candidate = json.loads(Path("/formal/candidate.json").read_text(encoding="utf-8"))
+if not RELEASE_ID or candidate["release_id"] != RELEASE_ID or PORT != candidate["port"]:
+    raise RuntimeError("Refusing validation on a different release or port")
 URL = f"http://127.0.0.1:{PORT}"
 OUT = Path("/formal/validation-multi-avatar.json")
 
@@ -45,6 +51,7 @@ async def main():
         assert set(a["id"] for a in cat["avatars"]) == {"xiaolin", "peizong"}, cat
 
         h0 = await get_health()
+        assert h0.get("release_id") == RELEASE_ID
         assert h0["status"] == "ready"
         assert set(h0.get("avatars", [])) == {"xiaolin", "peizong"}, h0
         assert h0.get("video_fps") == 50, h0
@@ -229,6 +236,8 @@ async def main():
 
                 report = {
                     "status": "PASSED",
+                    "release_id": RELEASE_ID,
+                    "port": PORT,
                     "avatars_verified": ["xiaolin", "peizong"],
                     "zero_drop_rtc_preserved": True,
                     "peizong_voice": h_pz["voice"],
