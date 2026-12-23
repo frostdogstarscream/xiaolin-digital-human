@@ -3,6 +3,23 @@ import os
 from pathlib import Path
 
 
+def configure_history(sender_module, *, peizong):
+    """Choose the aiortc ring once, before creating any peer in this process.
+
+    At 12 Mbit/s, 128 video packets can be less than a single feedback RTT.
+    A larger retransmission history retains copies, without delaying playout.
+    """
+    if peizong:
+        size = 512 if os.getenv("PEIZONG_RTP_HISTORY", "512") == "512" else 128
+    elif os.getenv("XIAOLIN_RTP_HISTORY") == "512":
+        size = 512
+    else:
+        return getattr(sender_module, "RTP_HISTORY_SIZE", None)
+    if getattr(sender_module, "RTP_HISTORY_SIZE", None) in (128, 512):
+        sender_module.RTP_HISTORY_SIZE = size
+    return getattr(sender_module, "RTP_HISTORY_SIZE", None)
+
+
 def reuse_nvenc(backend, encoder, *, peizong, xiaolin_only):
     if backend != "wav2lip" or encoder != "h264_nvenc":
         return False

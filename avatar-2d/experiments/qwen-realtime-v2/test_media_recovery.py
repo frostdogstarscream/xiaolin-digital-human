@@ -148,5 +148,43 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual((ctx.time_base.numerator,ctx.time_base.denominator),(1,90000))
 
 
+class RetransmissionHistory(unittest.IsolatedAsyncioTestCase):
+    def test_role_scoped_default_and_rollback(self):
+        from video_policy import configure_history
+        with patch.dict(os.environ, clear=True):
+            sender=Obj(RTP_HISTORY_SIZE=128)
+            self.assertEqual(configure_history(sender, peizong=False),128)
+            self.assertEqual(configure_history(sender, peizong=True),512)
+            os.environ["PEIZONG_RTP_HISTORY"]="128"
+            os.environ["XIAOLIN_RTP_HISTORY"]="512"
+            self.assertEqual(configure_history(sender, peizong=True),128)
+            self.assertEqual(configure_history(sender, peizong=False),512)
+            self.assertEqual(configure_history(Obj(RTP_HISTORY_SIZE=2048), peizong=True),2048)
+            self.assertIsNone(configure_history(Obj(), peizong=True))
+
+    async def test_late_feedback_across_sequence_wrap_uses_real_aiortc_retransmit(self):
+        from aiortc import rtcrtpsender as rtc
+        from video_policy import configure_history
+        for limit,expected in [(128,0),(512,1)]:
+            with self.subTest(limit=limit),patch.object(rtc,'RTP_HISTORY_SIZE',128),patch.dict(
+                os.environ,PEIZONG_RTP_HISTORY=str(limit)):
+                size=configure_history(rtc, peizong=True)
+                sent=AsyncMock()
+                sender=Obj(transport=Obj(_send_rtp=sent),
+                           _RTCRtpSender__rtx_payload_type=None,
+                           _RTCRtpSender__log_debug=Mock(),
+                           _RTCRtpSender__rtp_header_extensions_map=None)
+                target=65500
+                history={}
+                for i in range(200):
+                    seq=(target+i)%65536
+                    history[seq%size]=Obj(sequence_number=seq,serialize=lambda _:b'video')
+                sender._RTCRtpSender__rtp_history=history
+                await rtc.RTCRtpSender._retransmit(sender,target)
+                self.assertEqual(sent.await_count,expected)
+                if expected:
+                    sent.assert_awaited_once_with(b'video')
+
+
 if __name__=='__main__':
     unittest.main()

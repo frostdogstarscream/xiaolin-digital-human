@@ -14,7 +14,7 @@ from log_writer import DialogueWriter
 from performance_monitor import PerformanceMonitor
 from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, SeedEndpoint, classify, classify_short
 import turn_manager
-from video_policy import adaptive_nvenc, reuse_nvenc
+from video_policy import adaptive_nvenc, configure_history, reuse_nvenc
 from collections import Counter
 from session_lifecycle import SessionLifetime
 import kiosk_policy as kiosk
@@ -1772,11 +1772,8 @@ class Gateway:
         from knowledge_bridge import KnowledgeBridge
         self.router.knowledge_bridge=KnowledgeBridge(self.router,self.knowledge_backends or {},self.identity_resolver)
     async def startup(self,app):
-        if os.getenv('XIAOLIN_RTP_HISTORY')=='512':
-            # aiortc 1.14 reads this modulus on both insert and retransmission.
-            # Set once at process startup, never while a sender is active.
-            from aiortc import rtcrtpsender
-            rtcrtpsender.RTP_HISTORY_SIZE=512
+        from aiortc import rtcrtpsender
+        self.rtp_history=configure_history(rtcrtpsender,peizong=kiosk.PEIZONG)
         if kiosk.ENABLED:
             kiosk.check_profile(self.settings.value)
             if not kiosk.ADMIN.is_file():raise RuntimeError('Missing local admin credential')
@@ -1929,6 +1926,7 @@ class Gateway:
             knowledge_backend='peizong-qa-context' if kiosk.PEIZONG else 'm3.1' if kiosk.ENABLED else 'legacy',
             session_present=bool(session and not session.closed),
             lifecycle=dict(self.lifecycle_counts),timing_writer=timing_writer_status(),
+            rtp_history_packets=getattr(self,'rtp_history',None),
             release_id=os.getenv('MULTI_AVATAR_RELEASE_ID'),
             avatar_id=aid,
             avatars=self.assets.available_avatars() if hasattr(self.assets,'available_avatars') else ['xiaolin'],
