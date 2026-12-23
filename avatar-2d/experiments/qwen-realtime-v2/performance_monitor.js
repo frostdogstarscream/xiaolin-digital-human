@@ -42,11 +42,43 @@
     return out;
   }
 
-  function watch(demo,video,label){
+  // A connected peer can continue receiving complete frames indefinitely
+  // while decoding none. freezeCount alone only changes once video resumes.
+  function recoveryPlan(){
+    let stalled=0,reboundAt=null,lastReconnect=-Infinity;
+    function reset(){stalled=0;reboundAt=null;}
+    function observe(row,now,idle){
+      if(!row||!Number.isFinite(row.framesDecoded)||row.window_ms<500||row.window_ms>1800){
+        reset();return;
+      }
+      row.can_refresh=1;
+      if(row.framesDecoded>0&&row.presented_fps!==0){reset();return;}
+      stalled+=row.window_ms;
+      row.stall_ms=stalled;
+      // Never replace a playing stream in the middle of a turn. The
+      // sender can still refresh video independently during speech.
+      if(!idle)return;
+      if(reboundAt===null&&stalled>=3900){
+        reboundAt=stalled;row.recover_stream=1;
+      }else if(reboundAt!==null&&stalled-reboundAt>=2900&&now-lastReconnect>=60000){
+        lastReconnect=now;row.reconnect_idle=1;
+      }
+    }
+    return {reset,observe};
+  }
+
+  function idle(demo){
+    return !(demo.userSpeaking||demo.speaking||demo.coordinating||demo.thinking||
+      demo.wakeState==='checking'||(demo.mic&&demo.micDb>=(demo.settings?.listen_db_threshold??-40)));
+  }
+
+  function watch(demo,video,label,onStall){
     let last=null,active=null,busy=false,shown,cb;
+    const recovery=recoveryPlan();
     function bind(pc){
       if(cb!=null)video.cancelVideoFrameCallback?.(cb);
       last=null;active=pc;shown=undefined;
+      recovery.reset();
       function frame(_,meta){
         if(active!==pc||demo.pc!==pc)return;
         shown=meta.presentedFrames;
@@ -54,6 +86,8 @@
       }
       if(pc)cb=video.requestVideoFrameCallback?.(frame);
     }
+    function suspend(){bind(null);}
+    document.addEventListener('visibilitychange',suspend);
     const timer=setInterval(async()=>{
       const pc=demo.pc;
       if(!pc||pc.connectionState!=='connected'||document.hidden){
@@ -66,18 +100,27 @@
       busy=true;
       try{
         const snap=snapshot(await pc.getStats(),shown);
-        if(demo.pc!==pc||pc!==active)return;
+        if(demo.pc!==pc||pc!==active||document.hidden||pc.connectionState!=='connected')return;
         const row=measure(last,snap);
         last=snap;
+        recovery.observe(video.paused||video.ended?null:row,performance.now(),idle(demo));
         if(!row)return;
         const videoStatus=row.framesDecoded===0?(row.video_received?'收到包但未解码':'未收到视频'):'';
         label.textContent=['解码 '+(row.decoded_fps??'—')+' fps','呈现 '+(row.presented_fps??'—')+' fps',
           '往返 '+(row.rtt_ms??'—')+' ms','丢包 '+(row.video_lost??'—'),videoStatus].filter(Boolean).join(' · ');
         if(demo.ws?.readyState===1&&demo.ws.bufferedAmount<16384)
           demo.ws.send(JSON.stringify({type:'media_metrics',metrics:row}));
-      }catch{last=null;}finally{busy=false;}
+        if(row.recover_stream&&video.srcObject){
+          // Keep the same tracks, peer, WebSocket and mic. Rebind the pair
+          // together to restart presentation without changing playout delay.
+          video.srcObject=new MediaStream(video.srcObject.getTracks());
+          video.play().catch(()=>{
+            if(demo.pc===pc&&pc===active)document.querySelector('#sound-prompt')?.classList.remove('hidden');
+          });
+        }else if(row.reconnect_idle)onStall?.();
+      }catch{last=null;recovery.reset();}finally{busy=false;}
     },1000);
-    return ()=>{clearInterval(timer);bind(null);};
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',suspend);bind(null);};
   }
   // Called by the isolated validation runner only. Both tracks use the same
   // hint and go back to browser control together on loss or a decode stall.
@@ -105,6 +148,6 @@
       if(bad>=2)restore();
     }};
   }
-  if(typeof module==='object'&&module.exports)module.exports={measure,snapshot,trialBuffer};
+  if(typeof module==='object'&&module.exports)module.exports={measure,snapshot,trialBuffer,recoveryPlan,idle,watch};
   else root.AvatarPerformance={watch,trialBuffer,measure,snapshot};
 })(globalThis);

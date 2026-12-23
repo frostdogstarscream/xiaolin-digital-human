@@ -18,7 +18,8 @@ LOGGER = logging.getLogger('qwen')
 _SK_RE = re.compile(r'sk-[A-Za-z0-9_-]{10,}')
 _BEARER_RE = re.compile(r'Bearer\s+[A-Za-z0-9._-]+', re.IGNORECASE)
 
-TERMINAL_STATUSES = frozenset({'completed', 'interrupted_voice', 'interrupted_manual', 'failed'})
+TERMINAL_STATUSES = frozenset({'completed', 'interrupted_voice', 'interrupted_manual', 'failed',
+    'superseded', 'provider_cancelled', 'empty_response', 'idle_sleep', 'stopped', 'disconnected'})
 _TURN_COLUMNS = frozenset({'user_text', 'assistant_text', 'status', 'level', 'error_code', 'error_message', 'mode', 'model', 'source'})
 _FILTER_CLAUSES = {
     'all': '',
@@ -203,8 +204,11 @@ class DialogueLogger:
             return None
         current = dict(row)
         fields = dict(fields)
-        if current.get('status') in TERMINAL_STATUSES and fields.get('status') in TERMINAL_STATUSES and fields.get('status') != 'failed':
-            fields['status'] = None
+        if current.get('status') in TERMINAL_STATUSES and fields.get('status') in TERMINAL_STATUSES:
+            # A delayed ASR transcript may enrich a row, but another cleanup
+            # cannot rewrite the terminal reason already emitted to JSONL.
+            fields={k:v for k,v in fields.items() if k=='user_text'}
+            if not fields:return None
         merged_detail = self._parse_detail(current.get('detail_json'))
         extra_detail = {}
         incoming_detail = fields.get('detail')

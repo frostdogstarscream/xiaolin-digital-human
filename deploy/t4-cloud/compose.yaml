@@ -4,8 +4,8 @@ x-service: &service
   restart: unless-stopped
   working_dir: /app
   environment: &environment
-    XIAOLIN_PUBLIC_ORIGIN: https://36.133.88.94:6443
-    XIAOLIN_TURN_HOST: 36.133.88.94
+    XIAOLIN_PUBLIC_ORIGIN: https://192.0.2.94:6443
+    XIAOLIN_TURN_HOST: 192.0.2.94
     XIAOLIN_TURN_PORT: '6478'
     XIAOLIN_ICE_MIN_PORT: '10050'
     XIAOLIN_ICE_MAX_PORT: '10099'
@@ -34,6 +34,9 @@ services:
   asr:
     <<: *service
     image: xiaolin-asr:${XIAOLIN_VERSION}
+    environment:
+      <<: *environment
+      XIAOLIN_ENDPOINT_INT8: ${XIAOLIN_ENDPOINT_INT8:-1}
     command: python /app/avatar-2d/service/local_asr_server.py
     healthcheck:
       test: [CMD, python, /app/deployment/healthcheck.py, asr]

@@ -21,9 +21,14 @@ def build(target, xiaolin_only=False):
     files = {name: HERE / name for name in SCRIPTS}
     if xiaolin_only:
         del files["ingest_peizong_kb.py"], files["demo_role_a_studio_kb_20260901.json"]
+    else:
+        files["peizong_qa.psv"] = HERE / "peizong_qa.psv"
+        files["multi_avatar_pkg/qwen-realtime-v2/peizong_library.py"] = AVATAR / "experiments/qwen-realtime-v2/peizong_library.py"
     files["multi_avatar_pkg/service/gesture_planner.py"] = AVATAR / "service/gesture_planner.py"
+    files["multi_avatar_pkg/qwen-realtime-v2/cloud_runtime.py"] = HERE.parent / "cloud_runtime.py"
     for name in ("engine50.py", "render50.py"):
         files["multi_avatar_pkg/presenter-50fps/" + name] = HERE / "presenter-50fps" / name
+    files["multi_avatar_pkg/presenter-50fps/encoder50.py"] = AVATAR / "experiments/presenter-50fps/encoder50.py"
     for name in QWEN:
         files["multi_avatar_pkg/qwen-realtime-v2/" + name] = AVATAR / "experiments/qwen-realtime-v2" / name
     target.mkdir(parents=True, exist_ok=False)

@@ -7,6 +7,7 @@ from websockets.legacy.client import WebSocketClientProtocol, connect as ws_conn
 
 SEED_MODEL="doubao-seeduplex-3.0"
 SEED_VOICE="zh_female_vv_jupiter_bigtts"
+PEIZONG_SEED_VOICE="zh_female_zhixingnv_uranus_bigtts"
 
 
 class TimedText(str):
@@ -52,7 +53,7 @@ AVATAR_VOICES={
 }
 
 def voice_for(avatar_id='xiaolin',model=MODEL):
-    if model==SEED_MODEL:return SEED_VOICE
+    if model==SEED_MODEL:return PEIZONG_SEED_VOICE if avatar_id=='peizong' else SEED_VOICE
     mapping=AVATAR_VOICES.get(avatar_id,AVATAR_VOICES['xiaolin'])
     return mapping.get(model,mapping['default'])
 
@@ -67,12 +68,17 @@ class ProviderError(RuntimeError): pass
 
 class QwenConnection:
     BENIGN_CLEANUP_TYPES=('response.cancel','input_audio_buffer.clear','conversation.item.truncate')
-    def __init__(self,model=MODEL,instructions='',tools=None,coordinated=False,vad_threshold=0.65,vad_silence_ms=900,speech_rate=None,voice=None):
+    def __init__(self,model=MODEL,instructions='',tools=None,coordinated=False,vad_threshold=0.65,vad_silence_ms=900,speech_rate=None,voice=None,turn_mode='server_vad'):
+        if turn_mode not in ('server_vad','smart_turn','smart_turn_v2'):
+            raise ValueError('Unknown Qwen turn detection mode')
+        self.turn_mode=turn_mode
         self._audio_started=False;self.ws=None;self.key=None;self.model=model;self.voice=voice or VOICE;self.instructions=instructions;self.tools=tools or [];self.coordinated=coordinated
         self.vad_threshold=float(vad_threshold);self.vad_silence_ms=int(vad_silence_ms)
         self.speech_rate=float(speech_rate) if speech_rate is not None else None
         self._benign_event_ids=deque(maxlen=32)
     def turn_detection_spec(self):
+        if self.turn_mode!='server_vad':
+            return dict(type=self.turn_mode,threshold=self.vad_threshold)
         return dict(type='server_vad',threshold=self.vad_threshold,silence_duration_ms=self.vad_silence_ms)
     async def update_vad(self,vad_threshold,vad_silence_ms):
         if (float(vad_threshold),int(vad_silence_ms))==(self.vad_threshold,self.vad_silence_ms):return True
@@ -154,6 +160,10 @@ class QwenConnection:
             while True:
                 event=await asyncio.wait_for(self.receive(),20)
                 if event.get('type')=='session.updated':
+                    if self.turn_mode!='server_vad':
+                        actual=event['session'].get('turn_detection') or {}
+                        if actual.get('type')!=self.turn_mode:
+                            raise ProviderError('Unconfirmed Qwen turn mode')
                     if getattr(self,'test_disable_thinking',False) and event['session'].get('enable_thinking') is not False:
                         raise ProviderError('Unconfirmed validation mode')
                     return event['session']

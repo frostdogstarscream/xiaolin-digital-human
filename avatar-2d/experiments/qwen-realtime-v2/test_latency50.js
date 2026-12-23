@@ -38,6 +38,35 @@ function ready(timer){
   timer.event({type:'speech_stopped'},1600);
   timer.event({type:'response_started',response_id:'r'},1710);
 }
+test('clock pilot is separate and disposed, only on Windows Chromium',()=>{
+  const keep=vm.runInNewContext(unit+';keepCaptureClock');
+  const tone={frequency:{},start(){this.started=true},stop(){this.started=false}},
+        level={gain:{}},destination={};
+  for(const node of [tone,level]){
+    node.connect=target=>node.target=target;
+    node.disconnect=()=>node.target=null;
+  }
+  const ctx={createOscillator:()=>tone,createGain:()=>level,destination};
+  for(const ua of ['Windows Firefox/120','Linux Chrome/130'])assert.equal(keep(ctx,ua),null);
+  const stop=keep(ctx,'Windows NT 10.0 Chrome/130');
+  assert.equal(tone.started,true);
+  assert.equal(tone.target,level);
+  assert.equal(level.target,destination);
+  assert.equal(level.gain.value,1e-6);
+  stop();
+  assert.ok(!tone.started&&!level.target&&!tone.target);
+});
+test('capture clock lag cannot shorten the elapsed time report',()=>{
+  const rows=[];
+  const t=new TurnLatency(row=>rows.push(row));
+  t.input(-20,1000,-40,4000);
+  t.event({type:'speech_stopped'},1600,4900);
+  t.event({type:'response_started',response_id:'r'},1680,5020);
+  t.event(playing,2000,5500);
+  t.output(2200,5800);
+  assert.deepEqual([rows[0].voice_to_remote_ms,rows[0].audio_clock_ms,
+    rows[0].tail_to_stop_ms,rows[0].play_notice_to_sound_ms],[1800,1200,900,300]);
+});
 const playing={type:'playing',response_id:'r',pcm_to_play_ms:300,
   timing:{avatar_id:'xiaolin',source:'voice',vad_ms:600,stop_to_pcm_ms:230}};
 test('separate verified second replies and exclude filler playback',()=>{
@@ -72,6 +101,15 @@ test('one measurement per response, independent of RTC and WS order',()=>{
   assert.equal(rows[3].stats.n,1);
   ready(t);t.event({...playing,timing:{...playing.timing,model:'doubao-seeduplex-3.0'}},2150);t.output(2290);
   assert.equal(rows[4].stats.n,1);
+});
+test('separate native turn modes even without a fixed silence duration',()=>{
+  const counts=[];
+  const t=new TurnLatency((row,stats)=>counts.push(stats.n));
+  for(const turn_mode of ['smart_turn','smart_turn_v2','smart_turn']){
+    ready(t);t.event({...playing,timing:{...playing.timing,vad_ms:null,turn_mode}},2150);
+    t.output(2310);
+  }
+  assert.deepEqual(counts,[1,1,2]);
 });
 test('ignore interrupted, tool, text, stale and unpaired replies',()=>{
   const t=new TurnLatency(()=>assert.fail('unmatched reply'));

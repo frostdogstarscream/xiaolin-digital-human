@@ -12,7 +12,7 @@ STATE=Path(os.environ.get('QWEN_STATE_DIR',str(ROOT/'runtime/qwen-realtime-v2'))
 DEFAULT_ADMIN_USER=hashlib.sha256(b'local-admin').hexdigest()[:24]+':default'
 MODELS=('qwen-audio-3.1-realtime-flash','qwen-audio-3.1-realtime-plus',SEED_MODEL)
 DIALOGUE_MODES=('qwen_realtime','fay_agent')
-AVATARS=('xiaolin',) if os.environ.get('XIAOLIN_ONLY')=='1' else ('xiaolin','peizong')
+AVATARS=('peizong',) if os.environ.get('PEIZONG_PREVIEW')=='1' else ('xiaolin',) if os.environ.get('XIAOLIN_ONLY')=='1' else ('xiaolin','peizong')
 GESTURES=('idle','welcome-wave','goodbye-wave','acknowledge-nod','explain-open-palms','explain-emphasize')
 LIPSYNC_MODELS=('wav2lip','musetalk')
 
@@ -74,7 +74,7 @@ def public_avatar_catalog(model=MODELS[0]):
             'gestures':list(p['gestures']),
             'lipsync_model':p['lipsync_model'],
             'voice':voice_for(aid,model),
-            'voice_label':'豆包 Seeduplex 3.0 · Vivi' if model==SEED_MODEL else p['voice_label'],
+            'voice_label':('豆包 Seeduplex 3.0 · 知性女声 2.0' if aid=='peizong' else '豆包 Seeduplex 3.0 · Vivi') if model==SEED_MODEL else p['voice_label'],
             'supports_fay_admin':p['supports_fay_admin'],
             'samples':list(p['samples']),
         })
@@ -312,13 +312,18 @@ class Router:
         self.settings=settings;self.http=http;self.dlog=dlog
         self.knowledge_bridge=None
         import kiosk_policy
-        self.m31=kiosk_policy.M31() if kiosk_policy.ENABLED else None
+        if kiosk_policy.PEIZONG:
+            from peizong_library import StudioLibrary
+            self.m31=StudioLibrary(settings.directory)
+        else:
+            self.m31=kiosk_policy.M31() if kiosk_policy.ENABLED else None
         self.stores={aid:Store(settings.directory/avatar_profile(aid)['knowledge_db']) for aid in AVATARS}
         self._sf_embed_cooldown_until=0.0
         self._sf_rerank_cooldown_until=0.0
     def store_for(self,avatar_id=None):
         aid=avatar_id or self.settings.value.get('avatar_id','xiaolin')
         if self.knowledge_bridge and aid not in self.stores:raise ValueError('Unknown avatar')
+        if 'xiaolin' not in self.stores:return self.stores[aid]
         return self.stores.get(aid,self.stores['xiaolin'])
     @property
     def store(self):
@@ -386,7 +391,7 @@ class Router:
         if not self.allowed(turn,flag):return dict(status='disabled',matches=[])
         aid=avatar_id or (turn.get('avatar_id') if isinstance(turn,dict) else None) or self.settings.value.get('avatar_id','xiaolin')
         if getattr(self,'m31',None):
-            if kind!='knowledge' or aid!='xiaolin':
+            if kind!='knowledge' or aid!=getattr(self.m31,'avatar_id','xiaolin'):
                 return dict(status='disabled',matches=[])
             return await self.m31.search(self,turn,query)
         if self.knowledge_bridge:

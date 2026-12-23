@@ -16,6 +16,20 @@ import turn_manager
 
 
 class Isolation(unittest.IsolatedAsyncioTestCase):
+    def test_voice_identity_is_scoped_to_real_kiosk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gateway=NS(settings=capabilities.Settings(Path(tmp)),mcp_catalog=[],active_persona_prompt=lambda aid:'小霖')
+            session=gateway50.Session(gateway,None,'visitor')
+            with patch.object(kiosk,'ENABLED',True):
+                prompt=session.current_instruction()
+                self.assertIn('听到了，请讲',prompt)
+                self.assertIn('不声称能看到访客',prompt)
+                session.validation=True
+                self.assertNotIn('听到了，请讲',session.current_instruction())
+            with patch.object(kiosk,'ENABLED',False):
+                session.validation=False
+                self.assertNotIn('听到了，请讲',session.current_instruction())
+
     async def test_late_stop_and_transcription(self):
         new = dict(id="new", source="voice", text="")
         old = dict(id="old", source="voice", cancelled=True)
@@ -97,6 +111,65 @@ class Isolation(unittest.IsolatedAsyncioTestCase):
             router.m31.request.assert_awaited_with("search",query="导览台")
             router._legacy_search.assert_not_called()
             self.assertEqual(await router.remember(s.turn,"测试"),"skipped")
+
+    async def test_prefetch_is_turn_local_and_never_substitutes_another_query(self):
+        m=kiosk.M31()
+        router=NS(allowed=Mock(return_value=True))
+        turn=dict(avatar_id='xiaolin',source='voice',lookups=dict(knowledge=True),trace=Mock(data={}))
+        def start():
+            m.prefetch(router,turn,'请问热线项目提升多少？')
+            return turn['_m31_pending'][-1]
+        m.request=AsyncMock(return_value=dict(status='ok',matches=['原文']))
+        m.prefetch(router,turn,'一加一等于几？')
+        self.assertNotIn('_m31_pending',turn)
+        await start()
+        hit=await m.search(router,turn,'热线项目提升多少')
+        self.assertEqual(hit['matches'],['原文'])
+        self.assertEqual(m.request.await_count,1)
+        self.assertNotIn('_m31_pending',turn)
+        self.assertEqual((await m.search(router,turn,'原句'))['status'],'unavailable')
+        turn['text']='请问热线项目提升多少？'
+        await start()
+        self.assertEqual((await m.search(router,turn,'原句'))['matches'],['原文'])
+        self.assertEqual(m.request.await_count,2)
+        await start()
+        await m.search(router,turn,'热线项目覆盖哪里')
+        m.request.assert_awaited_with('search',query='热线项目覆盖哪里')
+        await start()
+        m.generation+=1
+        await m.search(router,turn,'热线项目提升多少')
+        m.request.assert_awaited_with('search',query='热线项目提升多少')
+        await start()
+        router.allowed.return_value=False
+        self.assertEqual((await m.search(router,turn,'热线项目提升多少'))['matches'],[])
+        self.assertNotIn('_m31_pending',turn)
+        router.allowed.return_value=True
+        task=start()
+        m.discard(turn)
+        await asyncio.gather(task,return_exceptions=True)
+        self.assertTrue(task.cancelled())
+
+    async def test_tool_before_asr_waits_for_same_turn_or_cancellation(self):
+        m=kiosk.M31()
+        router=NS(allowed=Mock(return_value=True))
+        m.request=AsyncMock(return_value=dict(status='ok',matches=['本轮']))
+        for cancelled in (True,False):
+            turn=dict(avatar_id='xiaolin',source='voice')
+            task=asyncio.create_task(m.search(router,turn,'原句'))
+            await asyncio.sleep(0)
+            if cancelled:
+                turn['cancelled']=True
+                router.allowed.return_value=False
+                m.discard(turn)
+                self.assertEqual((await task)['status'],'stale')
+                m.request.assert_not_called()
+                router.allowed.return_value=True
+            else:
+                turn['text']='热线项目'
+                turn['_m31_transcript'].set()
+                self.assertEqual((await task)['matches'],['本轮'])
+                m.request.assert_awaited_once_with('search',query='热线项目')
+            self.assertNotIn('_m31_transcript',turn)
 
     async def test_m31_fail_closed(self):
         m=kiosk.M31()

@@ -8,7 +8,7 @@ const demo=window.qwenDemo={
   soundUnlocked:false,speaking:false,coordinating:false,thinking:false,userSpeaking:false,
   micDb:-100,lastActivityAt:Date.now(),
   lastPlaybackEndedAt:0,bargeHitUntil:0,postPlayTimer:null,
-  avatarId:'xiaolin',avatarsCatalog:[],activeAvatarInfo:null,activeView:'chat',logFilter:'all',unreadErrors:0
+  avatarId:document.documentElement.dataset.presenter||'xiaolin',avatarsCatalog:[],activeAvatarInfo:null,activeView:'chat',logFilter:'all',unreadErrors:0
 };
 demo.takeoverPending=false;
 const stage=document.querySelector('.stage');
@@ -16,10 +16,10 @@ let stageScroll=0,fsIdleTimer=null,adminHideTimer=null;
 let fsFitMode=localStorage.getItem('xiaolin_fs_fit')||(window.innerWidth/Math.max(1,window.innerHeight)<=10/16?'cover':'contain');
 const hasConsoleParam=new URLSearchParams(location.search).get('console')==='1';
 
-// Both meters run on the same AudioContext clock. The remote branch is silent
-// and reports levels only. It measures decoded audio, before the output device.
+// Keep both capture timestamps and monotonic delivery timestamps. The remote
+// meter observes decoded audio, not the sound leaving the speakers.
 if(window.AvatarPerformance&&$('#media-quality')){
-  window.AvatarPerformance.watch(demo,$('#avatar'),$('#media-quality'));
+  window.AvatarPerformance.watch(demo,$('#avatar'),$('#media-quality'),()=>reconnectMedia('画面持续停滞'));
 }
 const micProcessorCode = `
 class Mic extends AudioWorkletProcessor {
@@ -74,6 +74,16 @@ registerProcessor('qwen-mic',Mic);
 registerProcessor('reply-meter',ReplyMeter);
 `;
 
+// A silent output can switch Chromium to a slower software clock on Windows.
+// Keep this -120 dBFS branch separate from both the uploaded PCM and the video.
+function keepCaptureClock(context,ua){
+  if(!/Windows/.test(ua)||!/(Chrome|Chromium)\//.test(ua))return null;
+  const tone=context.createOscillator(),level=context.createGain();
+  tone.frequency.value=20;level.gain.value=1e-6;
+  tone.connect(level);level.connect(context.destination);tone.start();
+  return ()=>{tone.stop();tone.disconnect();level.disconnect();};
+}
+
 class TurnLatency {
   constructor(report){
     this.history=[];this.report=report;this.reset();
@@ -81,10 +91,10 @@ class TurnLatency {
   reset(){
     this.lastVoice=null;this.end=null;this.stop=null;this.reply=null;this.doneAt=null;
   }
-  input(db,at,floor){
-    if(db>=floor&&Number.isFinite(at))this.lastVoice=at;
+  input(db,at,floor,wall=at){
+    if(db>=floor&&Number.isFinite(at)){this.lastVoice=at;this.lastWall=wall;}
   }
-  event(event,now){
+  event(event,now,wall=now){
     const kind=event.type;
     if(['ready','interrupted','provider_stopped','avatar_changed','error'].includes(kind)||
        (kind==='wake_state'&&['off','waiting'].includes(event.state))){
@@ -93,7 +103,8 @@ class TurnLatency {
       this.reply=null;this.end=null;
     }else if(kind==='speech_stopped'||(kind==='wake_state'&&event.state==='checking')){
       // Freeze the input time before any reply echo can reach the microphone.
-      this.end=this.lastVoice!=null&&now-this.lastVoice<=5000?this.lastVoice:null;
+      this.end=this.lastVoice!=null&&wall-this.lastWall<=5000?this.lastVoice:null;
+      this.endWall=this.lastWall;this.stopWall=wall;
       this.lastVoice=null;this.reply=null;this.stop=now;
     }else if(kind==='response_started'){
       this.reply={id:event.response_id,start:now};this.doneAt=null;
@@ -102,29 +113,30 @@ class TurnLatency {
       if(!info||info.filler||(info.tool_used&&!info.verified_reply)||!['voice','wake_question','welcome'].includes(info.source)||this.end==null){
         this.reset();return;
       }
-      this.reply.info=info;this.reply.notice=now;
+      this.reply.info=info;this.reply.noticeWall=wall;
       this.reply.server=Math.round(event.pcm_to_play_ms);
       this.finish();
     }else if(kind==='playback_done'&&event.response_id===this.reply?.id){
       this.doneAt=now;
     }
   }
-  output(at){
+  output(at,wall=at){
     const r=this.reply;
     if(!r||r.first!=null||at<r.start||this.end==null||at<this.end)return;
     if(this.doneAt!=null&&at>this.doneAt+500){this.reset();return;}
-    r.first=at;
+    r.first=at;r.firstWall=wall;
     this.finish();
   }
   finish(){
     const r=this.reply;
     if(!r?.info||r.first==null)return;
-    const row={...r.info,pcm_to_play_ms:r.server,voice_to_remote_ms:Math.round(r.first-this.end),
-      response_id:r.id,tail_to_stop_ms:Math.round(this.stop-this.end),play_notice_to_sound_ms:Math.round(r.first-r.notice)};
+    const row={...r.info,pcm_to_play_ms:r.server,voice_to_remote_ms:Math.round(r.firstWall-this.endWall),
+      audio_clock_ms:Math.round(r.first-this.end),response_id:r.id,tail_to_stop_ms:Math.round(this.stopWall-this.endWall),
+      play_notice_to_sound_ms:Math.round(r.firstWall-r.noticeWall)};
     this.reset();
     this.history.push(row);
     if(this.history.length>200)this.history.shift();
-    const values=this.history.filter(x=>x.model===row.model&&x.avatar_id===row.avatar_id&&x.source===row.source&&x.vad_ms===row.vad_ms&&!!x.tool_used===!!row.tool_used)
+    const values=this.history.filter(x=>x.model===row.model&&x.avatar_id===row.avatar_id&&x.source===row.source&&x.turn_mode===row.turn_mode&&x.vad_ms===row.vad_ms&&!!x.tool_used===!!row.tool_used)
       .map(x=>x.voice_to_remote_ms).sort((a,b)=>a-b);
     const n=values.length;
     this.report(row,{n,median:Math.round((values[(n-1)>>1]+values[n>>1])/2),p95:values[Math.ceil(n*0.95)-1]});
@@ -133,10 +145,18 @@ class TurnLatency {
 
 const latency=demo.latency=new TurnLatency((row,stats)=>{
   const label={voice:'对话',welcome:'唤醒',wake_question:'唤醒提问'}[row.source];
+  if(row.seed&&demo.mic?.intervals?.length){
+    const samples=demo.mic.intervals.slice().sort((a,b)=>a-b);
+    row.mic_interval_p95_ms=Math.round(samples[Math.ceil(samples.length*.95)-1]);
+    row.mic_interval_max_ms=Math.round(samples[samples.length-1]);
+    row.mic_packet_ms=demo.packetMs;
+  }
   if(demo.ws?.readyState===WebSocket.OPEN)send({type:'client_latency',response_id:row.response_id,
-    tail_to_reply_ms:row.voice_to_remote_ms,tail_to_stop_ms:row.tail_to_stop_ms,play_notice_to_sound_ms:row.play_notice_to_sound_ms});
+    tail_to_reply_ms:row.voice_to_remote_ms,audio_clock_ms:row.audio_clock_ms,
+    mic_packet_ms:row.mic_packet_ms,mic_interval_p95_ms:row.mic_interval_p95_ms,mic_interval_max_ms:row.mic_interval_max_ms,
+    tail_to_stop_ms:row.tail_to_stop_ms,play_notice_to_sound_ms:row.play_notice_to_sound_ms});
   const segments=[label+(row.tool_used?'工具回答':'')+'首声估算 '+row.voice_to_remote_ms+' ms'];
-  if(row.stop_to_pcm_ms!=null)segments.push('断句后到首包 '+row.stop_to_pcm_ms+' ms');
+  if(row.stop_to_pcm_ms!=null)segments.push((row.model==='doubao-seeduplex-3.0'?'转写完成到首包 ':'断句后到首包 ')+row.stop_to_pcm_ms+' ms');
   segments.push('首包到服务端播放 '+row.pcm_to_play_ms+' ms');
   if(stats.n>=2)segments.push(stats.n+' 轮中位数 '+stats.median+' ms');
   if(stats.n>=20)segments.push('P95 '+stats.p95+' ms');
@@ -150,7 +170,7 @@ function attachReplyMeter(mic){
     const meter=new AudioWorkletNode(mic.context,'reply-meter');
     meter.port.onmessage=({data})=>{
       const video=$('#avatar');
-      if(mic===demo.mic&&!video.paused&&!video.muted&&video.volume>0)latency.output(data);
+      if(mic===demo.mic&&!video.paused&&!video.muted&&video.volume>0)latency.output(data,performance.now());
     };
     remote.connect(meter);meter.connect(mic.silent);
     Object.assign(mic,{remote,meter});
@@ -450,7 +470,7 @@ $('#avatar-choice')?.addEventListener('change',e=>switchAvatar(e.target.value));
 
 function primaryWakeWord(raw){
   const parts=String(raw||'').split(/[,，/、;；|\n]+/).map(s=>s.trim()).filter(Boolean);
-  return parts[0]||'小霖小霖';
+  return parts[0]||(demo.avatarId==='peizong'?'你好范总':'小霖小霖');
 }
 function currentWakeWord(){
   return primaryWakeWord(demo.settings?.wake_word);
@@ -523,7 +543,7 @@ function updateHoloPromptText(preSleep){
   const el=$('#holo-prompt-state');
   if(!el)return;
   let txt='准备连接中…';
-  if(!demo.ready)txt='连接中…';
+  if(!demo.ready)txt=demo.connectionHint||'连接中…';
   else if(demo.coordinating||demo.thinking)txt='正在为您查询…';
   else if(demo.speaking)txt='正在为您解答';
   else if(demo.userSpeaking)txt='正在聆听…';
@@ -554,18 +574,23 @@ function renderHoloSamples(){
   if(badge){
     badge.textContent=aid==='peizong'?(info?.role_badge||'范晓晴 · 劳模创新示例馆'):(presets?'徐州移动 · 数智化支撑中心':((demo.fay?.persona_name||info?.name||'小霖')+' · 全息语音交互'));
   }
-  const items=aid==='peizong'?(info?.samples||['介绍一下范晓晴劳模创新示例馆','示例馆有哪些创新管理制度？','示例馆近年取得了哪些主要获奖成果？']):((presets&&SAMPLE_SETS[task])?SAMPLE_SETS[task]:(presets?SAMPLE_SETS['部门接待']:SAMPLE_SETS['__default']));
+  const items=aid==='peizong'?['示例馆是哪年成立的？','示例馆有多少展项？','示例馆问题30？']:((presets&&SAMPLE_SETS[task])?SAMPLE_SETS[task]:(presets?SAMPLE_SETS['部门接待']:SAMPLE_SETS['__default']));
   box.replaceChildren();
   for(const q of items){
-    const btn=document.createElement('button');
-    btn.type='button';
+    const btn=document.createElement(aid==='peizong'?'span':'button');
+    if(aid!=='peizong')btn.type='button';
     btn.className='holo-sample-chip';
     btn.textContent='“'+q+'”';
-    btn.onclick=()=>askViaStage(q);
+    if(aid!=='peizong')btn.onclick=()=>askViaStage(q);
     box.append(btn);
   }
 }
 renderHoloSamples();
+if(document.documentElement.dataset.presenter==='peizong'){
+  const steps=document.querySelectorAll('#holo-guide .holo-guide-step');
+  steps[0].innerHTML='<span class="step-num">1.</span>说“<b id="holo-wake-word">你好范总</b>”唤醒我';
+  steps[2].innerHTML='<span class="step-num">3.</span>说“停止回复”暂停，或说“再见”回到待机';
+}
 
 function syncHoloGuide(){
   const guide=$('#holo-guide');
@@ -850,8 +875,22 @@ updateSubtitleBtn();
 
 /* ================= CONNECTION & STATE HELPERS ================= */
 let reconnectTimer=null,connectDeadline=null,disconnectTimer=null,reconnectAttempts=0,leaving=false;
+let handshakeTimer=null, retryQuota=false;
+function connectionNotice(label,detail,manual=false){
+  demo.connectionHint=label;
+  stage.classList.remove('media-live');
+  const banner=$('#connect-banner');
+  banner.textContent=detail;
+  banner.classList.remove('hidden');
+  $('#sound-prompt')?.classList.add('hidden');
+  $('#reconnect').hidden=!manual;
+  $('#holo-status-text').textContent=label;
+  $('#rtc').textContent=detail;
+  updateHoloPromptText(false);
+}
 function reconnectMedia(reason){
   if(leaving||reconnectTimer)return;
+  clearTimeout(handshakeTimer);
   stopCaption(true);
   clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
   demo.ready=false;demo.provider=false;demo.listening=false;demo.wakeState='off';demo.speaking=false;demo.coordinating=false;demo.thinking=false;demo.userSpeaking=false;
@@ -862,9 +901,14 @@ function reconnectMedia(reason){
   $('#poster-fallback')?.classList.remove('hidden-frame');
   $('#connect-banner')?.classList.remove('hidden');
   $('#rtc-dot')?.classList.remove('connected','waiting','awake','speaking');
-  if(reconnectAttempts>=3){$('#rtc').textContent='音视频连接失败';$('#connect-banner')?.classList.add('hidden');error(reason+'，请点击“重新连接”。');$('#reconnect').hidden=false;return;}
+  if(reconnectAttempts>=3){
+    connectionNotice('连接未完成',reason+'。请检查网络后重试',true);
+    return;
+  }
   reconnectAttempts++;$('#rtc').textContent='重连中（'+reconnectAttempts+'/3）';error('');
-  reconnectTimer=setTimeout(()=>{reconnectTimer=null;controlConnect();},1500*reconnectAttempts);
+  const delay=retryQuota?4000*reconnectAttempts:1500*reconnectAttempts;
+  connectionNotice('正在重连 '+reconnectAttempts+'/3',reason+'，稍后自动重试');
+  reconnectTimer=setTimeout(()=>{reconnectTimer=null;controlConnect();},delay);
 }
 function state(value){$('#state').textContent=value;}
 function error(value){
@@ -945,7 +989,7 @@ function updateControls(){
     dot.classList.toggle('speaking',Boolean(demo.speaking));
   }
   if(topTxt){
-    if(!connected)topTxt.textContent='连接中…';
+    if(!connected)topTxt.textContent=demo.connectionHint||'连接中…';
     else if(demo.speaking||demo.wakeState==='awake')topTxt.textContent='语音对话中';
     else if(demo.listening)topTxt.textContent='待唤醒 · '+currentWakeWord();
     else topTxt.textContent='就绪 · 点击激活语音';
@@ -953,7 +997,7 @@ function updateControls(){
   const tip=$('#holo-bottom-tip');
   if(tip){
     const curName=demo.activeAvatarInfo?.name||($('#persona-name')?.textContent||'小霖');
-    if(!connected)tip.textContent=curName+'正在就位…';
+    if(!connected)tip.textContent=demo.connectionHint||curName+'正在就位…';
     else if(demo.speaking||demo.coordinating||demo.thinking||demo.wakeState==='awake')tip.textContent='说 停止回复 打断';
     else if(demo.listening)tip.textContent='说 '+currentWakeWord()+' 唤醒';
     else tip.textContent='轻触屏幕开启全息语音';
@@ -1011,6 +1055,34 @@ function mediaRoute(config,attempt,route,firefox){
   }
   return result;
 }
+function waitForCandidates(pc,retry,relayOnly=false){
+  return new Promise((resolve,reject)=>{
+    let deadline,early;
+    const finish=()=>{
+      clearTimeout(deadline);clearTimeout(early);
+      pc.removeEventListener('icecandidate',candidate);
+      pc.removeEventListener('icegatheringstatechange',check);
+      if(pc.localDescription?.sdp?.includes('a=candidate:'))resolve();
+      else reject(Error('音视频候选收集超时'));
+    };
+    const candidate=e=>{if(e.candidate===null)finish();else check();};
+    const check=()=>{
+      if(pc.iceGatheringState==='complete')return finish();
+      // Only shorten the first attempt when both direct and fallback routes exist.
+      if(relayOnly && early===null && / typ relay\b/.test(pc.localDescription?.sdp||''))return finish();
+      if(!retry&&early===null){
+        const sdp=pc.localDescription?.sdp||'';
+        if(/^a=candidate:\S+ 1 udp .* typ srflx\b/im.test(sdp)&&
+           /^a=candidate:\S+ 1 udp .* typ relay\b/im.test(sdp))finish();
+      }
+    };
+    deadline=setTimeout(finish,retry?12000:8000);
+    if(!retry||relayOnly)early=setTimeout(()=>{early=null;check();},relayOnly?400:200);
+    pc.addEventListener('icecandidate',candidate);
+    pc.addEventListener('icegatheringstatechange',check);
+    check();
+  });
+}
 async function connectRtc(){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
@@ -1018,15 +1090,27 @@ async function connectRtc(){
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
-  const pc=demo.pc=new RTCPeerConnection(mediaRoute(config,reconnectAttempts,route,navigator.userAgent.includes('Firefox/')));
+  const policy=mediaRoute(config,reconnectAttempts,route,navigator.userAgent.includes('Firefox/'));
+  const pc=demo.pc=new RTCPeerConnection(policy);
+  pc.addEventListener('icecandidateerror',e=>{
+    if(e.errorCode===486&&demo.pc===pc&&!demo.ready)retryQuota=true;
+  });
   const media=new MediaStream();$('#avatar').srcObject=media;
-  pc.ontrack=event=>{if(demo.pc!==pc)return;media.addTrack(event.track);if(event.track.kind==='audio')attachReplyMeter(demo.mic);};
+  pc.ontrack=event=>{if(demo.pc!==pc)return;media.addTrack(event.track);
+    // Both tracks keep the same clock. Never discard frames to satisfy a target.
+    if(demo.avatarId==='peizong' && event.receiver){
+      try{if('jitterBufferTarget' in event.receiver)event.receiver.jitterBufferTarget=60;}catch{}
+    }
+    if(event.track.kind==='audio')attachReplyMeter(demo.mic);};
   pc.onconnectionstatechange=()=>{
     if(demo.pc!==pc)return;
     const isConn=pc.connectionState==='connected';
     const fpsLabel=demo.settings?.lipsync_backend==='musetalk'?'25fps MuseTalk':'50fps DiT-v2';
     $('#rtc').textContent=isConn?('1080×1920 · '+fpsLabel+' 已连接'):'音视频：'+pc.connectionState;
-    demo.ready=isConn;updateControls();
+    demo.ready=isConn;
+    stage.classList.toggle('media-live',isConn);
+    if(isConn){demo.connectionHint='';retryQuota=false;clearTimeout(handshakeTimer);}
+    updateControls();
     if(isConn){
       clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
       // A WebSocket ready message does not mean ICE recovered. Bound rapid reconnect loops.
@@ -1042,15 +1126,8 @@ async function connectRtc(){
   };
   pc.addTransceiver('audio',{direction:'recvonly'});pc.addTransceiver('video',{direction:'recvonly'});
   await pc.setLocalDescription(await pc.createOffer());
-  const gatherMs=reconnectAttempts?12000:8000;
   const connMs=reconnectAttempts?18000:10000;
-  if(pc.iceGatheringState!=='complete')await new Promise((resolve,reject)=>{
-    const complete=()=>{clearTimeout(timer);pc.removeEventListener('icecandidate',candidate);pc.removeEventListener('icegatheringstatechange',gather);resolve();};
-    const candidate=event=>{if(event.candidate===null)complete();};
-    const gather=()=>{if(pc.iceGatheringState==='complete')complete();};
-    const timer=setTimeout(()=>{if(pc.localDescription.sdp.includes('a=candidate:'))complete();else{pc.removeEventListener('icecandidate',candidate);pc.removeEventListener('icegatheringstatechange',gather);reject(Error('音视频候选收集超时'));}},gatherMs);
-    pc.addEventListener('icecandidate',candidate);pc.addEventListener('icegatheringstatechange',gather);
-  });
+  await waitForCandidates(pc,!!reconnectAttempts,policy.iceTransportPolicy==='relay');
   if(owner!==demo.ws||demo.pc!==pc||leaving)return;
   const response=await fetch('/api/offer',{method:'POST',headers:{'Content-Type':'application/json','X-Demo-Session':demo.session},body:JSON.stringify(pc.localDescription)});
   if(!response.ok)throw Error('音视频协商失败：'+response.status);
@@ -1063,7 +1140,7 @@ async function stopMic(preserveIntent=false){
   const mic=demo.mic;demo.mic=null;demo.micDb=-100;
   latency.reset();
   if(mic?.meter){mic.meter.port.onmessage=null;mic.remote.disconnect();mic.meter.disconnect();}
-  if(mic){mic.worklet.port.onmessage=null;mic.stream.getTracks().forEach(track=>track.stop());mic.worklet.disconnect();mic.source.disconnect();await mic.context.close();}
+  if(mic){mic.stopClock?.();mic.worklet.port.onmessage=null;mic.stream.getTracks().forEach(track=>track.stop());mic.worklet.disconnect();mic.source.disconnect();await mic.context.close();}
   refreshMicMeterUI();
   updateControls();
 }
@@ -1081,8 +1158,11 @@ async function startMic({autoRestore=false}={}){
     const code=micProcessorCode;
     const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));try{await context.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
     const worklet=new AudioWorkletNode(context,'qwen-mic',{processorOptions:{packetMs:demo.packetMs}});const silent=context.createGain();silent.gain.value=0;source.connect(worklet);worklet.connect(silent);silent.connect(context.destination);
+    const capture=stream.getAudioTracks()[0]?.getSettings?.()||{};
+    send({type:'capture_settings',aec:capture.echoCancellation===true,ns:capture.noiseSuppression===true,agc:capture.autoGainControl===true});
     demo.listening=false;send({type:'listen'});await waitListener();
-    demo.mic={stream,context,source,worklet,silent};
+    const stopClock=keepCaptureClock(context,navigator.userAgent);
+    demo.mic={stream,context,source,worklet,silent,stopClock,intervals:[]};
     attachReplyMeter(demo.mic);
     worklet.port.onmessage=event=>{
       const payload=event.data;
@@ -1091,7 +1171,13 @@ async function startMic({autoRestore=false}={}){
         refreshMicMeterUI();
       }
       if(demo.mic?.worklet===worklet&&demo.listening&&demo.ws?.readyState===WebSocket.OPEN&&payload?.pcm){
-        latency.input(payload.db,payload.at,demo.settings?.listen_db_threshold??-40);
+        const now=performance.now();
+        if(demo.mic.lastPacket!=null){
+          demo.mic.intervals.push(now-demo.mic.lastPacket);
+          if(demo.mic.intervals.length>250)demo.mic.intervals.shift();
+        }
+        demo.mic.lastPacket=now;
+        latency.input(payload.db,payload.at,demo.settings?.listen_db_threshold??-40,now);
         demo.ws.send(payload.pcm);
       }
     };
@@ -1128,14 +1214,21 @@ function applyFaySummary(fay){
 }
 
 function controlConnect(){
+  if(leaving)return;
+  retryQuota=false;
+  connectionNotice('准备连接','正在连接语音服务…');
   const params=new URLSearchParams();
   let wsGotReady=false;
   const ws=demo.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws'+(params.size?'?'+params.toString():''));
+  clearTimeout(handshakeTimer);
+  handshakeTimer=setTimeout(()=>{
+    if(demo.ws===ws&&!demo.ready)reconnectMedia(retryQuota?'中继通道繁忙':'连接超时');
+  },24000);
   ws.onmessage=async message=>{
     if(demo.ws!==ws||leaving)return;
     const event=JSON.parse(message.data);demo.events.push(event);if(demo.events.length>300)demo.events.shift();
     if(event.type==='playing')$('#metrics').textContent='首包到服务端播放 '+Math.round(event.pcm_to_play_ms)+' ms';
-    latency.event(event,(demo.mic?.context.currentTime??0)*1000);
+    latency.event(event,(demo.mic?.context.currentTime??0)*1000,performance.now());
     if(event.type==='ready'){
       demo.kiosk=event.kiosk===true;
       demo.packetMs=[20,40].includes(event.mic_packet_ms)?event.mic_packet_ms:100;
@@ -1147,7 +1240,8 @@ function controlConnect(){
       wsGotReady=true;demo.session=event.session_id;demo.takeoverPending=false;const cleanUrl=new URL(location.href);cleanUrl.searchParams.delete('takeover');history.replaceState(null,'',cleanUrl);
       applyAvatarState(event.avatar_id||event.settings?.avatar_id,event.avatars,event.voice);applySettings(event.settings);applyFaySummary(event.fay);
       state('准备连接');
-      try{await connectRtc();}catch(reason){if(demo.ws===ws)reconnectMedia(reason.message);}
+      connectionNotice('音视频连接中','正在建立音视频连接…');
+      try{await connectRtc();}catch(reason){if(demo.ws===ws)reconnectMedia(retryQuota?'中继通道繁忙':reason.message);}
     }else if(event.type==='provider_ready'){
       demo.provider=true;
       state(event.model==='fay-agent'?'Fay认知已就绪':'实时语音已就绪');
@@ -1182,6 +1276,7 @@ function controlConnect(){
       demo.voiceRows=demo.voiceRows.filter(x=>x!==id);
       row('user',event.text,id);
     }else if(event.type==='response_started'){
+      demo.pendingResponseId=event.response_id;
       touchActivity();clearTimeout(demo.postPlayTimer);demo.lastPlaybackEndedAt=0;
       beginCaption(event.response_id);
       demo.speaking=true;demo.thinking=true;demo.coordinating=false;state('正在回答');refreshMicMeterUI();updateControls();
@@ -1207,6 +1302,13 @@ function controlConnect(){
       state(demo.mic?(demo.wakeState==='awake'?'已唤醒·对话中':('待唤醒·'+currentWakeWord())):'可继续提问');
       updateCaption(event);
     }else if(event.type==='response_done'){
+      if(['provider_cancelled','empty_response'].includes(event.status)){
+        if(event.response_id!==demo.pendingResponseId||demo.userSpeaking)return;
+        demo.speaking=false;demo.thinking=false;demo.coordinating=false;
+        stopCaption(true);latency.reset();refreshMicMeterUI();updateControls();
+        state(demo.listening?'请继续说，我在听':'请重新提问');
+        return;
+      }
       updateCaption(event);demo.lastResponse=event;
     }else if(event.type==='interrupted'){
       touchActivity();clearTimeout(demo.postPlayTimer);demo.lastPlaybackEndedAt=0;demo.bargeHitUntil=0;
@@ -1237,12 +1339,15 @@ function controlConnect(){
   };
   ws.onclose=event=>{
     if(demo.ws!==ws)return;
-    if(event.code===4001||!wsGotReady){
-      demo.ws=null;
-      $('#rtc').textContent='当前展示可能已被占用，请关闭原窗口后重连';
-      $('#reconnect').hidden=false;
+    if(event.code===4001){
+      clearTimeout(handshakeTimer);clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
+      demo.ws=null;demo.ready=false;demo.listening=false;
+      if(demo.pc){demo.pc.onconnectionstatechange=null;demo.pc.close();demo.pc=null;}
+      stopMic(true);updateControls();
+      connectionNotice('展台使用中','请关闭其他正在展示的窗口，再点击重连',true);
       return;
     }
+    if(!wsGotReady){reconnectMedia('暂时无法连接语音服务');return;}
     reconnectMedia('控制连接已断开');
   };
   ws.onerror=()=>{if(demo.ws===ws&&wsGotReady)error('控制连接失败，正在尝试恢复');};
@@ -1294,11 +1399,16 @@ $('#reconnect').onclick=()=>{
   clearTimeout(reconnectTimer);reconnectTimer=null;
   clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
   demo.takeoverPending=false;reconnectAttempts=0;$('#reconnect').hidden=true;error('');
+  clearTimeout(handshakeTimer);
   const old=demo.ws;demo.ws=null;if(old){old.onclose=null;old.onerror=null;old.close();}
   if(demo.pc){demo.pc.onconnectionstatechange=null;demo.pc.close();demo.pc=null;}
   $('#rtc').textContent='正在重新连接…';controlConnect();
 };
-addEventListener('pagehide',()=>{leaving=true;clearTimeout(reconnectTimer);clearTimeout(connectDeadline);clearTimeout(disconnectTimer);demo.mic?.stream.getTracks().forEach(track=>track.stop());demo.ws?.close();demo.pc?.close();});
+addEventListener('pageshow',event=>{if(event.persisted&&leaving){
+  leaving=false;demo.ws=null;demo.pc=null;demo.ready=false;demo.listening=false;reconnectTimer=null;
+  stopMic(true);controlConnect();
+}});
+addEventListener('pagehide',()=>{leaving=true;clearTimeout(handshakeTimer);clearTimeout(reconnectTimer);clearTimeout(connectDeadline);clearTimeout(disconnectTimer);demo.mic?.stream.getTracks().forEach(track=>track.stop());demo.ws?.close();demo.pc?.close();});
 
 $('#error').onclick=()=>{if($('#error').textContent.trim())openWorkbench('logs','error');};
 
@@ -1346,7 +1456,7 @@ function applySettings(config){
   const voiceOnly=seedVoice(config.model);
   $('#text').disabled=voiceOnly;
   $('#text').placeholder=voiceOnly?'豆包模式请使用麦克风提问':'输入调试问题直接提问…';
-  $('#holo-samples').classList.toggle('hidden',voiceOnly);
+  $('#holo-samples').classList.toggle('hidden',voiceOnly && demo.avatarId!=='peizong');
   updateControls();
   $('#current-engine').textContent=mode==='fay_agent'?'模式 B · Fay 完整认知引擎':'模式 A · 极速实时语音 + Fay同步';
   $('#model-choice').value=config.model;
@@ -1459,7 +1569,13 @@ for(const button of document.querySelectorAll('[data-view]'))button.onclick=()=>
 const LOG_STATUS_MAP={
   completed:['正常播完',''],
   interrupted_voice:['语音打断','interrupted'],
-  interrupted_manual:['手动/新问打断','interrupted'],
+  interrupted_manual:['手动打断','interrupted'],
+  superseded:['新问题替代','interrupted'],
+  provider_cancelled:['模型取消','warn'],
+  empty_response:['没有语音回复','warn'],
+  idle_sleep:['进入待机','interrupted'],
+  stopped:['停止会话','interrupted'],
+  disconnected:['连接关闭','interrupted'],
   failed:['异常失败','error'],
   error:['错误事件','error'],
   warn:['告警事件','warn'],

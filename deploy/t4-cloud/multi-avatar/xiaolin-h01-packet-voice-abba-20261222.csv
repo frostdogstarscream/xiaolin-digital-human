@@ -1,0 +1,9 @@
+batch,group,q,heard,stop,generate,play,notice,rtt,audio_buffer,audio_lost,concealed,video_buffer,video_lost,fps,decode_ms,drop,freeze,packet_ms,target_active,backoff_ms,display_total,display_dropped,speech_gap_p95,speech_gap_p99,trial,position,adaptive,endpoint_path,endpoint_wait_ms,endpoint_asr_ms,endpoint_resumes,relay,speech_ms,presented,presented_fps,speech_gap,clock_drift_ms,av_at_play_ms,av_at_end_ms,media_window_ms,video_received,video_keyframes,audio_received,nack,pli,kbps
+0,A,3,1362,708,326,190,140,28,106,0,0,33,0,49.91,0.5,0,0,40,false,,358,0,32,32,0,0,false,,,,,tcp,2359,118,50.03,33,-8,77,46,7173,1843,7,359,0,0,1809
+0,A,1,1147,683,131,193,139,26,78,0,0,61,0,49.96,0.48,0,0,40,false,,301,0,32,33,0,1,false,,,,,tcp,639,32,50.1,33,3,23,23,6025,1533,6,301,0,0,1773
+0,B,3,1539,676,611,108,145,27,100,0,0,39,0,49.89,0.48,0,0,20,false,,358,0,32,32,1,0,false,,,,,tcp,2361,119,50.4,33,-4,88,39,7195,1837,7,360,0,0,1806
+0,B,1,1103,635,140,183,142,24,84,0,240,64,0,49.69,0.48,0,0,20,false,,297,1,32,34,1,1,false,,,,,tcp,641,32,49.91,34,-2,42,28,5977,1563,6,299,0,0,1785
+0,B,3,1263,682,277,145,158,25,111,0,0,40,0,49.8,0.5,0,0,20,false,,355,0,32,32,2,0,false,,,,,tcp,2580,127,49.22,33,-6,93,39,7169,1848,7,358,0,0,1809
+0,B,1,1191,662,238,150,142,25,79,0,0,72,0,49.78,0.49,0,0,20,false,,302,0,31,35,2,1,false,,,,,tcp,639,32,50.1,35,-6,19,19,6066,1556,6,303,0,0,1786
+0,A,3,1167,711,93,185,178,25,120,0,0,42,0,49.81,0.49,0,0,40,false,,358,0,32,34,3,0,false,,,,,tcp,2699,134,49.65,42,-1,104,42,7188,1843,7,360,0,0,1805
+0,A,1,1217,692,235,152,138,26,79,0,0,75,0,49.69,0.48,0,0,40,false,,303,0,32,38,3,1,false,,,,,tcp,641,31,48.34,38,7,13,14,6098,1569,6,305,0,0,1773

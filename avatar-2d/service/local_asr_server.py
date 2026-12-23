@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import struct
 import subprocess
 import tempfile
 import time
@@ -26,8 +27,23 @@ PORT=8780
 LIMIT=4*1024*1024
 
 
+def gateway_pcm(data):
+    """Only accept the exact 44-byte WAV header produced by wake_gate.wav_bytes."""
+    if len(data)<44 or data[:4]!=b'RIFF' or data[8:16]!=b'WAVEfmt ' or data[36:40]!=b'data':
+        return None
+    if (struct.unpack_from('<I',data,4)[0]!=len(data)-8 or
+            struct.unpack_from('<IHHIIHH',data,16)!=(16,1,1,16000,32000,2,16) or
+            struct.unpack_from('<I',data,40)[0]!=len(data)-44 or len(data)%2):
+        return None
+    if not 3200<=(len(data)-44)//2<=30*16000:
+        raise ValueError('请录制 0.2–30 秒的语音')
+    return np.frombuffer(data,dtype='<i2',offset=44).astype(np.float32)/32768
+
+
 def decode_audio(data):
     if not 64<=len(data)<=LIMIT:raise ValueError('录音大小无效')
+    pcm=gateway_pcm(data)
+    if pcm is not None:return pcm
     with tempfile.TemporaryDirectory(prefix='asr-',dir=ROOT/'runtime') as directory:
         source=Path(directory)/'recording.bin'
         source.write_bytes(data)
@@ -45,6 +61,7 @@ def decode_audio(data):
 class Service:
     def __init__(self):
         self.model=None
+        self.endpoint_model=None
         self.state='loading'
         self.busy=False
         self.requests=0
@@ -73,6 +90,18 @@ class Service:
                                 trust_remote_code=False,disable_pbar=True,disable_log=True)
                 # Prepare kernels before a user's first recording.
                 model.generate(input=np.zeros(16000,dtype=np.float32),fs=16000,cache={},language='auto',use_itn=True)
+                # Keep wake words and general transcription on the original model.
+                if os.getenv('XIAOLIN_ENDPOINT_INT8')=='1':
+                    import copy
+                    try:
+                        probe=copy.copy(model)
+                        probe.model=torch.ao.quantization.quantize_dynamic(
+                            model.model,{torch.nn.Linear},dtype=torch.qint8,inplace=False)
+                        probe.generate(input=np.zeros(16000,dtype=np.float32),fs=16000,
+                                       cache={},language='zh',use_itn=False)
+                        self.endpoint_model=probe
+                    except Exception as exc:
+                        print('Endpoint INT8 unavailable',type(exc).__name__,flush=True)
                 return model
             self.model=await asyncio.to_thread(build)
             self.state='ready'
@@ -90,25 +119,30 @@ class Service:
     async def health(self,request):
         return web.json_response(dict(backend='FunASR',model='SenseVoiceSmall',state=self.state,
                                       device='cpu',busy=self.busy,requests=self.requests,
+                                      endpoint_int8=self.endpoint_model is not None,
                                       audio_uploaded_to_cloud=False,max_seconds=30))
 
-    async def transcribe(self,data):
+    async def transcribe(self,data,*,endpoint=False):
         if self.state!='ready':raise web.HTTPServiceUnavailable(text='本机语音识别模型尚未就绪')
         if self.busy:raise web.HTTPTooManyRequests(text='正在识别上一段语音，请稍候')
         self.busy=True
         started=time.perf_counter()
         try:
             wave=await asyncio.to_thread(decode_audio,data)
+            decoded=time.perf_counter()
             if float(np.sqrt(np.mean(wave**2)))<0.001:
                 return dict(text='',seconds=len(wave)/16000,inference_seconds=0.,empty=True)
             def infer():
-                result=self.model.generate(input=wave,fs=16000,cache={},language='auto',
-                                           use_itn=True,batch_size_s=30,disable_pbar=True)
+                model=self.endpoint_model if endpoint and self.endpoint_model is not None else self.model
+                result=model.generate(input=wave,fs=16000,cache={},language='zh' if endpoint else 'auto',
+                                      use_itn=not endpoint,batch_size_s=30,disable_pbar=True)
                 raw=''.join(item.get('text','') for item in result)
                 return re.sub(r'<\|[^>]*\|>','',raw).strip()
             text=await asyncio.to_thread(infer)
             self.requests+=1
-            return dict(text=text,seconds=len(wave)/16000,inference_seconds=time.perf_counter()-started,
+            finished=time.perf_counter()
+            return dict(text=text,seconds=len(wave)/16000,inference_seconds=finished-started,
+                        decode_ms=round(1000*(decoded-started),2),model_ms=round(1000*(finished-decoded),2),
                         empty=not bool(text),backend='FunASR',model='SenseVoiceSmall',cloud_calls=0)
         except ValueError as exc:raise web.HTTPBadRequest(text=str(exc)) from None
         except web.HTTPException:raise
@@ -117,7 +151,8 @@ class Service:
 
     async def http(self,request):
         if request.headers.get('X-Avatar-ASR')!='1':raise web.HTTPForbidden()
-        return web.json_response(await self.transcribe(await request.read()))
+        return web.json_response(await self.transcribe(await request.read(),
+                                  endpoint=request.headers.get('X-Avatar-Endpoint')=='1'))
 
     async def websocket(self,request):
         # Compatible with Fay's FunASR.send_url() protocol. Never accept arbitrary

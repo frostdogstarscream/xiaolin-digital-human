@@ -882,6 +882,31 @@
     .fay-modal-actions a { color: var(--accent); font-size: 12px; text-decoration: none; padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(124, 226, 204, 0.3); }
     .fay-frame-wrap { flex: 1; min-height: 0; background: #f5f7fa; overflow: auto; }
     .fay-frame-wrap iframe { width: 100%; height: 100%; min-width: 900px; border: 0; display: block; }
+      /* Keep the host centred and give the guide its own space on wide displays. */
+    html[data-presenter="peizong"] #holo-avatar-switch,
+    html[data-presenter="peizong"] .cta-btn[hidden],
+    html[data-presenter="peizong"] .stage:not(.media-live) #holo-bottom-tip {display:none!important}
+    html[data-presenter="peizong"] .connect-banner {white-space:normal;text-align:center;line-height:1.6;max-width:82vw;border-radius:16px}
+    html[data-presenter="peizong"] .holo-role-badge {font-size:clamp(13px,1.65vh,19px);line-height:1.5;padding-bottom:10px}
+    html[data-presenter="peizong"] .holo-guide-step,
+    html[data-presenter="peizong"] .holo-sample-chip {font-size:clamp(12px,1.6vh,18px);line-height:1.7}
+    html[data-presenter="peizong"] .holo-samples {margin-top:8px;gap:6px}
+    html[data-presenter="peizong"] .holo-sample-chip {color:#c3e7f2;cursor:default}
+    html[data-presenter="peizong"] .holo-wave {max-width:100%}
+    @media(min-aspect-ratio: 1/1) and (min-width:721px) {
+      html[data-presenter="peizong"] .stage {width:100vw;aspect-ratio:auto}
+      html[data-presenter="peizong"] .stage video#avatar,
+      html[data-presenter="peizong"] .stage .poster-fallback {object-fit:contain}
+      html[data-presenter="peizong"] .holo-left-col {left:max(4vw,calc(50vw - 25vh - 290px));top:25%;width:min(25vw,265px)}
+      html[data-presenter="peizong"] .holo-right-col {right:max(4vw,calc(50vw - 25vh - 240px));top:38%;width:min(22vw,220px)}
+      html[data-presenter="peizong"] .center-cta {width:340px}
+    }
+    @media(max-aspect-ratio: 1/1), (max-width:720px) {
+      html[data-presenter="peizong"] .holo-left-col {left:3%;top:12%;width:29%}
+      html[data-presenter="peizong"] .holo-role-badge {font-size:12px}
+      html[data-presenter="peizong"] .holo-guide-step {font-size:11px}
+      html[data-presenter="peizong"] .holo-guide-step:nth-child(n+3) {display:none}
+    }
   </style>
 </head>
 <body>

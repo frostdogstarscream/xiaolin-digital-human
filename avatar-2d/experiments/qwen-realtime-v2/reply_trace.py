@@ -91,12 +91,16 @@ class ReplyTrace:
         if self.data.get('browser_reported'):
             return
         safe = {k:v for k,v in metrics.items()
-                if k in ('tail_to_stop_ms','tail_to_first_sound_ms','tail_to_reply_ms','play_notice_to_sound_ms')
+                if k in ('tail_to_stop_ms','tail_to_first_sound_ms','tail_to_reply_ms','play_notice_to_sound_ms','audio_clock_ms',
+                         'mic_packet_ms','mic_interval_p95_ms','mic_interval_max_ms')
                 and type(v) is int and -5000 <= v <= 120000}
         if safe.get('tail_to_reply_ms',-1) < 0:
             return
         self.data['browser_reported'] = True
         row = dict(self.data,phase='browser',slow_reply=safe['tail_to_reply_ms'] > LIMIT_MS,**safe)
+        if safe.get('audio_clock_ms',-1)>=0:
+            row['clock_delta_ms'] = safe['tail_to_reply_ms'] - safe['audio_clock_ms']
+        row['longest_stage'] = slow_stage(row)
         enqueue(self.path/'browser.jsonl', row)
         if row['slow_reply']:
             enqueue(self.path/'slow-browser.jsonl', row)
@@ -170,6 +174,14 @@ class ReplyTrace:
         if event is not None:
             frame = stamp(event, now)
             self.data.update(pcm_arrival_ms=self.elapsed(frame), pcm_queue_ms=round((now-frame)*1000, 3))
+            created = self.data.get('created_arrival_ms')
+            if created is not None and self.data.get('arrival_source')=='websocket' and '_frame_at' in event:
+                # A tool turn includes a second request. Do not bill the tool
+                # round trip to the model's audio interval.
+                if 'resume_at_ms' in self.data:
+                    created = self.data.get('resumed_created_at_ms')
+                if created is not None and created<=self.data['pcm_arrival_ms']:
+                    self.data['signal_to_pcm_ms'] = round(self.data['pcm_arrival_ms']-created, 3)
         elapsed = self.elapsed(now)
         row = dict(self.data, phase=phase, elapsed_ms=elapsed, slow=elapsed > LIMIT_MS)
         row['longest_stage'] = slow_stage(row)

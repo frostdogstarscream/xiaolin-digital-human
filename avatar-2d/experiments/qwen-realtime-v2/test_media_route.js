@@ -4,6 +4,36 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const src=fs.readFileSync(path.join(__dirname,'demo.js'),'utf8');
 const fragment=src.slice(src.indexOf('function mediaRoute('),src.indexOf('function waitListener('));
 const {mediaRoute}=vm.runInNewContext(fragment+';({mediaRoute})');
+function iceTrial(kinds,retry=false){
+  const events=new Map(),timers=new Map();
+  const wait=vm.runInNewContext(fragment+';waitForCandidates',{
+    setTimeout(fn,ms){timers.set(ms,()=>{timers.delete(ms);fn();});return ms;},clearTimeout(ms){timers.delete(ms);}
+  });
+  const pc={addEventListener:(k,fn)=>events.set(k,fn),removeEventListener:k=>events.delete(k),
+    localDescription:{sdp:kinds.map(k=>'a=candidate:1 1 udp 1 192.0.2.1 123 typ '+k+'\r\n').join('')}};
+  return {timers,events,pc,done:wait(pc,retry)};
+}
+test('fast gather requires both UDP routes and cleans up on completion',async()=>{
+  const fast=iceTrial(['srflx','relay']);
+  fast.timers.get(200)();await fast.done;
+  assert.equal(fast.timers.size+fast.events.size,0);
+  for(const kind of ['host','srflx','relay']){
+    const slow=iceTrial([kind]);
+    slow.timers.get(200)();
+    assert.ok(slow.timers.has(8000));
+    slow.events.get('icecandidate')({candidate:null});
+    await slow.done;
+    assert.equal(slow.events.size,0);
+  }
+});
+test('retry keeps the full timeout, an empty offer fails',async()=>{
+  const retry=iceTrial(['srflx','relay'],true);
+  assert.deepEqual([...retry.timers.keys()],[12000]);
+  retry.timers.get(12000)();await retry.done;
+  const empty=iceTrial([]);
+  empty.timers.get(8000)();await assert.rejects(empty.done,/超时/);
+  assert.equal(empty.events.size,0);
+});
 const config={iceServers:[{urls:'turn:example.test?transport=tcp'},{urls:'turns:example.test?transport=tcp'}]};
 test('original automatic route remains default, UDP is explicit with unmodified relay retry',()=>{
   const normal=mediaRoute(config,0,null,false);

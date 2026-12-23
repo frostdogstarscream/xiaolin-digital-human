@@ -8,6 +8,9 @@ from pathlib import Path
 from aiohttp import web
 
 ENABLED=os.getenv('XIAOLIN_KIOSK')=='1'
+PEIZONG=os.getenv('PEIZONG_PREVIEW')=='1'
+if PEIZONG and (not ENABLED or os.getenv('XIAOLIN_ONLY')=='1'):
+    raise RuntimeError('Peizong preview requires dedicated kiosk mode')
 ADMIN=Path('/run/secrets/xiaolin-admin.key')
 IPC=Path('/run/xiaolin-m31/knowledge.sock')
 DRAIN=Path('/formal/.draining')
@@ -47,13 +50,15 @@ async def gate(request,handler):
 
 
 def validate_settings(data):
+    if PEIZONG:raise web.HTTPForbidden(text='范总测试配置只读')
     if (not isinstance(data,dict) or not data or set(data)-EDITABLE
             or ('model' in data and (not isinstance(data['model'],str) or data['model'] not in MODELS))):
         raise web.HTTPBadRequest(text='此配置未开放')
 
 
 def check_profile(cfg):
-    if (cfg['model'] not in MODELS or cfg['avatar_id']!='xiaolin' or cfg['dialogue_mode']!='qwen_realtime'
+    if (cfg['model'] not in MODELS or cfg['avatar_id']!=('peizong' if PEIZONG else 'xiaolin') or cfg['dialogue_mode']!='qwen_realtime'
+            or (PEIZONG and (cfg['model']!='doubao-seeduplex-3.0' or not cfg['knowledge_enabled'] or not cfg['coordinator_enabled']))
             or cfg['memory_enabled'] or cfg['mcp_enabled'] or cfg['lipsync_backend']!='wav2lip'):
         raise RuntimeError('Unsafe kiosk configuration')
 
@@ -61,6 +66,7 @@ def check_profile(cfg):
 class M31:
     def __init__(self,path=IPC):
         self.path=path
+        self.generation=0
 
     async def request(self,op,**kwargs):
         async def run():
@@ -75,13 +81,77 @@ class M31:
             finally:
                 tx.close()
         try:
-            return await asyncio.wait_for(run(),2 if op=='search' else 14)
+            result=await asyncio.wait_for(run(),2 if op=='search' else 14)
+            if op in ('add','remove'):
+                self.generation+=1
+            return result
         except (OSError,ValueError,TimeoutError,AttributeError):
             raise web.HTTPServiceUnavailable(text='小霖独立知识库暂不可用') from None
 
+    @staticmethod
+    def discard(turn):
+        ready=turn.pop('_m31_transcript',None)
+        if ready is not None:
+            ready.set()
+        pending=turn.pop('_m31_pending',None)
+        if pending:
+            pending[-1].cancel()
+
+    @staticmethod
+    def query_key(query):
+        # Preserve numbers, qualifiers and negation. Different tool queries
+        # must still use their own retrieval, even for the same project.
+        return re.sub(r'^(?:我想问一下|请问)[，, ]*','',query.strip().rstrip('。？?！!')).strip()
+
+    def prefetch(self,router,turn,transcript):
+        if (turn.get('avatar_id')!='xiaolin' or turn.get('source')!='voice'
+                or turn.get('welcome_only') or turn.get('completed') or 'coordination_task' in turn
+                or not turn.get('lookups',{}).get('knowledge') or '_m31_pending' in turn
+                or not 2<=len(transcript)<=500 or not router.allowed(turn,'knowledge')
+                or not re.search(r'项目|业务|产品|案例|展厅|工单|热线|微电网|园区|工惠|访客|丰迈德|徐州移动',transcript)):
+            return
+        async def read():
+            try:
+                return await self.request('search',query=transcript)
+            except web.HTTPServiceUnavailable:
+                return None
+        turn['_m31_pending']=(self.query_key(transcript),self.generation,asyncio.create_task(read()))
+        if turn.get('trace'):turn['trace'].mark('prefetch')
+
     async def search(self,router,turn,query):
         if turn.get('avatar_id')!='xiaolin' or not router.allowed(turn,'knowledge'):
+            self.discard(turn)
             return dict(status='disabled',matches=[])
+        if query.strip()=='原句':
+            # Tool arguments occasionally arrive before the transcript.
+            # Never borrow text from another turn or query the literal marker.
+            if turn.get('source')=='voice' and not turn.get('text') and not turn.get('asr_received'):
+                ready=turn.setdefault('_m31_transcript',asyncio.Event())
+                try:
+                    await asyncio.wait_for(ready.wait(),.35)
+                except asyncio.TimeoutError:
+                    pass
+                finally:
+                    turn.pop('_m31_transcript',None)
+                if not router.allowed(turn,'knowledge') or turn.get('completed'):
+                    self.discard(turn)
+                    return dict(status='stale',matches=[])
+            query=(turn.get('text') or '').strip()
+            if not 1<=len(query)<=500:
+                self.discard(turn)
+                return dict(status='unavailable',matches=[],message='本轮原话尚未就绪，请用户复述')
+        pending=turn.pop('_m31_pending',None)
+        if pending:
+            key,generation,task=pending
+            hit=False
+            if (key==self.query_key(query) and generation==self.generation
+                    and task.done() and not task.cancelled()):
+                cached=task.result()
+                hit=bool(cached and cached.get('status')=='ok' and cached.get('matches'))
+            else:
+                task.cancel()
+            if turn.get('trace'):turn['trace'].data['prefetch_hit']=hit
+            if hit:return cached
         try:
             result=await self.request('search',query=query)
         except web.HTTPServiceUnavailable:

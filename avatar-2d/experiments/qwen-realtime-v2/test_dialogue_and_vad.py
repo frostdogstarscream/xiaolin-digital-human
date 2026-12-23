@@ -187,6 +187,24 @@ class SettingsAndVadTests(unittest.TestCase):
 
 
 class DialogueLoggerTests(unittest.TestCase):
+    def test_first_terminal_reason_survives_late_cleanup_in_both_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            log=DialogueLogger(root)
+            endings=('provider_cancelled','empty_response','superseded','idle_sleep','stopped','disconnected')
+            for name in endings:
+                log.start_turn(name,session_id='local',mode='qwen_realtime',model='test',source='voice')
+                log.update_turn(name,status=name,detail={'reason':name})
+                log.update_turn(name,status='interrupted_manual',detail={'reason':'late'})
+                log.update_turn(name,user_text='迟到的转写')
+            rows=log.query('turn',50)['entries']
+            self.assertEqual({r['status'] for r in rows},set(endings))
+            self.assertTrue(all(r['detail']['reason']==r['status'] for r in rows))
+            self.assertFalse(log.query('interrupted',50)['entries'])
+            disk=[json.loads(line) for file in (root/'logs').glob('dialogue-*.jsonl')
+                  for line in file.read_text(encoding='utf8').splitlines() if line.strip()]
+            self.assertCountEqual([r['status'] for r in disk],endings)
+
     def test_redact_secrets(self):
         raw = {
             'msg': 'Failed with key sk-abcdef1234567890xyz and Bearer my.secret.token here',
@@ -258,6 +276,29 @@ class DialogueLoggerTests(unittest.TestCase):
 
 
 class ProviderAndGatewayContractTests(unittest.IsolatedAsyncioTestCase):
+    async def test_native_mode_requires_echo_and_omits_fixed_silence(self):
+        from unittest.mock import AsyncMock
+        for mode in ('smart_turn_v2','smart_turn'):
+            for echo in (mode,'server_vad',None):
+                ws=FakeWs([json.dumps(dict(type='session.updated',
+                    session=dict(turn_detection=dict(type=echo) if echo else None)))])
+                ws.close=AsyncMock()
+                conn=QwenConnection(turn_mode=mode,vad_threshold=.65,vad_silence_ms=600)
+                conn.ws=ws
+                if echo==mode:
+                    await conn.connect()
+                    self.assertEqual(ws.sent[0]['session']['turn_detection'],dict(type=mode,threshold=.65))
+                    await conn.update_vad(.7,400)
+                    self.assertEqual(ws.sent[-1]['session']['turn_detection'],dict(type=mode,threshold=.7))
+                    await conn.send('input_audio_buffer.append',audio='')
+                    self.assertFalse(await conn.update_vad(.5,300))
+                else:
+                    with self.assertRaises(ProviderError):
+                        await conn.connect()
+                    ws.close.assert_awaited_once()
+                    self.assertIsNone(conn.ws)
+        with self.assertRaises(ValueError):QwenConnection(turn_mode='pipecat_v3')
+
     async def test_provider_warning_and_vad_update(self):
         fake_ws = FakeWs([
             json.dumps({'type': 'error', 'error': {'code': 'response_cancel_not_active', 'message': 'no active response'}}),

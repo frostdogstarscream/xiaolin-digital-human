@@ -40,9 +40,60 @@ def asr(right):
 
 
 class PacketAlignment(unittest.TestCase):
+    def test_missing_future_audio_can_arrive_one_batch_late(self):
+        step=load_function('engine50.py','step_audio_packets50')
+        state=asr(5)
+        state.parent=SimpleNamespace(_active_audio='turn')
+        def supply(i):
+            return packet(np.full(320,i,np.float32),0)
+        for i in range(5):
+            state.output_queue.queue[i]=supply(i+1)
+            state.frames[30+i]=state.output_queue.queue[i].data
+        state.queue.put(supply(6))
+        for batch in range(3):
+            if batch==1:
+                for i in range(7,17):state.queue.put(supply(i))
+            step(state)
+            window=state.feat_queue.get().reshape(44,320)
+            for j in range(4):
+                frame=state.output_queue.get_nowait()
+                self.assertEqual(frame.data[0],batch*4+j+1)
+                np.testing.assert_array_equal(frame.data,window[30+j])
+            self.assertEqual(state.output_queue.qsize(),[2,5,4][batch])
+            self.assertEqual(len(state.frames),30+state.output_queue.qsize())
+
+    def test_active_audio_waits_for_late_packet_but_end_and_idle_stay_fast(self):
+        step=load_function('engine50.py','step_audio_packets50')
+        for state_name in ('active','ending','idle','starved'):
+            state=asr(5)
+            state.parent=SimpleNamespace(_active_audio=None if state_name=='idle' else 'turn')
+            if state_name=='ending':
+                end=state.output_queue.queue[-1]
+                end.type=0
+                end.userdata['end']=True
+            waits=[]
+            now=[0.]
+            step.__globals__['time']=SimpleNamespace(monotonic=lambda:now[0])
+            def get(timeout):
+                waits.append(timeout)
+                if state_name=='active' and timeout>=.009:
+                    now[0]+=.009
+                    return packet(np.ones(320,np.float32),0)
+                now[0]+=timeout
+                raise queue.Empty
+            state.queue.get=get
+            step(state)
+            if state_name=='active':
+                self.assertEqual(state.output_queue.queue[5].type,0)
+            if state_name in ('active','starved'):
+                self.assertEqual(waits[0],.016)
+                self.assertAlmostEqual(now[0],.016)
+            else:
+                self.assertEqual(waits,[.001]*4)
+
     def test_only_uncommitted_silence_moves_when_first_chunk_is_complete(self):
         step=load_function('engine50.py','step_audio_packets50')
-        for scenario in ('fast','base','short','stale','speaking','closing','mixed','nonempty','reset'):
+        for scenario in ('fast','trim160','base','short','stale','speaking','closing','mixed','nonempty','reset'):
             with self.subTest(scenario=scenario):
                 state=asr(5)
                 state.parent=SimpleNamespace(lock=threading.RLock(),generation=9,
@@ -51,7 +102,8 @@ class PacketAlignment(unittest.TestCase):
                 if scenario=='reset':state.parent.reset_requested.set()
                 if scenario=='nonempty':
                     state.frames[-1]=state.output_queue.queue[-1].data=np.ones(320,np.float32)
-                count=12 if scenario=='short' else 31
+                count={'short':10,'trim160':11}.get(scenario,31)
+                advance={'fast':3,'trim160':2}.get(scenario,0)
                 for i in range(count):
                     frame=packet(np.full(320,i+1,np.float32),0)
                     frame.userdata.update(id=('y' if scenario=='mixed' and i==4 else 'x'),
@@ -63,15 +115,16 @@ class PacketAlignment(unittest.TestCase):
                     step(state)
                     window=state.feat_queue.get().reshape(44,320)
                     if not batch:
-                        start=32 if scenario=='fast' else 35
+                        start=35-advance
                         self.assertEqual(window[start,0],1)
+                        if scenario=='trim160':np.testing.assert_array_equal(window[33:44,0],np.arange(1,12))
                         if scenario=='fast':np.testing.assert_array_equal(window[32:44,0],np.arange(1,13))
                     for i in range(4):
                         frame=state.output_queue.get()
                         np.testing.assert_array_equal(window[30+i],frame.data)
                         if frame.type==0:
                             if not received:
-                                self.assertEqual(frame.userdata.get('_advanced',0),3 if scenario=='fast' else 0)
+                                self.assertEqual(frame.userdata.get('_advanced',0),advance)
                                 self.assertIn('_read_at',frame.userdata)
                             received.append(frame.data[0])
                 self.assertEqual(received,list(range(1,count+1)))

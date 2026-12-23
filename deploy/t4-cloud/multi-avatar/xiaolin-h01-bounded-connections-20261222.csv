@@ -1,0 +1,5 @@
+cumulative,arm,trial,backoff_ms,target_active,elapsed_ms,display_total,display_dropped,received,decoded,dropped,freezes,lost,audio_lost,nack,pli,keyframes,frame_gap_p95,frame_gap_p99,max_gap,windows,audio_buffer_p95,video_buffer_p95,rtt_p95
+true,A,0,,false,33239,1669,3,1675,1669,0,0,0,0,0,0,34,32,33,63,65,166,108,33
+true,B,1,,true,32492,1639,5,1643,1639,0,0,0,0,0,0,41,32,33,70,63,255,69,28
+true,B,2,,true,32655,1640,10,1646,1640,0,0,0,0,0,0,41,32,33,80,64,164,110,90
+true,A,3,,false,31265,1571,8,1577,1571,0,0,0,0,0,0,32,32,33,74,61,175,125,60

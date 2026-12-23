@@ -127,30 +127,51 @@ def step_audio_packets50(self):
     # A complete first burst can replace *unrendered* idle slots in the
     # feature FIFO. Leave two frames for pre-articulation, keep all 44
     # feature frames, and never move already queued audio or video.
-    if self.fast_idle and self.stride_right_size==5 and self.queue.qsize()>=13 and self.parent is not None:
+    # After a 160 ms trim, the gateway queues 11 packets. Advance two
+    # slots in that case, reserving a full batch and all five previews.
+    reserve=self.batch_size+self.stride_right_size
+    if self.fast_idle and self.stride_right_size==5 and self.queue.qsize()>=reserve+2 and self.parent is not None:
         owner=self.parent
         with owner.lock:
             if not owner.reset_requested.is_set() and not owner._active_audio and not owner._post_speech_hold:
                 with self.queue.mutex:
-                    head=list(islice(self.queue.queue,13))
-                if (len(head)==13 and head[0].userdata.get('_burst_head') and head[0].userdata.get('status')=='start'
+                    head=list(islice(self.queue.queue,reserve+3))
+                advance=len(head)-reserve
+                if (advance>=2 and head[0].userdata.get('_burst_head') and head[0].userdata.get('status')=='start'
                         and all(p.type==0 and p.userdata.get('generation')==owner.generation
                                 and p.userdata.get('id')==head[0].userdata.get('id') for p in head)):
                     with self.output_queue.mutex:
                         fifo=self.output_queue.queue
                         if len(fifo)==5 and all(p.type==1 and not np.any(p.data) for p in fifo):
-                            head[0].userdata.update(_advanced=3,_read_at=time.monotonic())
-                            for i in range(3):
+                            head[0].userdata.update(_advanced=advance,_read_at=time.monotonic())
+                            for i in range(advance):
                                 packet=self.queue.get_nowait()
-                                fifo[2+i]=packet
-                                self.frames[-3+i]=packet.data
-    for _ in range(self.batch_size):
+                                fifo[5-advance+i]=packet
+                                self.frames[-advance+i]=packet.data
+    # Share one wait budget across the batch. Four consecutive waits
+    # would consume half of an 80 ms render cycle. End may still be in FIFO.
+    active=getattr(self.parent,'_active_audio',None) if self.fast_idle else None
+    if active:
+        with self.output_queue.mutex:
+            if any(p.type==0 and p.userdata.get('end') for p in self.output_queue.queue):
+                active=None
+    deadline=time.monotonic()+.016 if active else None
+    # Only commit audio that must play in this batch. A future slot
+    # without PCM is a missing preview, not yet an audible gap.
+    flexible=self.fast_idle and self.stride_right_size==5
+    ready=len(self.frames)-LEFT_HIST_CHUNKS if flexible else self.stride_right_size
+    for _ in range(self.batch_size+self.stride_right_size-ready):
         # WebRTC already paces the 50 Hz stream. Avoid waiting 10 ms for
         # each silent slot, especially during the lip-closure inference tail.
         if self.fast_idle and getattr(self.parent, "custom_audiotype", 0) <= 1:
             try:
-                packet = self.queue.get(timeout=0.001)
+                wait=max(0.,deadline-time.monotonic()) if deadline is not None else .001
+                packet = self.queue.get(timeout=wait)
+                if packet.type==0 and packet.userdata.get('end'):
+                    deadline=None
             except queue.Empty:
+                if flexible and deadline is not None and ready>=self.batch_size:
+                    break
                 packet = base.AudioFrameData(np.zeros(self.chunk, np.float32), 1)
         else:
             packet = self.get_audio_frame()
@@ -158,16 +179,18 @@ def step_audio_packets50(self):
             packet.userdata["_read_at"] = time.monotonic()
         self.frames.append(packet.data)
         self.output_queue.put(packet)
+        ready+=1
     # Keep the trained window size. The last output token needs five future
     # chunks. Preview the next five, when available, without consuming them.
     if self.fast_idle and self.stride_right_size == 5:
         with self.queue.mutex:
             preview = [p.data for p in islice(self.queue.queue, 5)]
-        pcm_window = np.concatenate(self.frames + preview + [self.preview_silence] * (5-len(preview)))
+        missing=self.batch_size+10-ready-len(preview)
+        pcm_window = np.concatenate(self.frames + preview + [self.preview_silence] * missing)
     else:
         pcm_window = np.concatenate(self.frames)
     self.feat_queue.put(pcm_window)
-    self.frames = self.frames[-(LEFT_HIST_CHUNKS + self.stride_right_size) :]
+    self.frames = self.frames[self.batch_size:]
 
 
 class AvatarBundle:
@@ -281,16 +304,18 @@ class Assets:
         self.whisper_50hz = FastWhisper50Hz(muse_root / "models/whisper", self.device, self.dtype)
 
         self.bundles: dict[str, AvatarBundle] = {}
-        self.bundles["xiaolin"] = AvatarBundle(
-            avatar_id="xiaolin",
-            profile_path=ROOT / "assets/presenter-v2-1080/profile.json",
-            ckpt_path=Path(os.environ.get("XIAOLIN_DIT_V2_CKPT", str(DIT_ASSETS_DIR / "xiaolin_dit_student256_full_best.pth"))),
-            cache_dir=Path(os.environ.get("XIAOLIN_MATERIAL_CACHE", str(ROOT / "runtime/presenter-50fps"))),
-            lipsync_model="xiaolin-dit-v2-256gan",
-            device=self.device,
-            dtype=self.dtype,
-            whisper_50hz=self.whisper_50hz,
-        )
+        preview = os.getenv("PEIZONG_PREVIEW") == "1"
+        if not preview:
+            self.bundles["xiaolin"] = AvatarBundle(
+                avatar_id="xiaolin",
+                profile_path=ROOT / "assets/presenter-v2-1080/profile.json",
+                ckpt_path=Path(os.environ.get("XIAOLIN_DIT_V2_CKPT", str(DIT_ASSETS_DIR / "xiaolin_dit_student256_full_best.pth"))),
+                cache_dir=Path(os.environ.get("XIAOLIN_MATERIAL_CACHE", str(ROOT / "runtime/presenter-50fps"))),
+                lipsync_model="xiaolin-dit-v2-256gan",
+                device=self.device,
+                dtype=self.dtype,
+                whisper_50hz=self.whisper_50hz,
+            )
 
         peizong_dir = Path(os.environ.get("PEIZONG_DIT_V2_DIR", "/formal/dit-v2-assets-peizong"))
         peizong_cache = Path(os.environ.get("PEIZONG_MATERIAL_CACHE", "/formal/material-cache-peizong"))
@@ -314,7 +339,9 @@ class Assets:
                 pure_black_bg=True,
             )
 
-        self.default_avatar_id = "xiaolin"
+        self.default_avatar_id = "peizong" if preview else "xiaolin"
+        if self.default_avatar_id not in self.bundles:
+            raise RuntimeError("Missing avatar assets")
 
     def available_avatars(self) -> list[str]:
         return list(self.bundles.keys())
@@ -338,7 +365,8 @@ class Presenter(previous.Presenter):
         super().__init__(opt, bundle, callback)
         assert self.chunk == 320 and self.asr.chunk == 320
         self.asr.fps = 50
-        self.asr.fast_idle = os.environ.get('XIAOLIN_ONLY') == '1'
+        self.asr.fast_idle = (os.environ.get('XIAOLIN_ONLY') == '1' or
+                              (os.getenv('PEIZONG_PREVIEW') == '1' and opt.avatar_id == 'peizong'))
         self.asr.preview_silence = np.zeros(self.chunk, np.float32)
         self.stats.update(lookahead_frames=opt.r, alignment_checks=0, alignment_errors=0, speech_gaps=0)
         self._active_audio = None

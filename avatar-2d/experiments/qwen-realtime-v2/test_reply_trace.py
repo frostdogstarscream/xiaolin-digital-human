@@ -84,6 +84,19 @@ class TimingTests(unittest.IsolatedAsyncioTestCase):
                          ['before_signal','signal_to_pcm','gateway_queue'])
         self.assertEqual(traces.slow_stage({'pcm_arrival_ms':12}), 'unresolved')
 
+    async def test_wall_clock_and_second_response_are_distinct(self):
+        t=time.monotonic()
+        trace=self.new(t)
+        trace.created(dict(response={'id':'first'},_frame_at=t+.06),t+.06)
+        trace.data['resume_at_ms']=700
+        trace.created(dict(response={'id':'second'},_frame_at=t+.85),t+.85)
+        trace.finish('first_pcm',t+1.31,dict(_frame_at=t+1.30))
+        trace.browser(dict(tail_to_reply_ms=2100,audio_clock_ms=1540,extra='sensitive'))
+        await traces.drain()
+        row,=self.rows('slow-browser')
+        self.assertEqual([row['signal_to_pcm_ms'],row['clock_delta_ms']],[450,560])
+        self.assertNotIn('extra',row)
+
     async def test_slow_render_isolated_from_model_timeout(self):
         t=time.monotonic()
         trace=self.new(t,True)

@@ -14,6 +14,8 @@ def classify(text):
     words = re.sub(r'[\s，。！？、；：,.?!;:]+$', '', text.strip())
     if not words:
         return 'fallback'
+    if re.fullmatch(r'(?:请你?|麻烦你?)(?:简短|简单|简要|简洁|直接|用一句话)(?:地)?回答(?:一下)?', words):
+        return 'hold'
     if re.search(r'(然后|还有|另外|接下来|但是|不过|以及|因为|如果|假如|请问|请|关于|比如|想要|'
                  r'分别|或者|并且|比如说|就是说|和|把|嗯|呃)$', words):
         return 'hold'
@@ -26,6 +28,16 @@ def classify(text):
     return 'normal'
 
 
+def classify_short(text):
+    verdict = classify(text)
+    if verdict != 'normal':
+        return verdict
+    words = re.sub(r'[\s，。！？、；：,.?!;:]+$', '', text.strip())
+    if re.search(r'(吗|呢|等于几|多少|百分之几|哪[边里儿]|什么|哪[边里儿]升起|几点了)$',words):
+        return 'complete'
+    return 'normal'
+
+
 async def recognize(pcm):
     rx, tx = await asyncio.open_unix_connection(SOCKET)
     try:
@@ -35,6 +47,57 @@ async def recognize(pcm):
         return {b'H':'hold', b'N':'normal'}.get(answer,'fallback')
     finally:
         tx.close()
+
+
+class SeedEndpoint:
+    """Observe only. Never withhold PCM, and never commit on a fixed silence alone."""
+    def __init__(self, provider, recognize):
+        self.provider, self.recognize = provider, recognize
+        self.seq = 0
+        self.task = None
+        self.reset()
+
+    def reset(self):
+        self.seq += 1
+        if self.task and not self.task.done():
+            self.task.cancel()
+        self.task = None
+        self.pcm = bytearray()
+        self.silent = self.active = 0
+        self.committed = False
+
+    def feed(self, block):
+        if self.committed:
+            return
+        if audioop.rms(block, 2) > 200:
+            self.seq += 1
+            self.silent = 0
+            self.active += len(block)
+        elif self.active:
+            self.silent += len(block)
+        else:
+            return
+        if len(self.pcm) >= 8*32000:
+            return
+        self.pcm.extend(block)
+        if (self.active>=320*32 and 200*32<=self.silent<300*32 and self.provider.item
+                and not self.provider.rid and not (self.task and not self.task.done())):
+            self.task=asyncio.create_task(self.check(self.seq,self.provider.item,bytes(self.pcm)))
+
+    async def check(self, seq, item, pcm):
+        try:
+            verdict=await asyncio.wait_for(self.recognize(pcm),.48)
+            p=self.provider
+            if (verdict!='complete' or seq!=self.seq or self.committed or not item or item!=p.item
+                    or p.rid or p.overlap is not None or len(p.buffer)>60*32
+                    or self.silent<400*32 or self.silent>700*32 or p.ignore_output):
+                return
+            self.committed=True
+            await p._send('input_audio_buffer.commit')
+            if p.clock:p.clock.marks['commit_at']=p.clock.now()
+        except Exception:
+            # The upstream session continues native detection.
+            return
 
 
 class AdaptiveEndpoint:
@@ -57,7 +120,9 @@ class AdaptiveEndpoint:
     async def _probe(self, pcm):
         start = time.monotonic()
         try:
-            verdict = await asyncio.wait_for(self.lookup(pcm),.32)
+            verdict = await asyncio.wait_for(self.lookup(pcm),.36)
+        except asyncio.TimeoutError:
+            verdict = 'timeout'
         except Exception:
             verdict = 'fallback'
         return verdict,round((time.monotonic()-start)*1000)
@@ -124,3 +189,119 @@ class AdaptiveEndpoint:
         result.setdefault('endpoint_path','pass')
         self.reset()
         return result
+
+
+class ContinuationGuard(AdaptiveEndpoint):
+    """Kiosk 600 ms VAD. Protect a pause without delaying ordinary speech.
+
+    At 520 ms release the buffered silence unless ASR found a dangling
+    phrase. The short trial passes 80 ms and restores 40 ms on resumption.
+    The model still owns turn boundaries. No forced commit or synthetic audio.
+    """
+    def __init__(self, lookup=recognize, *, short=False, score=None):
+        super().__init__(lookup)
+        self.short=short
+        self.score=score
+
+    async def _score(self,pcm):
+        start=time.monotonic()
+        try:
+            result=await asyncio.wait_for(self.score(pcm),.29)
+            prob=float(result['probability'])
+            elapsed=float(result['compute_ms'])
+            if 0<=prob<=1 and 0<=elapsed<300:
+                return dict(smart_probability=round(prob,4),smart_compute_ms=round(elapsed,2),
+                            smart_roundtrip_ms=round(1000*(time.monotonic()-start),2))
+        except Exception:
+            pass
+        return dict(smart_unavailable=True)
+
+    def _cancel_score(self):
+        if getattr(self,'score_task',None):
+            self.score_task.cancel()
+        self.score_task=None
+
+    def reset(self):
+        self._cancel_score()
+        super().reset()
+        self.resumed_bytes=0
+
+    def stopped(self):
+        # A delayed server stop can refer to the *previous* clause. Keep
+        # only the new onset in the private ASR copy, never replay PCM.
+        carry=self.tail[-self.resumed_bytes:] if self.resumed_bytes and not self.done and not self.pause else b''
+        result=super().stopped()
+        if carry:
+            self.tail.extend(carry)
+            self.voice=sum(20 for i in range(0,len(carry),640) if audioop.rms(carry[i:i+640],2)>=200)
+        return result
+
+    def feed(self, raw, speaking):
+        if len(raw) not in (640,1280,2560,3200):
+            packet=bytes(self.held)+raw
+            self.reset()
+            return packet
+        return b''.join(self._frame(raw[i:i+640],speaking) for i in range(0,len(raw),640))
+
+    def _frame(self, raw, speaking):
+        self.tail.extend(raw)
+        del self.tail[:-32*(8000 if self.score else 2400)]
+        if self.resumed_bytes:
+            self.resumed_bytes=min(len(self.tail),self.resumed_bytes+len(raw))
+        if audioop.rms(raw,2)>=200:
+            self._cancel_score()
+            self.voice+=20
+            if self.task:
+                self.task.cancel()
+                self.task=None
+            if self.held or self.done:
+                self.resume_count+=1
+                self.resumed_bytes=len(raw)
+            packet=bytes(self.held[-(40 if self.short else 80)*32:])+raw
+            self.held.clear()
+            self.pause=0
+            self.done=False
+            self.decision={}
+            return packet
+        if not self.voice:
+            # Keep only a short pre-roll in the private ASR copy. Long idle
+            # periods must not turn every short query into six seconds of ASR.
+            del self.tail[:-32*160]
+        if self.done or not speaking or self.voice<240:return raw
+        self.pause+=20
+        if self.pause<=(80 if self.short else 140):return raw
+        if self.task is None:
+            probe=bytes(self.tail[-32*2400:])
+            self.probe_ms=len(probe)//32
+            self.task=asyncio.create_task(self._probe(probe))
+            if self.score:
+                self.score_task=asyncio.create_task(self._score(bytes(self.tail)))
+        self.held.extend(raw)
+        stats={}
+        if self.score_task and self.score_task.done() and not self.score_task.cancelled():
+            stats=self.score_task.result()
+        earliest=320 if self.score else 400
+        confident=not self.score or stats.get('smart_probability',0)>=.85
+        if self.short and self.pause>=earliest and confident and not self.decision and self.task.done() and not self.task.cancelled():
+            verdict,cost=self.task.result()
+            if verdict=='complete':
+                self.decision=dict(endpoint_path=verdict,endpoint_asr_ms=cost,endpoint_input_ms=self.probe_ms,**stats)
+        if self.pause<520 and not self.decision:return b''
+        if not self.decision:
+            verdict,cost='fallback',None
+            if self.task.done() and not self.task.cancelled():
+                verdict,cost=self.task.result()
+            else:
+                self.task.cancel()
+            if self.score and not stats:stats=dict(smart_unavailable=True)
+            if verdict=='complete' and not confident:verdict='normal'
+            self.decision=dict(endpoint_path='fallback' if verdict=='timeout' else verdict,
+                               endpoint_timeout=verdict=='timeout',endpoint_asr_ms=cost,endpoint_input_ms=self.probe_ms,**stats)
+            if verdict=='hold':self.holds+=1
+        if self.decision['endpoint_path']=='hold' and self.pause<1240:return b''
+        if self.short and self.decision['endpoint_path']!='complete' and self.pause<600:return b''
+        self.decision['endpoint_release_ms']=self.pause
+        self.done=True
+        packet=bytes(self.held)
+        self.held.clear()
+        return packet

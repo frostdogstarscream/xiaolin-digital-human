@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import uuid
@@ -13,6 +14,20 @@ BASE = guard.BASE
 PEIZONG_SRC = BASE / "peizong-v2"
 PKG = PEIZONG_SRC / "multi_avatar_pkg"
 EVAL_KB_DIR = BASE / "evaluations/presenter-v2-1080/avatar-2d/runtime/qwen-realtime-v2"
+
+
+def candidate_gpu(runtime):
+    """Pin new candidates independently of the previous, possibly frozen, release."""
+    policy = guard.DEPLOY / "xiaolin-candidate-gpu.json"
+    if policy.is_symlink():
+        raise ValueError("Unexpected GPU policy symlink")
+    if not policy.exists():
+        return runtime.get("formal_gpu") or "GPU-d83c041f-3543-6c67-faf0-23f3d1910f44"
+    config = guard.read(policy)
+    gpu = config.get("gpu_uuid") if isinstance(config, dict) else None
+    if not isinstance(gpu, str) or not re.fullmatch(r"GPU-[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}", gpu):
+        raise ValueError("Expected one GPU UUID in xiaolin-candidate-gpu.json")
+    return gpu
 
 
 def stage(vad_ms=None, xiaolin_only=False, spare=False, kiosk=False):
@@ -42,7 +57,7 @@ def stage(vad_ms=None, xiaolin_only=False, spare=False, kiosk=False):
         release_id=key, release=str(release), container=guard.PREFIX + "-" + key,
         previous_release=str(source_release), previous_container=runtime["formal_container"],
         previous_id=info["Id"], previous_port=previous_port, port=8777 if spare else (8776 if previous_port == 8775 else 8775),
-        formal_gpu=runtime.get("formal_gpu") or "GPU-d83c041f-3543-6c67-faf0-23f3d1910f44",
+        formal_gpu=candidate_gpu(runtime),
         peizong_material_version="rife426-peizong-v2-50fps-v5",
         xiaolin_material_version="rife-dit-v2",
     )
@@ -89,11 +104,14 @@ def stage(vad_ms=None, xiaolin_only=False, spare=False, kiosk=False):
 
     # Apply upgraded multi-avatar package files
     shutil.copy2(PKG / "service/gesture_planner.py", root / "service/gesture_planner.py")
-    for fname in ("engine50.py", "render50.py"):
+    for fname in ("engine50.py", "render50.py", "encoder50.py"):
         shutil.copy2(PKG / "presenter-50fps" / fname, root / "experiments/presenter-50fps" / fname)
-    for fname in ("turn_manager.py","kiosk_policy.py","admin.html","wake_gate.py", "provider.py", "reply_trace.py", "seeduplex.py", "capabilities.py", "fay_bridge.py", "gateway50.py", "index.html", "demo.js",
+    for fname in ("cloud_runtime.py","turn_manager.py","kiosk_policy.py","admin.html","wake_gate.py", "provider.py", "reply_trace.py", "seeduplex.py", "capabilities.py", "fay_bridge.py", "gateway50.py", "index.html", "demo.js",
                   "human_turn_helpers.py", "log_writer.py", "performance_monitor.py", "performance_monitor.js", "fay_audio.py", "adaptive_endpoint.py", "knowledge_bridge.py", "dialogue_logger.py"):
         shutil.copy2(PKG / "qwen-realtime-v2" / fname, root / "experiments/qwen-realtime-v2" / fname)
+    library = PKG / "qwen-realtime-v2/peizong_library.py"
+    if library.is_file():
+        shutil.copy2(library, root / "experiments/qwen-realtime-v2/peizong_library.py")
 
     def _link_or_copy(src_file, dst_file):
         try:

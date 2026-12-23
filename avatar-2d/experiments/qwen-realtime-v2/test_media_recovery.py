@@ -1,0 +1,152 @@
+"""Replay stalled video windows with no real network, microphone or GPU."""
+import os
+import runpy
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as Obj
+from unittest.mock import AsyncMock, Mock, patch
+
+from performance_monitor import PerformanceMonitor, VideoPacer
+
+
+class PacingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_bound_per_frame_bypass_audio_rtx_control_and_keep_payloads(self):
+        now, sent = [0.], []
+        async def sleep(seconds):
+            now[0] += seconds
+        async def send(packet):
+            sent.append(packet)
+        def pkt(ssrc=123, stamp=5, pt=96):
+            return bytes([128,pt,0,0])+stamp.to_bytes(4,'big')+ssrc.to_bytes(4,'big')+bytes(1288)
+        pace=VideoPacer(send,123,lambda:now[0],sleep)
+        pace.packet_count=106
+        packets=[pkt()]*6+[pkt(100),pkt(124),pkt(pt=200),b'x']
+        for data in packets:
+            await pace(data)
+        self.assertEqual(now[0],0)
+        self.assertEqual(sent,packets)
+        for _ in range(100):
+            await pace(pkt())
+        self.assertAlmostEqual(now[0],.015)
+        await pace(pkt(stamp=6))
+        self.assertAlmostEqual(now[0],.015)
+        row=pace.snapshot()
+        self.assertEqual(row['max_frame_bytes'],106*1300)
+        self.assertLessEqual(row['max_burst_bytes'],12*1300)
+        self.assertEqual((row['pacing_waits'],row['max_pacing_ms']),(8,15))
+        self.assertEqual(pace.snapshot()['pacing_waits'],0)
+
+    async def test_late_wakeup_is_measured_separately_and_never_compounds(self):
+        now=[0.]
+        async def late(delay):
+            now[0]+=delay+.035
+        pacer=VideoPacer(AsyncMock(),123,lambda:now[0],late)
+        pacer.packet_count=50
+        for _ in range(50):
+            await pacer(bytes([128,96])+bytes(6)+(123).to_bytes(4,'big'))
+        row=pacer.snapshot()
+        self.assertEqual(row['pacing_waits'],1)
+        self.assertEqual(row['max_pacing_oversleep_ms'],35)
+        self.assertGreater(row['max_pacing_ms'],35)
+        self.assertEqual(pacer.snapshot()['max_pacing_oversleep_ms'],0)
+
+    async def test_only_selected_transport_is_wrapped(self):
+        pc=Obj()
+        one,two=Obj(_send_rtp=Mock()),Obj(_send_rtp=Mock())
+        VideoPacer.install(pc,Obj(transport=one,_ssrc=44,_next_encoded_frame=AsyncMock()))
+        self.assertIs(one._send_rtp,pc.video_pacer)
+        self.assertIsInstance(two._send_rtp,Mock)
+
+    async def test_observe_actual_history_hits_wraparound_and_preserve_retransmit(self):
+        pc=Obj()
+        frame=Obj(payloads=[b'a']*100)
+        original=AsyncMock(return_value=frame)
+        retry=AsyncMock()
+        sender=Obj(transport=Obj(_send_rtp=AsyncMock()),_ssrc=44,_next_encoded_frame=original,
+                   _retransmit=retry,_RTCRtpSender__rtp_history={0:Obj(sequence_number=0)})
+        VideoPacer.install(pc,sender,enabled=False)
+        self.assertIs(await sender._next_encoded_frame('h264'),frame)
+        self.assertEqual(pc.video_pacer.packet_count,100)
+        pc.video_pacer.last_seq=100
+        await sender._retransmit(0)
+        await sender._retransmit(65500)
+        row=pc.video_pacer.snapshot()
+        self.assertEqual(retry.await_count,2)
+        self.assertEqual((row['nack_requests'],row['history_misses'],row['nack_age_128_511']),(2,1,1))
+
+
+class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.monitor = PerformanceMonitor(Path('.'))
+        self.video = Obj(track=Obj(kind='video'), _send_keyframe=Mock())
+        self.audio = Obj(track=Obj(kind='audio'), _send_keyframe=Mock())
+        self.pc = Obj(connectionState='connected',getSenders=lambda:[self.audio,self.video])
+
+    def window(self, t, **overrides):
+        row = dict(window_ms=1000, framesReceived=50, framesDecoded=0, video_received=500,
+                   freezeCount=0, can_refresh=1)
+        row.update(overrides)
+        with patch('performance_monitor.time.monotonic',return_value=t), patch('performance_monitor.enqueue'):
+            self.monitor.observe(row,pc=self.pc)
+        return self.monitor.windows[-1]
+
+    def test_extra_requests_limited_even_while_pli_storm_continues(self):
+        for i in range(10):
+            sample = self.window(i,pliCount=5)
+            self.assertEqual(sample['state'],'decoder_stalled')
+            self.assertEqual(bool(sample.get('refresh_requested')), i in (1,4,7))
+        self.assertEqual(self.video._send_keyframe.call_count,3)
+        self.audio._send_keyframe.assert_not_called()
+
+    def test_needs_two_consecutive_playing_connected_windows_with_packets(self):
+        self.window(0)
+        self.window(1,framesDecoded=50,presented_fps=0)
+        self.window(2)
+        self.window(3,can_refresh=0)
+        self.window(4)
+        self.window(7)
+        self.window(8,video_received=0)
+        self.pc.connectionState='disconnected'
+        self.window(9)
+        self.pc.connectionState='connected'
+        self.window(10,framesReceived=0)
+        self.video._send_keyframe.assert_not_called()
+        self.assertEqual(self.window(11,framesReceived=0)['refresh_requested'],1)
+
+    def test_unsupported_hook_or_already_closed_sender_does_not_affect_session(self):
+        self.window(0)
+        self.video._send_keyframe.side_effect=RuntimeError('closed')
+        self.assertEqual(self.window(1)['refresh_requested'],0)
+        del self.video._send_keyframe
+        self.window(4)
+        self.assertEqual(self.window(5)['refresh_requested'],0)
+        self.audio._send_keyframe.assert_not_called()
+
+    def test_encoder_output_profile_keeps_original_rate_size_and_timing(self):
+        class Base:
+            codec=None
+            target_bitrate=8000000
+            def _split_bitstream(self, raw):
+                yield raw
+        frame=Obj(width=1080,height=1920)
+        ctx=Obj(encode=lambda f:[b'frame'])
+        av=Obj(CodecContext=Obj(create=lambda *_:ctx),
+               video=Obj(frame=Obj(PictureType=Obj(I=1,NONE=0))))
+        codecs=Obj(h264=Obj(H264Encoder=Base),CODECS={'video':[]})
+        filename=Path(__file__).resolve().parents[1]/'presenter-50fps'/'encoder50.py'
+        with patch.dict(sys.modules,{'av':av,'aiortc':Obj(codecs=codecs),'aiortc.codecs':codecs}), \
+             patch.dict(os.environ,{'XIAOLIN_VIDEO_ENCODER':'h264_nvenc'}):
+            runpy.run_path(str(filename))['configure']()
+            encoder=codecs.H264Encoder()
+            for force in [False,True,False]:
+                self.assertEqual(list(encoder._encode_frame(frame,force)),[b'frame'])
+                self.assertEqual(frame.pict_type,int(force))
+            self.assertEqual(ctx.options['forced-idr'],'1')
+            self.assertEqual((ctx.gop_size,ctx.width,ctx.height,ctx.framerate,ctx.bit_rate),
+                             (100,1080,1920,50,8000000))
+            self.assertEqual((ctx.time_base.numerator,ctx.time_base.denominator),(1,90000))
+
+
+if __name__=='__main__':
+    unittest.main()

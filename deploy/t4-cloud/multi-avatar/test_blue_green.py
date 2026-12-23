@@ -64,6 +64,32 @@ class ReleaseTests(unittest.TestCase):
         stack.enter_context(patch.object(guard.time, "sleep"))
         stack.enter_context(patch.object(guard.time, "monotonic", side_effect=range(0, 10000, 100)))
 
+    def test_candidate_gpu_pin_overrides_frozen_source_without_editing_runtime(self):
+        previous = dict(guard.read(guard.RUNTIME), formal_gpu="GPU-old")
+        guard.save(guard.RUNTIME, previous)
+        self.assertEqual(staging.candidate_gpu(previous), "GPU-old")
+        target = "GPU-12345678-abcd-5678-9012-123456789abc"
+        guard.save(self.deploy / "xiaolin-candidate-gpu.json", {"gpu_uuid": target})
+        candidate = staging.stage()
+        self.assertEqual(candidate["formal_gpu"], target)
+        self.assertEqual(guard.read(guard.RUNTIME), previous)
+        startup.start(candidate)
+        run = next(args for args in self.commands if args[0]=="run")
+        self.assertEqual(run[run.index("--device")+1], "nvidia.com/gpu="+target)
+
+    def test_invalid_gpu_pin_never_falls_back_to_the_previous_card(self):
+        for bad in (None, "0", "all", "GPU-invalid", ["0","1"]):
+            guard.save(self.deploy / "xiaolin-candidate-gpu.json", {"gpu_uuid": bad})
+            with self.assertRaises(ValueError):
+                staging.stage()
+        self.assertFalse(guard.RECORD.exists())
+
+    def test_turn_experiment_rejects_unrecognized_modes_and_non_kiosk(self):
+        for record,mode in [({},'smart_turn'),({'kiosk':True},'unknown')]:
+            with self.assertRaisesRegex(RuntimeError,'Invalid kiosk endpoint trial'):
+                startup.start(record,turn_trial=mode)
+        self.assertFalse(self.commands)
+
     def test_vad_preset_only_changes_candidate(self):
         settings = self.initial / "state/settings.json"
         original = dict(vad_silence_ms=900, wake_silence_ms=950, vad_threshold=0.7)

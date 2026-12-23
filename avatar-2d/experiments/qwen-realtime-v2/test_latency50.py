@@ -363,6 +363,77 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('合成语音', self.s.current_instruction())
         self.assertTrue(self.s.begin_turn()['skip_local_memory'])
 
+    async def inject_events(self,*events):
+        self.s.provider=self.provider
+        self.provider.receive=AsyncMock(side_effect=[*events,asyncio.CancelledError()])
+        await self.s.receive_provider()
+        self.assertIs(self.s.provider,self.provider)
+
+    async def test_seed_reference_after_playback_is_not_an_interrupt(self):
+        self.s.awake = True
+        self.s.duplex_active = lambda: True
+        self.s.begin_turn()['completed'] = True
+        await self.inject_events(dict(type='input_audio_buffer.speech_started',
+                                      item_id='next', overlap=True))
+        self.assertFalse(any(e['type']=='interrupted' for e in self.events))
+        self.assertTrue(self.s.user_speaking)
+        self.s.playback_active = True
+        await self.inject_events(dict(type='input_audio_buffer.speech_started',
+                                      item_id='overlap', overlap=True))
+        self.assertEqual(sum(e['type']=='interrupted' for e in self.events), 1)
+
+    async def test_cancel_before_pcm_never_mutes_continuation(self):
+        self.s.awake=True
+        self.provider.send=AsyncMock()
+        turn=self.s.begin_turn()
+        await self.inject_events(dict(type='response.created',response={'id':'r1'}))
+        self.provider.send.assert_not_awaited()
+        self.assertFalse(self.s.playback_active)
+        self.s.p.asr.queue.put_nowait('pending')
+        await self.s.audio(packet())
+        self.provider.send.assert_awaited_once_with('input_audio_buffer.append',audio=base64.b64encode(packet()).decode())
+        done=dict(type='response.done',response={'id':'r1','status':'cancelled'})
+        await self.inject_events(done,done)
+        self.assertTrue(self.s.idle.is_set() and turn['cancelled'])
+        self.assertFalse(self.s.is_playback_shielded())
+        self.assertEqual(self.events[-1]['status'],'provider_cancelled')
+        await self.s.audio(packet())
+        self.assertEqual(self.provider.send.await_count,2)
+        await self.s.sleep_voice()
+        self.assertEqual([c.kwargs.get('status') for c in self.s.dlog.update_turn.call_args_list],['provider_cancelled'])
+
+    async def test_late_cancel_does_not_clear_new_response(self):
+        self.s.awake=True
+        self.s.begin_turn()
+        await self.inject_events(dict(type='response.created',response={'id':'first'}),
+            dict(type='input_audio_buffer.speech_started',item_id='next'),
+            dict(type='response.created',response={'id':'second'}),
+            dict(type='response.done',response={'id':'first','status':'cancelled'}))
+        self.assertFalse(self.s.idle.is_set() or self.s.turn['cancelled'])
+        self.assertEqual(self.s.response,'second')
+        await self.inject_events(dict(type='response.done',response={'id':'second','status':'completed'}))
+        self.assertEqual(self.events[-1]['status'],'empty_response')
+        self.assertTrue(self.s.idle.is_set())
+
+    async def test_sleep_is_not_manual_interrupt(self):
+        self.s.begin_turn()
+        await self.s.sleep_voice()
+        self.assertEqual(self.s.dlog.update_turn.call_args.kwargs['status'],'idle_sleep')
+        await self.s.stop_provider()
+        self.s.dlog.update_turn.assert_called_once()
+
+    async def test_actual_speaker_not_response_creation_arms_echo_guard(self):
+        self.s.provider=self.provider
+        self.s.awake=True
+        self.s.begin_turn()
+        await self.inject_events(dict(type='response.created',response={'id':'r1'}),
+            dict(type='response.audio.delta',response_id='r1',delta=base64.b64encode(packet()).decode()))
+        self.assertFalse(self.s.is_playback_shielded())
+        await self.s.playback(dict(id='r1',generation=1,status='start'))
+        self.assertTrue(self.s.is_playback_shielded())
+        await self.s.audio(packet())
+        self.assertEqual(self.sent,[])
+
     async def test_server_timing_and_vad_updates(self):
         self.s.provider = self.provider
         for delay in (900, 600, 500):
