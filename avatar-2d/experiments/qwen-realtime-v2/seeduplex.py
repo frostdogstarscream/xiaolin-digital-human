@@ -2,6 +2,7 @@
 import asyncio
 import audioop
 import time
+import re
 import base64
 import contextlib
 import json
@@ -26,6 +27,67 @@ class SeedProtocol(ArrivalProtocol):
         raise ProviderError('Seeduplex redirects are disabled')
 
 
+class AudioClock:
+    """Monotonic milliseconds since dial, never retain audio or transcripts."""
+    def __init__(self):
+        self.start = time.monotonic()
+        self.marks = {}
+        self.gaps = deque(maxlen=500)
+        self.depths = deque(maxlen=500)
+        self.total = self.pad = self.maximum = self.accepted = self.removed = 0
+        self.last = self.history_end = 0
+
+    def now(self):
+        return round((time.monotonic()-self.start)*1000, 2)
+
+    def enqueue(self, length, depth, history=False):
+        self.accepted += length
+        self.marks['enqueue'] = self.now()
+        self.maximum = max(depth, self.maximum)
+        self.depths.append(depth)
+        if history:
+            self.history_end = self.accepted
+            self.marks['history_ms'] = self.marks.get('history_ms', 0) + length/32
+
+    def sent(self, count, late, voiced):
+        now = self.now()
+        if self.last:
+            self.gaps.append(round(now-self.last, 2))
+        self.last = now
+        self.total += 640
+        self.pad += 640-count
+        self.removed += count
+        self.marks['max_late'] = max(self.marks.get('max_late', 0), round(late*1000, 2))
+        if voiced:
+            self.marks['last_voice_tx'] = now
+        if self.history_end and self.removed >= self.history_end:
+            self.marks['history_sent'] = now
+            self.history_end = 0
+
+    def snapshot(self, depth):
+        def p95(values):
+            return sorted(values)[int((len(values)-1)*.95)] if values else 0
+        return dict(self.marks, sent=self.last, depth_ms=depth/32, max_ms=self.maximum/32,
+                    depth95_ms=p95(self.depths)/32, gap95_ms=p95(self.gaps),
+                    gap_max_ms=max(self.gaps, default=0), pad_pct=round(100*self.pad/max(1,self.total),2),
+                    sent_ms=self.total/32, accepted_ms=self.accepted/32)
+
+
+def overlap_intent(text, reference, final=False):
+    """Wait for a meaningful ASR hypothesis, rather than triggering on energy."""
+    clean = lambda value: re.sub(r'[^\w]', '', value).lower()
+    value = clean(text)
+    if not value:
+        return 'ignore' if final else 'wait'
+    if len(value)>=2 and value in clean(reference):
+        return 'ignore' if final else 'wait'
+    if re.fullmatch(r'(嗯+|哦+|啊+|好的?|对+|是的|好吧|知道了|行)', value):
+        return 'ignore' if final else 'wait'
+    if re.match(r'^(停|等等|等一下|稍等|别说了|暂停|打住)', value):
+        return 'interrupt'
+    return 'interrupt' if final or len(value)>=2 else 'wait'
+
+
 class SeedConnection:
     def __init__(self, model=SEED_MODEL, instructions='', tools=None, voice=SEED_VOICE, **kwargs):
         if model != SEED_MODEL:
@@ -35,6 +97,8 @@ class SeedConnection:
         self.config = dict(model='1.2.6.1', instructions=instructions, tools=tools or [],
                            audio=dict(input=dict(format=dict(type='pcm', rate=16000)),
                                       output=dict(format=dict(type='pcm_s16le', rate=24000), voice=voice)))
+        self.clock = AudioClock() if os.getenv('XIAOLIN_SEED_STATS') == '1' else None
+        self.live = os.getenv('XIAOLIN_SEED_LIVE') == '1'
         self.ws = self.sender = None
         self.pending = deque()
         self.buffer = bytearray()
@@ -43,6 +107,16 @@ class SeedConnection:
         self._pending_end = self._peak_bytes = self._late_ms = 0
         self._sent_wait_ms = None
         self.rid = self.item = None
+        self.duplex = False
+        self.endpoint = None
+        self.retired = deque(maxlen=128)
+        self.inputs = deque(maxlen=128)
+        self.cancel_wait = deque(maxlen=16)
+        self.local_stop_until = 0.
+        self.audio_owner = None
+        self.ignore_output = False
+        self.output_ended = False
+        self.overlap = None
         self.tool_results = []
         self.transcript = ''
 
@@ -59,6 +133,8 @@ class SeedConnection:
             reply = await asyncio.wait_for(read_event(self.ws), 12)
             if reply.get('type') != 'session.created':
                 raise ProviderError('Seeduplex session rejected')
+            if self.clock:
+                self.clock.marks['connected'] = self.clock.now()
             self.sender = asyncio.create_task(self._pump())
             return dict(voice=self.config["audio"]["output"]["voice"], model=SEED_MODEL)
         except BaseException as exc:
@@ -116,6 +192,8 @@ class SeedConnection:
                             self._sent_wait_ms=round((tick-self._last_in)*1000,1)
                 await self._send('input_audio_buffer.append',
                                  audio=base64.b64encode(block.ljust(640, b'\0')).decode())
+                if self.clock:
+                    self.clock.sent(len(block), loop.time()-deadline, audioop.rms(block, 2)>328)
         except Exception:
             await self.ws.close()
 
@@ -125,18 +203,23 @@ class SeedConnection:
 
     async def send(self, kind, **values):
         if kind == 'input_audio_buffer.append':
-            block = base64.b64decode(values['audio'], validate=True)
-            if len(self.buffer) + len(block) > 32000*20:
-                raise ProviderError('Seeduplex input backlog')
-            if self.track_input and not self.item and len(self.buffer)>=1280 and not any(block) and not any(self.buffer):
-                return
-            self._mark_input(block)
-            self.buffer.extend(block)
+            self.append_pcm(base64.b64decode(values['audio'], validate=True), values.get('history'))
         elif kind == 'input_audio_buffer.clear':
+            if self.clock:
+                self.clock.removed += len(self.buffer)
+                voiced = sum(audioop.rms(self.buffer[n:n+640],2)>160 for n in range(0,len(self.buffer),640))
+                self.clock.marks['cleared_voiced_blocks'] = self.clock.marks.get('cleared_voiced_blocks',0)+voiced
+                self.clock.marks['cleared_ms'] = self.clock.marks.get('cleared_ms',0)+len(self.buffer)/32
             self._pending_end=0
             self._last_in=self._last_out=self._sent_wait_ms=None
             self.buffer.clear()
         elif kind == 'response.cancel':
+            if self.duplex:
+                if not self.rid or values.get('owner',self.rid)!=self.rid:
+                    return
+                self.cancel_wait.append(self.rid)
+                self.retire()
+                self.ignore_output=True
             self.tool_results.clear()
             await self._send(kind)
         elif kind == 'session.update':
@@ -154,8 +237,88 @@ class SeedConnection:
         elif kind not in ('conversation.item.truncate', 'response.create'):
             raise ProviderError('Unsupported Seeduplex operation')
 
+    def append_pcm(self, block, history=False):
+        if len(self.buffer)+len(block)>32000*20:
+            raise ProviderError('Seeduplex input backlog')
+        # Keep two 20 ms blocks for scheduling jitter. Never discard queued
+        # samples, nonzero input, wake history or any part of an active item.
+        if (self.live and not history and len(self.buffer)>=40*32 and not any(block)
+                and not self.item and not any(self.buffer)):
+            if self.clock:
+                m=self.clock.marks
+                m['idle_recovered_ms']=m.get('idle_recovered_ms',0)+len(block)/32
+            return
+        if self.track_input and not self.item and len(self.buffer)>=1280 and not any(block) and not any(self.buffer):
+            return
+        self._mark_input(block)
+        self.buffer.extend(block)
+        if self.clock:
+            self.clock.enqueue(len(block),len(self.buffer),history)
+
+    def retire(self):
+        if self.rid:
+            self.retired.append(self.rid)
+        self.rid = self.audio_owner = None
+        self.tool_results.clear()
+
+    def accept_input(self):
+        self.retire()
+        self.ignore_output = False
+        self.overlap = None
+
+    def route_response(self, e):
+        # In 1.2.6.1 audio deltas are anonymous. Only a tagged audio.started
+        # can open the gate; untagged cancellation ACKs never end a new turn.
+        k=e['type']
+        rid=e.get('response_id') or (e.get('response') or {}).get('id')
+        if k=='response.canceled':
+            if rid in self.cancel_wait:
+                self.cancel_wait.remove(rid)
+            elif not rid and self.cancel_wait:
+                self.cancel_wait.popleft()
+            return False
+        if self.ignore_output or rid in self.retired:
+            return False
+        if k=='response.done':
+            return bool(self.rid and self.output_ended and (not rid or rid==self.rid))
+        if k=='response.output_audio.delta':
+            return bool(self.audio_owner and self.audio_owner==self.rid and (not rid or rid==self.rid))
+        if not rid or (self.rid and rid!=self.rid):
+            return False
+        if k=='response.output_audio.started':
+            if self.output_ended and self.rid:
+                return False
+            self.audio_owner=rid
+        elif k=='response.output_audio.done':
+            if self.audio_owner!=rid:
+                return False
+            self.audio_owner=None
+            self.output_ended=True
+        return True
+
     def convert(self, e):
         k = e['type']
+        if getattr(self,'clock',None):
+            m = self.clock.marks
+            now = round((e.get('_frame_at',time.monotonic())-self.clock.start)*1000,2)
+            if k == ASR+'started':
+                for key in ('native_first','native_first_at','pcm','voiced','lead_bytes','first_bytes','transcribed','commit_at'):
+                    m.pop(key,None)
+                m['asr_start'] = now
+            if k == ASR+'completed':
+                m['transcribed'] = now
+            if k.startswith('response.output_') or k=='response.function_call_arguments.done':
+                m.setdefault('native_first',k)
+                m.setdefault('native_first_at',now)
+            if k=='response.output_audio.delta' and 'voiced' not in m:
+                pcm = base64.b64decode(e['delta'])
+                m.setdefault('pcm',now)
+                m.setdefault('first_bytes',len(pcm))
+                for offset in range(0,len(pcm),480):
+                    if audioop.rms(pcm[offset:offset+480],2)>160:
+                        m['voiced'] = now
+                        break
+                    m['lead_bytes'] = m.get('lead_bytes',0)+len(pcm[offset:offset+480])
         meta = {key:e[key] for key in ('event_id', '_frame_at') if key in e}
         def emit(kind, **data):
             self.pending.append(dict(type=kind, **meta, **data))
@@ -164,26 +327,61 @@ class SeedConnection:
             raise ProviderError('Seeduplex error ' + (code if code.isdigit() else 'unknown'))
         if k == 'session.closed':
             raise ProviderError('Seeduplex session ended')
+        duplex=getattr(self,'duplex',False)
+        if (getattr(self,'endpoint',None) and k in (ASR+'completed',ASR+'failed')
+                and self.item and self.item==e.get('item_id')):
+            self.endpoint.reset()
         if k == ASR+'started':
             if e.get('item_id') and self.item==e['item_id']:return
+            if duplex and (not e.get('item_id') or e['item_id'] in self.inputs):return
             self.item = e.get('item_id') or uuid.uuid4().hex
+            if duplex:
+                self.inputs.append(self.item)
+                reference=self.playing_reference()
+                if time.monotonic()<self.local_stop_until:
+                    reference=reference or ''
+                if reference is not None:
+                    self.overlap=reference
+                    return
+                self.accept_input()
             emit('input_audio_buffer.speech_started', item_id=self.item)
-        elif k == ASR+'completed':
+        elif duplex and k==ASR+'failed' and e.get('item_id')==self.item:
+            self.item=self.overlap=None
+            emit('seed.asr_failed')
+        elif k in (ASR+'completed',ASR+'delta'):
+            if duplex:
+                if not self.item or self.item!=e.get('item_id'):return
+                if self.overlap is not None:
+                    text=e.get('delta') or e.get('text') or e.get('transcript') or ''
+                    decision=overlap_intent(text,self.overlap,k==ASR+'completed')
+                    if time.monotonic()<self.local_stop_until and text.strip(' ，。！!？?') in ('停','等等','停一下','等一下','暂停','别说了','先停一下'):
+                        decision='ignore' if k==ASR+'completed' else 'wait'
+                    if decision=='wait':return
+                    if decision=='ignore':
+                        self.item=self.overlap=None
+                        self.ignore_output=not bool(self.rid)
+                        return
+                    self.accept_input()
+                    emit('input_audio_buffer.speech_started',item_id=self.item,overlap=True)
+            if k!=ASR+'completed':return
             if not self.item or (e.get('item_id') and e['item_id']!=self.item):return
             emit('input_audio_buffer.speech_stopped', item_id=self.item)
             emit(k, item_id=self.item, transcript=e.get('transcript') or e.get('text',''))
             self.item=None
         elif k.startswith('response.'):
+            if duplex and not self.route_response(e):return
             if k in ('response.done','response.canceled'):
                 if self.rid:
                     emit('response.done', response=dict(id=self.rid,
                          status='completed' if k=='response.done' else 'cancelled'))
-                    self.rid = None
+                    if duplex:self.retire()
+                    else:self.rid = None
                 return
             if k not in ('response.output_audio.started','response.output_audio.delta','response.output_audio.done',
                          'response.output_text.delta','response.output_text.done','response.function_call_arguments.done'):
                 return
             if not self.rid:
+                self.output_ended=False
                 self.rid = e.get('response_id') or uuid.uuid4().hex
                 self.transcript = ''
                 # No native response.created in this protocol. Preserve the actual signal.
@@ -201,7 +399,8 @@ class SeedConnection:
                 for item in e['items']:
                     emit(k, response_id=self.rid, name=item['name'], arguments=item['arguments'], call_id=item['call_id'])
                 emit('response.done', response=dict(id=self.rid,status='completed'))
-                self.rid = None
+                if duplex:self.retire()
+                else:self.rid = None
 
     async def receive(self):
         while not self.pending:
@@ -209,6 +408,7 @@ class SeedConnection:
         return self.pending.popleft()
 
     async def close(self):
+        if self.endpoint:self.endpoint.reset()
         if self.sender:
             self.sender.cancel()
             await asyncio.gather(self.sender, return_exceptions=True)

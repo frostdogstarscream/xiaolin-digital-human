@@ -145,11 +145,18 @@ class TurnLatency {
 
 const latency=demo.latency=new TurnLatency((row,stats)=>{
   const label={voice:'对话',welcome:'唤醒',wake_question:'唤醒提问'}[row.source];
+  if(row.seed&&demo.mic?.intervals?.length){
+    const samples=demo.mic.intervals.slice().sort((a,b)=>a-b);
+    row.mic_interval_p95_ms=Math.round(samples[Math.ceil(samples.length*.95)-1]);
+    row.mic_interval_max_ms=Math.round(samples[samples.length-1]);
+    row.mic_packet_ms=demo.packetMs;
+  }
   if(demo.ws?.readyState===WebSocket.OPEN)send({type:'client_latency',response_id:row.response_id,
     tail_to_reply_ms:row.voice_to_remote_ms,audio_clock_ms:row.audio_clock_ms,
+    mic_packet_ms:row.mic_packet_ms,mic_interval_p95_ms:row.mic_interval_p95_ms,mic_interval_max_ms:row.mic_interval_max_ms,
     tail_to_stop_ms:row.tail_to_stop_ms,play_notice_to_sound_ms:row.play_notice_to_sound_ms});
   const segments=[label+(row.tool_used?'工具回答':'')+'首声估算 '+row.voice_to_remote_ms+' ms'];
-  if(row.stop_to_pcm_ms!=null)segments.push('断句后到首包 '+row.stop_to_pcm_ms+' ms');
+  if(row.stop_to_pcm_ms!=null)segments.push((row.model==='doubao-seeduplex-3.0'?'转写完成到首包 ':'断句后到首包 ')+row.stop_to_pcm_ms+' ms');
   segments.push('首包到服务端播放 '+row.pcm_to_play_ms+' ms');
   if(stats.n>=2)segments.push(stats.n+' 轮中位数 '+stats.median+' ms');
   if(stats.n>=20)segments.push('P95 '+stats.p95+' ms');
@@ -1151,9 +1158,11 @@ async function startMic({autoRestore=false}={}){
     const code=micProcessorCode;
     const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));try{await context.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
     const worklet=new AudioWorkletNode(context,'qwen-mic',{processorOptions:{packetMs:demo.packetMs}});const silent=context.createGain();silent.gain.value=0;source.connect(worklet);worklet.connect(silent);silent.connect(context.destination);
+    const capture=stream.getAudioTracks()[0]?.getSettings?.()||{};
+    send({type:'capture_settings',aec:capture.echoCancellation===true,ns:capture.noiseSuppression===true,agc:capture.autoGainControl===true});
     demo.listening=false;send({type:'listen'});await waitListener();
     const stopClock=keepCaptureClock(context,navigator.userAgent);
-    demo.mic={stream,context,source,worklet,silent,stopClock};
+    demo.mic={stream,context,source,worklet,silent,stopClock,intervals:[]};
     attachReplyMeter(demo.mic);
     worklet.port.onmessage=event=>{
       const payload=event.data;
@@ -1162,7 +1171,13 @@ async function startMic({autoRestore=false}={}){
         refreshMicMeterUI();
       }
       if(demo.mic?.worklet===worklet&&demo.listening&&demo.ws?.readyState===WebSocket.OPEN&&payload?.pcm){
-        latency.input(payload.db,payload.at,demo.settings?.listen_db_threshold??-40,performance.now());
+        const now=performance.now();
+        if(demo.mic.lastPacket!=null){
+          demo.mic.intervals.push(now-demo.mic.lastPacket);
+          if(demo.mic.intervals.length>250)demo.mic.intervals.shift();
+        }
+        demo.mic.lastPacket=now;
+        latency.input(payload.db,payload.at,demo.settings?.listen_db_threshold??-40,now);
         demo.ws.send(payload.pcm);
       }
     };
