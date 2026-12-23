@@ -313,6 +313,52 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         await s.close()
 
 
+class FollowupRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stalled_followup_returns_to_wake_without_dropping_video_or_replaying(self):
+        s = session()
+        s.gateway.lifecycle_counts = s.lifetime.counts
+        s.gateway.settings.value.update(model=gw.SEED_MODEL, wake_word='你好范总')
+        pc = s.pc = NS(connectionState='connected', close=AsyncMock())
+        s.p = NS(asr=NS(queue=asyncio.Queue()), motion=None, flush_talk=Mock(),
+                 error=None, stats={'video_frames':7})
+        old = s.provider = NS(close=AsyncMock(), input_progress=Mock(return_value=(1.,2.,0)),
+                              append_pcm=Mock())
+        s.turn = dict(id='cancelled', source='voice', cancelled=True)
+        s.awake = s.wake_listening = True
+        s.turn_watch.awaiting_followup(s,gw.time.monotonic()-6.1)
+        with patch.object(gw.kiosk, 'PEIZONG', True):
+            await gw.Gateway.monitor_session(s.gateway, s, None)
+        self.assertIs(s.gateway.owner, s)
+        self.assertIs(s.pc,pc)
+        pc.close.assert_not_called()
+        self.assertTrue(s.wake_listening)
+        self.assertFalse(s.awake)
+        self.assertFalse(s.user_speaking)
+        self.assertIsNone(s.provider)
+        self.assertIsNone(s.turn_watch.followup)
+        self.assertEqual(s.lifetime.counts['followup_timeout'],1)
+        messages = [c.args[0] for c in s.ws.send_json.await_args_list]
+        self.assertEqual([m['type'] for m in messages],['provider_stopped','wake_state','error'])
+        self.assertEqual(messages[1]['state'],'waiting')
+        self.assertIn('重新唤醒',messages[2]['message'])
+        old.append_pcm.assert_not_called()
+        old.close.assert_awaited_once()
+        await s.close()
+        pc.close.assert_awaited_once()
+
+    async def test_obsolete_reader_never_picks_up_the_replacement_socket(self):
+        s = session()
+        old = NS(receive=AsyncMock(side_effect=AssertionError('old reader resumed')))
+        current = s.provider = NS(receive=AsyncMock(side_effect=AssertionError('stolen reader')),
+                                  close=AsyncMock())
+        await s.receive_provider(old)
+        old.receive.assert_not_called()
+        current.receive.assert_not_called()
+        self.assertIs(s.provider,current)
+        s.ws.send_json.assert_not_awaited()
+        await s.close()
+
+
 class ProviderHandoffTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.s = s = session()
