@@ -91,8 +91,7 @@ class ReplyTrace:
         if self.data.get('browser_reported'):
             return
         safe = {k:v for k,v in metrics.items()
-                if k in ('tail_to_stop_ms','tail_to_first_sound_ms','tail_to_reply_ms','play_notice_to_sound_ms','audio_clock_ms',
-                         'mic_packet_ms','mic_interval_p95_ms','mic_interval_max_ms')
+                if k in ('tail_to_stop_ms','tail_to_first_sound_ms','tail_to_reply_ms','play_notice_to_sound_ms','audio_clock_ms')
                 and type(v) is int and -5000 <= v <= 120000}
         if safe.get('tail_to_reply_ms',-1) < 0:
             return

@@ -27,12 +27,7 @@ class Assets(base.Assets):
             for index in (0,len(coords)-1):
                 if self.read(directory/'full_imgs'/f'{index:08d}.png').shape[:2]!=(1920,1080):raise ValueError('Unexpected resolution')
             self.clips[item['id']]=(directory,coords)
-        self.full_frames={}
-        for name,(directory,coords) in self.clips.items():
-            if (directory/'frames.zstd.json').exists():
-                from lossless_frames import LosslessFrames
-                self.full_frames[name]=LosslessFrames(directory,len(coords))
-            elif (directory/'frames.npy').exists():self.full_frames[name]=np.load(directory/'frames.npy',mmap_mode='r')
+        self.full_frames={name:np.load(directory/'frames.npy',mmap_mode='r') for name,(directory,_) in self.clips.items() if (directory/'frames.npy').exists()}
         self.faces={name:[self.read(directory/'face_imgs'/f'{i:08d}.png') for i in range(len(coords))]
                     for name,(directory,coords) in self.clips.items()}
         with torch.inference_mode():self.model(torch.ones(4,1,80,16,device=self.device,dtype=self.dtype),torch.ones(4,6,256,256,device=self.device,dtype=self.dtype))

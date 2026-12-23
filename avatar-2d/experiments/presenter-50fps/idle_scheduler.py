@@ -22,10 +22,8 @@ class IdleScheduler:
             self.completed+=1;self.index=None
         return result
 
-    def seek(self, index):
-        for current, segment in enumerate(self.segments):
-            if segment['start'] <= index < segment['end']:
-                self.current = current
-                self.index = index
-                return
+    def seek(self,index):
+        for current,segment in enumerate(self.segments):
+            if segment['start']<=index<segment['end']:
+                self.current=current;self.index=index;return
         raise ValueError('Idle entry outside the available segments')

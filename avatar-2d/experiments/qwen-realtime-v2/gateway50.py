@@ -12,7 +12,7 @@ from capabilities import (
 )
 from log_writer import DialogueWriter
 from performance_monitor import PerformanceMonitor
-from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, SeedEndpoint, classify, classify_short
+from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, classify, classify_short
 import turn_manager
 import kiosk_policy as kiosk
 from human_turn_helpers import (
@@ -260,19 +260,7 @@ class Session:
         # for other providers, whose playback callbacks use different clocks.
         if self.playback_active or (qsize>0 and not self._live_qwen()):return True
         return (time.monotonic()-self.last_playback_ended_at)<0.45
-    def duplex_active(self):
-        return isinstance(getattr(self,'provider',None),SeedConnection) and self.provider.duplex
-
-    def seed_playing_reference(self):
-        job=self.jobs.get(self.response)
-        if self.playback_active or (job and not job.get('cancelled') and not job.get('ended_at')):
-            return (job or {}).get('text','')
-        if time.monotonic()-self.last_playback_ended_at<1.1:
-            return (job or {}).get('text','') or self.last_assistant_reply or ''
-        return None
-
     def is_playback_shielded(self):
-        if self.duplex_active():return False
         if self.gateway.settings.value.get('barge_in_enabled',False):return False
         return self._is_speaking_window()
     def _live_qwen(self):
@@ -451,8 +439,6 @@ class Session:
         turn=job['turn']
         timing=dict(avatar_id=turn['avatar_id'],source='welcome' if turn.get('welcome_only') else turn['source'],
                     vad_ms=turn.get('vad_ms'),tool_used=bool(turn.get('filler_started') or turn.get('loops')))
-        if turn.get('model')==SEED_MODEL:
-            timing.update(stop_signal='transcription.completed',turn_mode=turn.get('turn_mode'))
         if self.validation or getattr(self,'acceptance',False):
             timing.update(adaptive_endpoint=bool(turn.get('endpoint')),turn_mode=turn.get('turn_mode'))
             timing.update(turn.get('endpoint') or {})
@@ -464,13 +450,6 @@ class Session:
         timing['filler']=bool(turn.get('filler_enqueued'))
         timing['verified_reply']=bool(turn.get('loops') and not timing['filler'] and not job.get('calls'))
         timing.update(job.get('render_timing',{}))
-        provider=getattr(self,'provider',None)
-        if getattr(provider,'clock',None):
-            timing['seed']=dict(provider.clock.snapshot(len(provider.buffer)),
-                                **getattr(self,'seed_wake',{}),play=provider.clock.now(),
-                                inferred=round((job['first_play_at']-provider.clock.start)*1000
-                                    -timing.get('rtc_queue_ms',0)-timing.get('compose_push_ms',0),2)
-                                    if 'infer_batch_ms' in timing else None)
         timing['model']=turn.get('model',self.gateway.settings.value['model'])
         if 'created_at' in job:timing['created_to_pcm_ms']=round((job['first_pcm_at']-job['created_at'])*1000)
         if job.get('first_sound_at') is not None:
@@ -502,9 +481,6 @@ class Session:
             job['render_timing']=parts
             trace=job['turn'].get('trace')
             if trace:
-                if getattr(self.provider,'clock',None):
-                    trace.data['seed']=self.provider.clock.snapshot(len(self.provider.buffer))
-                    trace.data['stop_signal']='transcription.completed'
                 trace.playback(job['first_play_at'],dict(parts,
                     pcm_to_play_ms=round((job['first_play_at']-job['first_pcm_at'])*1000,3)))
             await self.emit('playing',response_id=job['id'],timing=self.playback_timing(job),pcm_to_play_ms=(job['first_play_at']-job['first_pcm_at'])*1000,total_ms=round(job.get('enqueued_ms',0)))
@@ -599,14 +575,6 @@ class Session:
                 tools=tools,coordinated=self.gateway.settings.active(),
                 vad_threshold=cfg.get('vad_threshold',0.65),vad_silence_ms=vad_ms,
                 voice=target_voice)
-            if connection is SeedConnection:
-                provider.duplex=(self.seed_live() and os.getenv('XIAOLIN_SEED_DUPLEX')=='1'
-                                 and getattr(self,'capture_aec',False))
-                provider.playing_reference=self.seed_playing_reference
-                provider.endpoint_mode='seed_native'
-                if provider.duplex and os.getenv('XIAOLIN_SEED_ENDPOINT')=='semantic':
-                    provider.endpoint=SeedEndpoint(provider,self._seed_semantics)
-                    provider.endpoint_mode='seed_semantic'
             if connection is QwenConnection:
                 if native:provider.turn_mode=mode
                 provider.test_disable_thinking=self.validation and self.validation_no_thinking
@@ -656,43 +624,6 @@ class Session:
                 headers={'X-Avatar-Endpoint':'1'},timeout=aiohttp.ClientTimeout(total=.29)) as reply:
             reply.raise_for_status()
             return await reply.json()
-    async def _local_seed_text(self,pcm):
-        async with self.gateway.http.post('http://127.0.0.1:8780/transcribe',data=wav_bytes(pcm),
-                headers={'X-Avatar-ASR':'1','Content-Type':'audio/wav','X-Avatar-Endpoint':'1'},
-                timeout=aiohttp.ClientTimeout(total=.65)) as reply:
-            reply.raise_for_status()
-            return str((await reply.json()).get('text','')).strip()
-
-    async def _seed_semantics(self,pcm):
-        return classify_short(await self._local_seed_text(pcm))
-
-    async def _seed_stop(self,pcm,job,provider,epoch):
-        try:
-            text=await self._local_seed_text(pcm)
-        except (asyncio.TimeoutError,aiohttp.ClientError,ValueError):
-            return
-        if (self.closed or self.provider is not provider or self.wake_epoch!=epoch or not self.awake
-                or job is not self.jobs.get(self.response) or not self.playback_active or job.get('cancelled')):
-            return
-        command=re.sub(r'[\s，。！？,.!?]','',text)
-        if command in ('停','等等','等一下','停一下','暂停','别说了','先停一下') and command not in job.get('text',''):
-            provider.local_stop_until=time.monotonic()+1.6
-            await self.interrupt(source='voice')
-
-    def seed_stop_probe(self,raw):
-        # Only inspect compact, finished commands. Continue streaming while ASR runs.
-        job=self.jobs.get(self.response)
-        if not self.playback_active or not job:
-            self.stop_cmd_buffer.reset()
-            return
-        b=self.stop_cmd_buffer
-        b.feed(raw)
-        if b.parts and b.silence>=.12 and b.speech>=.08:
-            pcm=b''.join(b.parts)
-            b.reset()
-            if len(pcm)<=32000*1.55 and (not self.stop_cmd_task or self.stop_cmd_task.done()):
-                self.stop_cmd_task=self.background_task(self._seed_stop(pcm,job,self.provider,self.wake_epoch))
-
     async def _check_continuation(self,pcm):
         # Same loopback recognizer as wake detection. Never send partial
         # transcripts to the dialogue log or use them as final user input.
@@ -744,12 +675,6 @@ class Session:
             self.idle.set()
             await interrupt_fay(self.gateway.http)
         if provider and had_active:
-            if isinstance(provider,SeedConnection) and provider.duplex:
-                owner=next((j['id'] for j in reversed(self.jobs.values()) if j['turn'] is previous),None)
-                if previous is self.turn and provider is self.provider:
-                    self.idle.set()
-                    await provider.send('response.cancel',owner=owner)
-                return
             try:await provider.send('response.cancel')
             except Exception:pass
             try:await asyncio.wait_for(self.idle.wait(),1.5)
@@ -799,7 +724,6 @@ class Session:
             self.background_task(self._finish_interrupt_upstream(previous,self.provider,had_active,item_id,played_ms))
     async def close_cancelled_calls(self,turn,provider):
         if not turn or not provider or self.provider is not provider:return
-        if isinstance(provider,SeedConnection) and provider.duplex:return
         for job in list(self.jobs.values()):
             if job.get('turn') is not turn:continue
             for call in job.get('calls',[]):
@@ -809,7 +733,6 @@ class Session:
                         output=json.dumps(dict(coordinated=False,status='cancelled',message='旧轮次已取消，不要重试。外部操作若已开始可能已执行，不能据此声称成功。'))))
                     except Exception:pass
     async def close_voice_cancelled_calls(self,turn,provider,item_id=None,played_ms=0):
-        if isinstance(provider,SeedConnection) and provider.duplex:return
         try:await asyncio.wait_for(self.idle.wait(),2.0)
         except asyncio.TimeoutError:self.idle.set()
         if provider and self.provider is provider and item_id and played_ms>0:
@@ -976,47 +899,9 @@ class Session:
         except Exception as error:
             if epoch==self.wake_epoch and not self.closed:
                 await self.report_error('fay_asr','语音识别或问答未完成：'+str(error)[:180],exc=error)
-    def seed_live(self):
-        return (os.getenv('XIAOLIN_SEED_LIVE')=='1' and not self.is_fay_mode()
-                and self.gateway.settings.value.get('model')==SEED_MODEL)
-
-    async def probe_seed_wake(self,parts,epoch,spec):
-        # Local only. The normal end-of-utterance path owns a reset buffer.
-        prefix=b''.join(parts)
-        check_at=time.monotonic()
-        try:
-            async with self.gateway.http.post('http://127.0.0.1:8780/transcribe',data=wav_bytes(prefix),
-                    headers={'X-Avatar-ASR':'1','Content-Type':'audio/wav'},
-                    timeout=aiohttp.ClientTimeout(total=.85)) as response:
-                response.raise_for_status()
-                recognized=await response.json()
-        except (asyncio.TimeoutError,aiohttp.ClientError,ValueError):
-            return
-        question=wake_question(recognized.get('text',''),spec)
-        if (question is None or self.closed or epoch!=self.wake_epoch or not self.wake_listening
-                or self.awake or self.collecting_wake or not self.seed_live()
-                or self.current_wake_spec()!=spec or self.wake_buffer.parts is not parts):
-            return
-        pcm=b''.join(parts)
-        self._probe_parts=None
-        self.wake_buffer.reset()
-        self.wake_pending.clear()
-        # No timestamp alignment is available from the local ASR. Only remove
-        # a confirmed standalone keyword, keeping overlap for the next onset.
-        if not question:
-            self.wake_pending.append(pcm[max(0,len(prefix)-3200):])
-            pcm=prefix
-        self.collecting_wake=True
-        self.wake_task=asyncio.current_task()
-        await self.detect_wake(pcm,epoch,early=(recognized,check_at))
-
     async def audio(self,raw):
         if not raw or len(raw)%2 or len(raw)>32000:raise RuntimeError('Invalid microphone PCM')
         self.mic_bytes+=len(raw)
-        if getattr(self.provider,'clock',None):
-            c=self.provider.clock
-            c.marks['gateway_rx']=c.now()
-            if audioop.rms(raw,2)>328:c.marks['gateway_voice']=c.now()
         cfg=self.gateway.settings.value
         db=db_from_rms(audioop.rms(raw,2))
         if self.collecting_wake or (self.awake and self.turn and self.turn.get('welcome_only')):
@@ -1025,12 +910,7 @@ class Session:
             if not started:
                 # Keep a follow-up spoken during ASR or connection. Once playback starts,
                 # the normal echo shield takes over instead of retaining speaker output.
-                if self.collecting_wake:
-                    if self.seed_live() and len(raw)+len(self.wake_pending.data)>self.wake_pending.limit:
-                        await self.sleep_voice()
-                        await self.emit('error',message='连接等待过长，请重新唤醒并提问。')
-                        return
-                    self.wake_pending.append(raw)
+                if self.collecting_wake:self.wake_pending.append(raw)
                 if (self.awake and self.turn and self.turn.get('welcome_only') and not self.turn.get('cancelled')
                         and not self.turn.get('completed') and db>=cfg.get('listen_db_threshold',-40)):
                     await self.interrupt(source='new_input')
@@ -1040,24 +920,12 @@ class Session:
             if self.wake_task and not self.wake_task.done():return
             feed_raw=raw if db>=cfg.get('listen_db_threshold',-40) else bytes(len(raw))
             pcm=self.wake_buffer.feed(feed_raw)
-            if (not pcm and self.seed_live() and os.getenv('XIAOLIN_SEED_WAKE')=='1'
-                    and self.wake_buffer.seconds>=1.36 and self.wake_buffer.speech>=.4
-                    and getattr(self,'_probe_parts',None) is not self.wake_buffer.parts):
-                self._probe_parts=self.wake_buffer.parts
-                self._probe_task=self.background_task(self.probe_seed_wake(
-                    self.wake_buffer.parts,self.wake_epoch,self.current_wake_spec()))
             if pcm:
-                self._probe_parts=None
                 self.wake_pending.clear()
                 self.collecting_wake=True
                 self.wake_task=self.background_task(self.detect_wake(pcm,self.wake_epoch))
             return
         chunk_ms=(len(raw)//2)/16.0
-        if self.awake and self.duplex_active():
-            self.provider.append_pcm(raw)
-            if os.getenv('XIAOLIN_SEED_STOP')=='1':self.seed_stop_probe(raw)
-            if self.provider.endpoint:self.provider.endpoint.feed(raw)
-            return
         if self.awake and self._is_speaking_window():
             if not cfg.get('barge_in_enabled',False):
                 self.fay_voice.reset()
@@ -1105,10 +973,7 @@ class Session:
             self.turn['mic_packets']=self.turn.get('mic_packets',0)+1
             if last is not None:
                 self.turn['mic_gap_ms']=max(self.turn.get('mic_gap_ms',0),round((now-last)*1000,2))
-        if self.seed_live():
-            self.provider.append_pcm(raw)
-        else:
-            await self.provider.send('input_audio_buffer.append',audio=base64.b64encode(raw).decode())
+        await self.provider.send('input_audio_buffer.append',audio=base64.b64encode(raw).decode())
     async def listen(self):
         if not self.pc or self.pc.connectionState!='connected':raise RuntimeError('请等待人物音视频连接完成')
         async with self.gateway.http.get('http://127.0.0.1:8780/health',timeout=aiohttp.ClientTimeout(total=4)) as response:
@@ -1119,10 +984,6 @@ class Session:
         await self.emit('listen_ready',word=self.current_wake_word(),timeout_seconds=self.gateway.settings.value.get('idle_timeout_seconds',TIMEOUT_SECONDS))
     async def _cancel_wake_check(self):
         task=self.wake_task
-        self._probe_parts=None
-        probe=getattr(self,'_probe_task',None)
-        if probe and probe is not task and probe is not asyncio.current_task() and not probe.done():
-            probe.cancel()
         if task is asyncio.current_task():return
         self.collecting_wake=False
         self.wake_pending.clear()
@@ -1151,16 +1012,6 @@ class Session:
 
     async def _drain_wake_audio(self,epoch):
         if not self._pending_speech():return
-        if self.seed_live() and self.provider and self.wake_epoch==epoch:
-            pending=self.wake_pending.take()
-            if not getattr(self,'_seed_replayed',False):
-                # Drop only leading silence before a follow-up, keeping pre-roll.
-                for i in range(0,len(pending),640):
-                    if audioop.rms(pending[i:i+640],2)>160:
-                        pending=pending[max(0,i-3840):]
-                        break
-            self.provider.append_pcm(pending,history=True)
-            return
         # New mic packets cannot overtake saved audio, even if send() yields.
         while self.wake_pending.data and self.wake_epoch==epoch:
             for frame in pcm_packets(self.wake_pending.take()):
@@ -1170,9 +1021,8 @@ class Session:
                 elif self.provider:
                     await self.provider.send('input_audio_buffer.append',audio=base64.b64encode(frame).decode())
 
-    async def detect_wake(self,pcm,epoch,early=None):
-        check_at=early[1] if early else time.monotonic()
-        self._seed_replayed=False
+    async def detect_wake(self,pcm,epoch):
+        check_at=time.monotonic()
         wake_word=self.current_wake_word()
         wake_spec=self.current_wake_spec()
         avatar_id=self.current_avatar_id()
@@ -1186,18 +1036,13 @@ class Session:
                 self._warm=(asyncio.current_task(),link,asyncio.create_task(link.open_link()))
             self.wake_checks+=1
             await self.emit('wake_state',state='checking',word=wake_word,listening=True)
-            if early:
-                recognized=early[0]
-            else:
-                async with self.gateway.http.post('http://127.0.0.1:8780/transcribe',data=wav_bytes(pcm),headers={'X-Avatar-ASR':'1','Content-Type':'audio/wav'},timeout=aiohttp.ClientTimeout(total=20)) as response:
-                    response.raise_for_status();recognized=await response.json()
+            async with self.gateway.http.post('http://127.0.0.1:8780/transcribe',data=wav_bytes(pcm),headers={'X-Avatar-ASR':'1','Content-Type':'audio/wav'},timeout=aiohttp.ClientTimeout(total=20)) as response:
+                response.raise_for_status();recognized=await response.json()
             if epoch!=self.wake_epoch or self.closed or not self.wake_listening:return
             if avatar_id!=self.current_avatar_id() or wake_spec!=self.current_wake_spec():
                 await self.emit('wake_state',state='waiting',word=self.current_wake_word(),listening=True)
                 return
             question=wake_question(recognized.get('text',''),wake_spec)
-            self.seed_wake=dict(wake_asr_ms=round((time.monotonic()-check_at)*1000,2),
-                                wake_pcm_ms=len(pcm)/32, wake_pending_ms=len(self.wake_pending.data)/32)
             if question is None:
                 await self.emit('wake_state',state='waiting',word=wake_word,listening=True);return
             self.wake_detections+=1
@@ -1213,8 +1058,7 @@ class Session:
                 self.fay_task=self.background_task(self._play_cached_welcome(turn,self._welcome_phrase()))
             if question and self.gateway.settings.value.get('model')==SEED_MODEL:
                 await self.start()
-                self._seed_replayed=True
-                await self.provider.send('input_audio_buffer.append',audio=base64.b64encode(pcm).decode(),history=True)
+                await self.provider.send('input_audio_buffer.append',audio=base64.b64encode(pcm).decode())
             elif question:
                 await self.emit('user_text',text=question)
                 await self.text(question,from_wake=True,wake_check_at=check_at)
@@ -1311,9 +1155,6 @@ class Session:
                         error_code=str(err.get('code','')),session_id=self.id,mode='qwen_realtime',
                         model=self.gateway.settings.value.get('model',''),raw_error=err)
                     continue
-                if kind=='seed.asr_failed' and self.duplex_active():
-                    self.user_speaking=False
-                    continue
                 if kind=='input_audio_buffer.speech_started':
                     key=turn_manager.input_key(event)
                     if not key or key in self.inputs or self.is_playback_shielded():
@@ -1321,14 +1162,7 @@ class Session:
                     previous=self.turn
                     was_running=bool(previous and not previous.get('completed') and not previous.get('cancelled') and not previous.get('welcome_only'))
                     item_id,played_ms,spoken=self._record_interrupted_turn(previous)
-                    was_playing=self.playback_active
                     self.clear_local(allow_idle=True)
-                    if self.duplex_active():
-                        self.cancel_guard_until=0.
-                        self.idle.set()
-                        # A post-playback echo reference can outlive the reply.
-                        if event.get('overlap') and (was_playing or was_running):
-                            await self.emit('interrupted',source='native_asr')
                     self.user_speaking=True
                     self.last_playback_ended_at=0.0
                     self.wake_activity=time.monotonic()
@@ -1385,8 +1219,6 @@ class Session:
                         if not turn.get('welcome_only'):
                             self.dlog.update_turn(turn['id'],user_text=transcript)
                     parsed=parse_stop_command(transcript,self.current_wake_spec())
-                    if getattr(provider,'duplex',False) and transcript.strip(' ，。！!？?')=='等等':
-                        parsed=('stop_only','')
                     if parsed and parsed[0]=='stop_only':
                         await self.interrupt(source='voice')
                         continue
@@ -1409,9 +1241,9 @@ class Session:
                     if trace:trace.created(event,created_at)
                     # Qwen also creates a response for tool planning. Actual
                     # playback starts only in playback(status='start').
-                    if not self._live_qwen() and not self.duplex_active():
+                    if not self._live_qwen():
                         self.playback_active=True
-                    if not self._live_qwen() and not self.duplex_active() and not self.gateway.settings.value.get('barge_in_enabled',False):
+                    if not self._live_qwen() and not self.gateway.settings.value.get('barge_in_enabled',False):
                         try:await provider.send('input_audio_buffer.clear')
                         except Exception:pass
                     self.idle.clear();self.response=cand_id
@@ -1517,13 +1349,6 @@ class Session:
                                 raw,job['trim_ms'],job['lead_ms']=initial_pcm(raw,self.timing_mode!='base')
                                 # 240 ms yields 11 queued frames plus one retained for finish_audio.
                                 job['burst_head']=self.timing_mode=='fast' and len(raw)>=240*48
-                            elif (job['turn'].get('model')==SEED_MODEL and AVATARS==('xiaolin',)
-                                    and self.gateway.settings.value.get('lipsync_backend')=='wav2lip'):
-                                job['first_chunk_ms']=round(len(raw)/48,2)
-                                # Only advance unrendered idle pairs when a complete 12-frame
-                                # burst exists. Keep every sample and the original resampler.
-                                job['burst_head']=(os.getenv('XIAOLIN_SEED_BURST')=='1'
-                                    and self.timing_mode=='fast' and len(raw)>=260*48)
                             trace=job['turn'].get('trace')
                             if trace:
                                 trace.data['tool_used']=bool(job['turn'].get('loops'))
@@ -2211,7 +2036,7 @@ class Gateway:
                 session.dlog=self.validation_log
         await self.refresh_fay_state(max_age=5.0)
         aid=self.settings.value.get('avatar_id','xiaolin')
-        await session.emit('ready',kiosk=kiosk.ENABLED,session_id=session.id,seeduplex_available=seed_available(),validation=session.validation,mic_packet_ms=(20 if kiosk.PEIZONG else 20 if session.seed_live() and os.getenv('XIAOLIN_SEED_MIC_MS')=='20' else 20 if AVATARS==('xiaolin',) and self.settings.value.get('model')=='qwen-audio-3.1-realtime-flash' and os.getenv('XIAOLIN_MIC_MS')=='20' else MIC_BYTES//32),avatar_id=aid,avatars=public_avatar_catalog(self.settings.value['model']),
+        await session.emit('ready',kiosk=kiosk.ENABLED,session_id=session.id,seeduplex_available=seed_available(),validation=session.validation,mic_packet_ms=(20 if kiosk.PEIZONG else 20 if AVATARS==('xiaolin',) and self.settings.value.get('model')=='qwen-audio-3.1-realtime-flash' and os.getenv('XIAOLIN_MIC_MS')=='20' else MIC_BYTES//32),avatar_id=aid,avatars=public_avatar_catalog(self.settings.value['model']),
             model=self.settings.value['model'],voice=voice_for(aid,self.settings.value['model']),
             settings=self.settings.public(),fay=self.fay_summary(aid))
         try:
@@ -2223,10 +2048,6 @@ class Gateway:
                         data=json.loads(message.data);kind=data.get('type')
                         if kind=='media_metrics':
                             session.performance.observe(data.get('metrics'),session.turn,session.validation or session.acceptance,pc=session.pc)
-                        elif kind=='capture_settings':
-                            session.capture_aec=data.get('aec') is True
-                            if not session.capture_aec and session.duplex_active():
-                                await session.sleep_voice()
                         elif kind=='client_latency':
                             rid=data.get('response_id')
                             job=session.jobs.get(rid) if isinstance(rid,str) else None

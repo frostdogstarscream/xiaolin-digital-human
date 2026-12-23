@@ -49,57 +49,6 @@ async def recognize(pcm):
         tx.close()
 
 
-class SeedEndpoint:
-    """Observe only. Never withhold PCM, and never commit on a fixed silence alone."""
-    def __init__(self, provider, recognize):
-        self.provider, self.recognize = provider, recognize
-        self.seq = 0
-        self.task = None
-        self.reset()
-
-    def reset(self):
-        self.seq += 1
-        if self.task and not self.task.done():
-            self.task.cancel()
-        self.task = None
-        self.pcm = bytearray()
-        self.silent = self.active = 0
-        self.committed = False
-
-    def feed(self, block):
-        if self.committed:
-            return
-        if audioop.rms(block, 2) > 200:
-            self.seq += 1
-            self.silent = 0
-            self.active += len(block)
-        elif self.active:
-            self.silent += len(block)
-        else:
-            return
-        if len(self.pcm) >= 8*32000:
-            return
-        self.pcm.extend(block)
-        if (self.active>=320*32 and 200*32<=self.silent<300*32 and self.provider.item
-                and not self.provider.rid and not (self.task and not self.task.done())):
-            self.task=asyncio.create_task(self.check(self.seq,self.provider.item,bytes(self.pcm)))
-
-    async def check(self, seq, item, pcm):
-        try:
-            verdict=await asyncio.wait_for(self.recognize(pcm),.48)
-            p=self.provider
-            if (verdict!='complete' or seq!=self.seq or self.committed or not item or item!=p.item
-                    or p.rid or p.overlap is not None or len(p.buffer)>60*32
-                    or self.silent<400*32 or self.silent>700*32 or p.ignore_output):
-                return
-            self.committed=True
-            await p._send('input_audio_buffer.commit')
-            if p.clock:p.clock.marks['commit_at']=p.clock.now()
-        except Exception:
-            # The upstream session continues native detection.
-            return
-
-
 class AdaptiveEndpoint:
     """One per test session. The model owns the normal 600 ms boundary."""
     def __init__(self, lookup=recognize):
