@@ -210,6 +210,65 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
             await s.close()
             worker.join.assert_called_once()
 
+    async def test_only_closed_peer_releases_late_frames_and_retransmits_once(self):
+        s = session()
+        s.stop_listening = AsyncMock()
+        s.player = gw.XiaolinPlayer(NS())
+        s.p = NS(release_session_buffers=Mock())
+        senders = [NS(_RTCRtpSender__rtp_history={8: bytes(1190)}) for _ in range(2)]
+        pacer = NS(detach=Mock())
+        async def peer_end():
+            s.p.release_session_buffers.assert_not_called()
+            pacer.detach.assert_not_called()
+            self.assertTrue(all(t._RTCRtpSender__rtp_history for t in senders))
+            for track in (s.player.audio, s.player.video):
+                track._queue.put((None, None))
+            s.pc.connectionState = "closed"
+        s.pc = NS(getSenders=lambda: senders, video_pacer=pacer,
+                  connectionState="connected", close=AsyncMock(side_effect=peer_end))
+        await asyncio.gather(s.close(), s.close())
+        s.p.release_session_buffers.assert_called_once_with()
+        self.assertTrue(all(not t._RTCRtpSender__rtp_history for t in senders))
+        self.assertTrue(s.player.video._queue.empty() and s.player.audio._queue.empty())
+        pacer.detach.assert_called_once_with(s.pc)
+        self.assertFalse(s.lifetime.counts["media_release_errors"])
+
+    async def test_partial_close_does_not_release_media_in_use(self):
+        for failure, state in ((ConnectionError(), "closed"), (None, "disconnected"),
+                               (asyncio.CancelledError(), "closed")):
+            with self.subTest(failure=failure, state=state):
+                s = session()
+                s.stop_listening = AsyncMock()
+                s.p = NS(release_session_buffers=Mock())
+                s.pc = NS(connectionState=state, getSenders=Mock(return_value=[]),
+                          close=AsyncMock(side_effect=failure))
+                await s.close()
+                s.p.release_session_buffers.assert_not_called()
+                s.pc.getSenders.assert_not_called()
+                s.ws.close.assert_awaited_once()
+
+    async def test_worker_that_has_not_exited_keeps_its_render_buffers(self):
+        s = session()
+        s.stop_listening = AsyncMock()
+        s.player = gw.XiaolinPlayer(NS())
+        s.p = NS(release_session_buffers=Mock())
+        s.player._HumanPlayer__thread = Mock(is_alive=Mock(return_value=True))
+        await s.close()
+        self.assertEqual(s.lifetime.counts["render_join_timeouts"], 1)
+        s.p.release_session_buffers.assert_not_called()
+        s.ws.close.assert_awaited_once()
+
+    async def test_finished_cleanup_does_not_retain_dropped_session(self):
+        import weakref
+        s = session()
+        lifetime, owner = s.lifetime, weakref.ref(s)
+        await gw.Gateway.release_session(s.gateway, s)
+        self.assertIsNone(s.gateway.owner)
+        del s
+        await asyncio.sleep(0)
+        self.assertIsNone(owner())
+        self.assertIsNone(lifetime.session)
+
     async def test_probe_close_exception_cannot_leave_the_display_owned(self):
         s = session()
         s.performance = NS(close=Mock(side_effect=RuntimeError("observer")))

@@ -74,10 +74,28 @@ class VideoPacer:
         self.send, self.ssrc = send, ssrc.to_bytes(4, 'big')
         self.clock, self.sleep = clock, sleep
         self.enabled = enabled
+        self._hooks = []
         self.packet_count = 0
         self.last_seq = None
         self.timestamp = self.last_frame = None
         self.reset_stats()
+
+    def _hook(self, owner, name, value):
+        attrs = vars(owner)
+        self._hooks.append((owner, name, name in attrs, attrs.get(name), value))
+        setattr(owner, name, value)
+
+    def detach(self, pc):
+        """Undo just this probe's overrides, preserving any subsequent owner's hooks."""
+        for owner, name, existed, original, installed in reversed(self._hooks):
+            if vars(owner).get(name) is installed:
+                if existed:
+                    setattr(owner, name, original)
+                else:
+                    delattr(owner, name)
+        self._hooks.clear()
+        if getattr(pc, "video_pacer", None) is self:
+            del pc.video_pacer
 
     @classmethod
     def install(cls, pc, sender, *, enabled=True):
@@ -94,7 +112,7 @@ class VideoPacer:
             frame = await encode(codec)
             pacer.packet_count = len(frame.payloads) if frame else 0
             return frame
-        sender._next_encoded_frame = encode_and_count
+        pacer._hook(sender, "_next_encoded_frame", encode_and_count)
         history = getattr(sender, '_RTCRtpSender__rtp_history', None)
         retransmit = getattr(sender, '_retransmit', None)
         if isinstance(history, dict) and callable(retransmit):
@@ -107,8 +125,8 @@ class VideoPacer:
                 if pacer.last_seq is not None and 128 <= (pacer.last_seq-seq) % 65536 < 512:
                     pacer.late += 1
                 return await retransmit(seq)
-            sender._retransmit = observe_nack
-        transport._send_rtp = pacer
+            pacer._hook(sender, "_retransmit", observe_nack)
+        pacer._hook(transport, "_send_rtp", pacer)
         pc.video_pacer = pacer
 
     def reset_stats(self):

@@ -2,6 +2,7 @@
 import asyncio
 from collections import Counter
 import logging
+import weakref
 
 log = logging.getLogger("avatar.lifecycle")
 
@@ -46,12 +47,18 @@ class SessionLifetime:
     """Ensure that disconnects, failed negotiation and shutdown share one cleanup."""
 
     def __init__(self, session):
-        self.session = session
+        # Session owns this helper. Retain the owner strongly only while an
+        # operation is in progress, including a cancelled caller's cleanup.
+        self._session = weakref.ref(session)
         self.watch = MediaWatch(session.created_at)
         self.closing = self.negotiating = None
         self.retiring = set()
         self.late = set()
         self.counts = getattr(session.gateway, "lifecycle_counts", Counter())
+
+    @property
+    def session(self):
+        return self._session()
 
     def background(self, coroutine):
         tasks = self.session.background
@@ -77,7 +84,7 @@ class SessionLifetime:
     async def close(self, code, clear_queue):
         if self.closing is None:
             self.session.closed = True
-            self.closing = asyncio.create_task(self._cleanup(code, clear_queue))
+            self.closing = asyncio.create_task(self._cleanup(self.session, code, clear_queue))
         await asyncio.shield(self.closing)
 
     def _late_result(self, task):
@@ -96,6 +103,7 @@ class SessionLifetime:
                 return
             if not task.cancelled():
                 task.result()
+                return True
         except Exception as exc:
             self.counts[stage + "_errors"] += 1
             log.warning("Session cleanup %s failed (%s)", stage, type(exc).__name__)
@@ -154,8 +162,7 @@ class SessionLifetime:
         if reader or provider:
             await asyncio.shield(self._retire(reader, provider))
 
-    async def _cleanup(self, code, clear_queue):
-        s = self.session
+    async def _cleanup(self, s, code, clear_queue):
         if getattr(s, "performance", None):
             try:
                 s.performance.close()
@@ -179,13 +186,36 @@ class SessionLifetime:
             _, pending = await asyncio.wait(tasks, timeout=2)
             if pending:
                 self.counts["background_timeouts"] += len(pending)
-        if s.player:
-            await self._step("player_stop", lambda: self._stop_player(clear_queue), 9)
-        if s.pc:
-            await self._step("peer_close", s.pc.close, 5)
+        stopped = not s.player or await self._step("player_stop", lambda: self._stop_player(clear_queue), 9)
+        closed = not s.pc or await self._step("peer_close", s.pc.close, 5)
+        # Once the sender has stopped and the render thread has exited, no
+        # producer can refill the queues or touch the per-session caches.
+        if stopped and closed and (not s.pc or getattr(s.pc, "connectionState", None) == "closed"):
+            await self._step("media_release", lambda: self._release_media(s, clear_queue), 1)
         if not s.ws.closed:
             await self._step("socket_close", lambda: s.ws.close(code=code), 3)
         self.counts["closed"] += 1
+
+    @staticmethod
+    async def _release_media(s, clear_queue):
+        if s.pc:
+            pacer = getattr(s.pc, "video_pacer", None)
+            if pacer:
+                pacer.detach(s.pc)
+            # aiortc 1.14 keeps retransmit payloads after stop. Only discard
+            # this peer's copies after close has returned, never on reconnect.
+            for sender in getattr(s.pc, "getSenders", tuple)():
+                history = getattr(sender, "_RTCRtpSender__rtp_history", None)
+                if isinstance(history, dict):
+                    history.clear()
+        if s.player:
+            thread = getattr(s.player, "_HumanPlayer__thread", None)
+            if thread and thread.is_alive():
+                return
+            for track in (s.player.audio, s.player.video):
+                clear_queue(track._queue)
+        if callable(release := getattr(s.p, "release_session_buffers", None)):
+            release()
 
     async def _stop_player(self, clear_queue):
         player = self.session.player

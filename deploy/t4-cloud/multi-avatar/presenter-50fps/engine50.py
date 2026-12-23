@@ -382,6 +382,7 @@ class Presenter(previous.Presenter):
 
         self._apply_bundle_locked(bundle)
 
+        self._instruments = []
         def instrument(target, name, label):
             original = getattr(target, name)
             def measured(*args, **kwargs):
@@ -394,6 +395,7 @@ class Presenter(previous.Presenter):
                     elapsed=round((time.perf_counter()-began)*1000,2)
                     self.stats[label+"_max_ms"]=max(elapsed,self.stats.get(label+"_max_ms",0))
             setattr(target, name, measured)
+            self._instruments.append((target, name, measured))
 
         for target, name, label in [
             (self.asr, "run_step", "mel"),
@@ -402,6 +404,24 @@ class Presenter(previous.Presenter):
             (self.output, "push_video_frame", "push"),
         ]:
             instrument(target, name, label)
+
+    def release_session_buffers(self):
+        # Called once the worker and RTC senders are stopped. Never close or
+        # resize a shared frame mapping, a model, or the bundle itself.
+        for target, name, wrapper in self._instruments:
+            if vars(target).get(name) is wrapper:
+                delattr(target, name)
+        self._instruments.clear()
+        self.pending_audio.clear()
+        self._alpha_cache.clear()
+        self._pending_bundle = self._ema_pred = None
+        self.transitions = self.idle_scheduler = None
+        self.output._player = None
+        for component in (self.asr, self.output, getattr(self, "tts", None)):
+            if getattr(component, "parent", None) is self:
+                component.parent = None
+        for q in (self.asr.queue, self.asr.output_queue, self.asr.feat_queue):
+            base.clear_queue(q)
 
     def _apply_bundle_locked(self, bundle: AvatarBundle):
         self.assets = bundle

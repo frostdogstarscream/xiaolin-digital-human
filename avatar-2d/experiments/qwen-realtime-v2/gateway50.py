@@ -1,6 +1,7 @@
 """Dual-engine 50fps multi-avatar realtime gateway: Mode A (Qwen Realtime) <-> Mode B (Fay/Cognitive) with zero-drop WebRTC avatar switching."""
 import asyncio,audioop,base64,hashlib,importlib,json,logging,os,re,signal,sys,time,uuid
 from pathlib import Path
+import weakref
 import numpy as np
 from aiohttp import web,WSMsgType
 from provider import QwenConnection,ProviderError,MODEL,VOICE,voice_for,SEED_MODEL
@@ -383,9 +384,11 @@ class Session:
             if self.closed or self.pc or self.gateway.owner is not self:
                 raise web.HTTPConflict(text="Session inactive or already connected")
             try:
+                owner = weakref.ref(self)
                 def callback(event):
-                    if not self.closed:
-                        self.gateway.loop.call_soon_threadsafe(self._schedule_playback,event)
+                    current = owner()
+                    if current is not None and not current.closed:
+                        current.gateway.loop.call_soon_threadsafe(current._schedule_playback,event)
                 aid=self.current_avatar_id()
                 try:
                     opt=self.gateway.engine.options(self.id,avatar_id=aid)

@@ -58,6 +58,38 @@ class PacingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(one._send_rtp,pc.video_pacer)
         self.assertIsInstance(two._send_rtp,Mock)
 
+    async def test_detach_restores_inherited_and_explicit_methods(self):
+        class Sender:
+            _ssrc = 10
+            async def _next_encoded_frame(self, codec):
+                return codec
+        pc, sender = Obj(), Sender()
+        original, retry = AsyncMock(), AsyncMock()
+        sender.transport = Obj(_send_rtp=original)
+        sender._RTCRtpSender__rtp_history = {}
+        sender._retransmit = retry
+        VideoPacer.install(pc, sender)
+        pacer = pc.video_pacer
+        pacer.detach(pc)
+        pacer.detach(pc)
+        self.assertNotIn("_next_encoded_frame", vars(sender))
+        self.assertEqual(await sender._next_encoded_frame("test"), "test")
+        self.assertIs(sender._retransmit, retry)
+        self.assertIs(sender.transport._send_rtp, original)
+        self.assertFalse(hasattr(pc, "video_pacer"))
+        self.assertFalse(pacer._hooks)
+
+    async def test_detach_never_overrides_replacement(self):
+        pc = Obj()
+        sender = Obj(transport=Obj(_send_rtp=AsyncMock()), _ssrc=44, _next_encoded_frame=AsyncMock())
+        VideoPacer.install(pc, sender)
+        old = pc.video_pacer
+        pc.video_pacer = replacement = Mock()
+        sender.transport._send_rtp = forward = AsyncMock()
+        old.detach(pc)
+        self.assertIs(pc.video_pacer, replacement)
+        self.assertIs(sender.transport._send_rtp, forward)
+
     async def test_observe_actual_history_hits_wraparound_and_preserve_retransmit(self):
         pc=Obj()
         frame=Obj(payloads=[b'a']*100)

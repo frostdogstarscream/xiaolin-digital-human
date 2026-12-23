@@ -39,6 +39,39 @@ def asr(right):
     return state
 
 
+class SessionBuffers(unittest.TestCase):
+    def test_release_detaches_only_its_own_objects_and_preserves_shared_assets(self):
+        path = Path(__file__).parent / 'presenter-50fps' / 'engine50.py'
+        tree = ast.parse(path.read_text(encoding='utf8'))
+        cls = next(c for c in tree.body if isinstance(c, ast.ClassDef) and c.name == 'Presenter')
+        tree.body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'release_session_buffers']
+        scope = dict(base=SimpleNamespace(clear_queue=lambda q: q.clear()))
+        exec(compile(tree, str(path), 'exec'), scope)
+        shared = SimpleNamespace(model=object(), frames=[1, 2], compose_alpha_256=object())
+        active = object()
+        owner = SimpleNamespace(assets=shared, model=shared.model, _alpha_cache={7: object()},
+                                pending_audio=[1], transitions=object(), idle_scheduler=object(),
+                                _pending_bundle=shared, _ema_pred=object())
+        owner.asr = SimpleNamespace(queue=[1], output_queue=[2], feat_queue=[3], parent=owner)
+        owner.output = SimpleNamespace(_player=object(), parent=owner)
+        owner.tts = SimpleNamespace(parent=active)
+        owner._infer = wrapper = object()
+        owner.output.push_video_frame = replacement = object()
+        owner._instruments = [(owner, "_infer", wrapper), (owner.output, "push_video_frame", object())]
+        for _ in range(2):
+            scope["release_session_buffers"](owner)
+        self.assertIs(owner.assets, shared)
+        self.assertIs(owner.model, shared.model)
+        self.assertEqual(shared.frames, [1, 2])
+        self.assertIs(owner.tts.parent, active)
+        self.assertIs(owner.output.push_video_frame, replacement)
+        self.assertFalse(hasattr(owner, "_infer"))
+        self.assertIsNone(owner.asr.parent)
+        self.assertIsNone(owner.output._player)
+        self.assertFalse(owner._instruments or owner.pending_audio or owner._alpha_cache)
+        self.assertFalse(owner.asr.queue or owner.asr.output_queue or owner.asr.feat_queue)
+
+
 class PacketAlignment(unittest.TestCase):
     def test_missing_future_audio_can_arrive_one_batch_late(self):
         step=load_function('engine50.py','step_audio_packets50')
