@@ -1,6 +1,10 @@
 # 双数字人 50 FPS 发布说明
 
-适用于 `:6444` 的小霖单人版和双人版。2026 年 12 月 22 日由[第一阶段单人版](xiaolin-phase1-release.md)继续升级至[小霖双实时模型版](xiaolin-model-comparison-20261222.md)，默认千问 Audio 3.1 Flash。远端旧脚本存在同名删除风险，禁止混用。旧版交接文档中的固定端口、容器名和回滚路径不能用于新版本。
+## 先识别当前角色和发布类型
+
+2026 年 12 月 23 日核对时，`:6444` 使用范晓晴 D 版、豆包 Seeduplex 3.0 和示例馆独立知识库。发布标识是 `1e0b9ee8e5b2`。本文后面的历史小霖与双人版命令会改变角色、模型和路由。操作前应按当前健康信息、容器挂载和激活记录核验目标。范晓晴专用展台请先读[基线、稳定性验证与回退说明](../../../docs/peizong-stability-20261223.md)。
+
+2026 年 12 月 22 日的小霖单人版由[第一阶段单人版](xiaolin-phase1-release.md)继续升级至[小霖双实时模型版](xiaolin-model-comparison-20261222.md)，默认千问 Audio 3.1 Flash。远端旧脚本存在同名删除风险，禁止混用。旧版交接文档中的固定端口、容器名和回滚路径不能用于新版本。
 
 ## 响应速度与断句验证
 
@@ -14,7 +18,7 @@
 
 - 原始本地快照为 `099c140`。与现场核对的 10 个源文件、5 个脚本和 1 份知识库原版位于 `c62e1b7`。这两个提交用于追溯，部署请用包含后续修复的版本。
 - 主入口为 `avatar-2d/experiments/qwen-realtime-v2/gateway50.py`。保留原 `gateway.py`。新引擎和渲染循环在本目录的 `presenter-50fps/` 内成对维护，旧预览的同名文件仍使用原来的函数签名。
-- `build_package.py` 从当前工作树按文件清单打包。双人包含 14 个应用文件、6 个脚本、1 份知识库及 `SHA256SUMS`。不依赖会话暂存目录，不携带运行时配置、密钥、模型、素材缓存、对话库或本地备份。
+- `build_package.py` 从当前工作树按文件清单打包。打包和落盘共用 `runtime_layout.py` 的应用文件清单。默认包还包含发布脚本、示例馆知识文档和问答表，文件数量与摘要以当次 `SHA256SUMS` 为准。不依赖会话暂存目录，不携带运行时配置、密钥、模型、素材缓存、对话库或本地备份。
 
 仓库根目录运行以下本地检查。打包目标必须是新目录。
 
@@ -32,9 +36,20 @@ fay-ue4/.venv-fay/Scripts/python.exe -B avatar-2d/tests/check_automatic_gestures
 
 模拟测试使用临时目录和假的 Docker、端口、Nginx 及健康响应。它不覆盖真实 GPU 余量、Linux 挂载和文件锁、浏览器连接、语音效果或公网证书。
 
+## 范晓晴 D 版源码核对
+
+在仓库根目录执行以下命令。输出目录必须是新目录。
+
+```powershell
+python -B deploy/t4-cloud/multi-avatar/verify_peizong_baseline.py
+python -B deploy/t4-cloud/multi-avatar/build_package.py --peizong-d output/peizong-d-review
+```
+
+第一条命令按基线提交核验当时的运行文件。第二条命令按当前工作树生成 D 版目录结构和 `SHA256SUMS`，包含展台运行源码与独立示例馆问答资料，不包含镜像、素材、模型权重、运行配置、访客记录和激活脚本。请在独立候选环境核对源码、运行配置和挂载，不要覆盖当前服务的目录或在 D 版上执行下方旧版切流命令。
+
 ## 小霖单人版
 
-本地用 `python -B deploy/t4-cloud/multi-avatar/build_package.py --xiaolin-only output/xiaolin-payload` 生成 19 个文件和校验清单，省去范总知识库和导入脚本。将包内文件上传到服务器新的独立目录，保留双人版目录。按下文第 1 步检查并备份，在新目录内执行校验和准备，替换双人版的第 2 步和第 3 步开头。
+本地用 `python -B deploy/t4-cloud/multi-avatar/build_package.py --xiaolin-only output/xiaolin-payload` 生成单人版文件和校验清单，具体文件以本次输出的 `SHA256SUMS` 为准，省去范总知识库和导入脚本。将包内文件上传到服务器新的独立目录，保留双人版目录。按下文第 1 步检查并备份，在新目录内执行校验和准备，替换双人版的第 2 步和第 3 步开头。
 
 启用豆包时，单人候选只读挂载部署目录中权限为 0600 的 `secrets/seeduplex.key`。启动脚本核对对应的 `seeduplex.verified` 与当前密钥文件的摘要，鉴权通过的密钥才可启用。更换密钥后需重新验证并重建候选。前端收到网关的 `ready` 消息后才会启用选项。切换模型会结束原对话，唤醒后开始下一轮，视频保持连接。
 
