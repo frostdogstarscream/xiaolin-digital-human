@@ -209,3 +209,105 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
             worker.is_alive.return_value = False
             await s.close()
             worker.join.assert_called_once()
+
+    async def test_probe_close_exception_cannot_leave_the_display_owned(self):
+        s = session()
+        s.performance = NS(close=Mock(side_effect=RuntimeError("observer")))
+        s.pc = NS(close=AsyncMock())
+        await gw.Gateway.release_session(s.gateway, s)
+        self.assertIsNone(s.gateway.owner)
+        s.pc.close.assert_awaited_once()
+        s.ws.close.assert_awaited_once()
+        self.assertEqual(s.lifetime.counts['observer_close_errors'], 1)
+
+    async def test_cancelled_sleep_still_closes_detached_connection(self):
+        s = session()
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def read():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                entered.set()
+                await release.wait()
+        provider = s.provider = NS(close=AsyncMock())
+        s.reader = asyncio.create_task(read())
+        await asyncio.sleep(0)
+        sleep = asyncio.create_task(s.stop_provider())
+        await asyncio.wait_for(entered.wait(), .5)
+        self.assertIsNone(s.provider)
+        sleep.cancel()
+        release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await sleep
+        await asyncio.wait_for(s.close(), 1.)
+        provider.close.assert_awaited_once()
+        self.assertTrue(s.closed)
+
+    async def test_old_provider_close_cannot_disconnect_next_connection(self):
+        s = session()
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def close_old():
+            entered.set()
+            await release.wait()
+        s.provider = NS(close=close_old)
+        sleep = asyncio.create_task(s.stop_provider())
+        await asyncio.wait_for(entered.wait(), .5)
+        active = s.provider = NS(close=AsyncMock())
+        release.set()
+        await sleep
+        self.assertIs(s.provider, active)
+        active.close.assert_not_awaited()
+        s.ws.send_json.assert_not_awaited()
+        await s.close()
+        active.close.assert_awaited_once()
+
+    async def test_hung_operation_cannot_hold_up_next_resource(self):
+        s = session()
+        finishing, release = asyncio.Event(), asyncio.Event()
+        async def slow():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                finishing.set()
+                await release.wait()
+        task = asyncio.create_task(s.lifetime._step("fake", slow, .02))
+        try:
+            await asyncio.wait_for(finishing.wait(), .4)
+            await asyncio.sleep(.02)
+            self.assertTrue(task.done())
+            self.assertEqual(s.lifetime.counts['fake_timeouts'], 1)
+        finally:
+            release.set()
+            await asyncio.wait_for(task, .4)
+
+    async def test_manual_stop_after_long_answer_starts_a_full_listening_window(self):
+        s = session()
+        s.awake = s.wake_listening = s.playback_active = True
+        s.turn = dict(id='long',source='voice')
+        s.response = 'long-reply'
+        s.jobs['long-reply'] = dict(id=s.response,turn=s.turn,text='测试',audio_bytes=3800000)
+        s.p = NS(asr=NS(queue=asyncio.Queue()),motion=None,flush_talk=Mock())
+        s.gateway.settings.value['idle_timeout_seconds'] = 30
+        s.sleep_voice = AsyncMock()
+        s.wake_activity = gw.time.monotonic() - 60.
+        await s.interrupt(source='manual')
+        await gw.Gateway.monitor_session(s.gateway, s, None)
+        s.sleep_voice.assert_not_awaited()
+        self.assertLess(gw.time.monotonic() - s.wake_activity, 1.)
+        s.wake_activity -= 29.
+        await gw.Gateway.monitor_session(s.gateway, s, None)
+        s.sleep_voice.assert_not_awaited()
+        s.wake_activity -= 2.
+        await gw.Gateway.monitor_session(s.gateway, s, None)
+        s.sleep_voice.assert_awaited_once()
+        await s.close()
+
+    async def test_model_done_with_an_empty_inference_queue_is_not_finished_playback(self):
+        s = session()
+        s.awake = s.wake_listening = s.playback_active = True
+        s.p = NS(asr=NS(queue=asyncio.Queue()),motion=None,flush_talk=Mock())
+        s.wake_activity = gw.time.monotonic() - 60.
+        s.sleep_voice = AsyncMock()
+        await gw.Gateway.monitor_session(s.gateway, s, None)
+        s.sleep_voice.assert_not_awaited()
+        await s.close()

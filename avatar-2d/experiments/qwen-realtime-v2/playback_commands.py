@@ -111,7 +111,6 @@ class PlaybackCommands:
             return
         if not probe.current(session) or self.probe is not probe:
             return
-        session.wake_activity = time.monotonic()
         counts = session.lifetime.counts
         counts['quiet_stops' if quiet else 'voice_stops'] += 1
         probe.interrupting = True

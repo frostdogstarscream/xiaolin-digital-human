@@ -747,6 +747,10 @@ class Session:
         item_id,played_ms,spoken=self._record_interrupted_turn(previous)
         had_active=bool(self.provider and not self.idle.is_set() and self.response is not None and not (previous and previous.get('welcome_only')))
         fay_running=bool(self.fay_task and not self.fay_task.done())
+        # A long reply can outlast the idle interval. Give a visitor who
+        # interrupted it the same listening window as after normal playback.
+        if source in ('manual','voice') and self.awake:
+            self.wake_activity=time.monotonic()
         if source=='manual':
             self.wake_pending.clear()
             self.commands.probe=None
@@ -1592,16 +1596,7 @@ class Session:
             if self.current_avatar_id()=='xiaolin':
                 await interrupt_fay(self.gateway.http)
         self.fay_voice.reset()
-        reader,self.reader=self.reader,None
-        provider,self.provider=self.provider,None
-        if reader and reader is not asyncio.current_task():
-            reader.cancel()
-            await asyncio.gather(reader,return_exceptions=True)
-        if provider:
-            try:
-                await provider.close()
-            except Exception:
-                self.lifetime.counts['provider_close_errors']+=1
+        await self.lifetime.retire_provider()
         if self.provider is None:
             await self.emit('provider_stopped',listening=self.wake_listening)
     async def close(self,code=1000):
@@ -1861,7 +1856,9 @@ class Gateway:
                 return previous
             value=(session.id,session.p.motion or 'idle')
             if value!=previous:await session.emit('gesture_state',gesture=value[1]);previous=value
-            if session.wake_listening and session.awake and not session.user_speaking and session.idle.is_set() and not session.p.asr.queue.qsize() and not session.p.motion:
+            if (session.wake_listening and session.awake and not session.user_speaking
+                    and not session.playback_active and session.idle.is_set()
+                    and not session.p.asr.queue.qsize() and not session.p.motion):
                 idle_limit=self.settings.value.get('idle_timeout_seconds',TIMEOUT_SECONDS)
                 if idle_limit>0 and time.monotonic()-session.wake_activity>=idle_limit:
                     await session.sleep_voice()

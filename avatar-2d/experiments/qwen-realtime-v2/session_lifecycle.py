@@ -49,6 +49,8 @@ class SessionLifetime:
         self.session = session
         self.watch = MediaWatch(session.created_at)
         self.closing = self.negotiating = None
+        self.retiring = set()
+        self.late = set()
         self.counts = getattr(session.gateway, "lifecycle_counts", Counter())
 
     def background(self, coroutine):
@@ -78,32 +80,69 @@ class SessionLifetime:
             self.closing = asyncio.create_task(self._cleanup(code, clear_queue))
         await asyncio.shield(self.closing)
 
+    def _late_result(self, task):
+        self.late.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            self.counts["late_close_errors"] += 1
+
     async def _step(self, stage, operation, timeout):
+        """Do not let cancellation-resistant library cleanup block other resources."""
+        task = None
         try:
-            await asyncio.wait_for(operation(), timeout)
-        except asyncio.CancelledError:
-            if asyncio.current_task().cancelling():
-                raise
+            task = asyncio.ensure_future(operation())
+            done, _ = await asyncio.wait([task], timeout=timeout)
+            if not done:
+                self.counts[stage + "_timeouts"] += 1
+                return
+            if not task.cancelled():
+                task.result()
         except Exception as exc:
             self.counts[stage + "_errors"] += 1
             log.warning("Session cleanup %s failed (%s)", stage, type(exc).__name__)
+        finally:
+            if task is not None and not task.done():
+                self.late.add(task)
+                task.add_done_callback(self._late_result)
+                task.cancel()
+
+    async def _finish_provider(self, reader, provider):
+        if reader:
+            reader.cancel()
+            await self._step("reader_close", lambda: reader, 1)
+        if provider and hasattr(provider, "close"):
+            await self._step("provider_close", provider.close, 6)
+
+    async def retire_provider(self):
+        """Detach atomically. An interrupted sleep must still finish closing its own socket."""
+        s = self.session
+        reader, s.reader = s.reader, None
+        provider, s.provider = s.provider, None
+        if reader is asyncio.current_task():
+            reader = None
+        if reader or provider:
+            task = asyncio.create_task(self._finish_provider(reader, provider))
+            self.retiring.add(task)
+            task.add_done_callback(self.retiring.discard)
+            await asyncio.shield(task)
 
     async def _cleanup(self, code, clear_queue):
         s = self.session
         if getattr(s, "performance", None):
-            s.performance.close()
+            try:
+                s.performance.close()
+            except Exception as exc:
+                self.counts["observer_close_errors"] += 1
+                log.warning("Monitor cleanup failed (%s)", type(exc).__name__)
         if self.negotiating is not None:
-            self.negotiating.cancel()
-            await asyncio.gather(self.negotiating, return_exceptions=True)
-        # Release in independent steps. A failed model close must not strand
-        # the peer, its TURN allocation, the rendering thread or the socket.
+            handshake = self.negotiating
+            handshake.cancel()
+            await self._step("negotiation_close", lambda: handshake, 1)
+        # A timed-out sleep may have already detached its connection. Wait for
+        # that owner as well, without closing a different socket twice.
         await self._step("stop_listening", s.stop_listening, 5)
-        if s.reader and not s.reader.done():
-            s.reader.cancel()
-            await asyncio.gather(s.reader, return_exceptions=True)
-        if s.provider:
-            await self._step("provider_close", s.provider.close, 3)
-            s.provider = None
+        await self.retire_provider()
+        if self.retiring:
+            await asyncio.wait(tuple(self.retiring), timeout=7.5)
         tasks = [t for t in s.background if not t.done()]
         if tasks:
             for task in tasks:
