@@ -14,6 +14,8 @@ from log_writer import DialogueWriter
 from performance_monitor import PerformanceMonitor
 from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, SeedEndpoint, classify, classify_short
 import turn_manager
+from collections import Counter
+from session_lifecycle import SessionLifetime
 import kiosk_policy as kiosk
 from human_turn_helpers import (
     FILLER_PHRASES,build_interrupted_hint,has_leaked_tool_tag,is_continue_request,
@@ -204,6 +206,25 @@ def render_timing(job,event):
 
 
 class XiaolinPlayer(HumanPlayer):
+    def get_buffer_size(self):
+        if kiosk.PEIZONG:
+            # Both tracks carry exactly one 20 ms unit per rendered frame.
+            # A stalled audio consumer must not block the producer in put().
+            return max(self.audio._queue.qsize(), self.video._queue.qsize())
+        return super().get_buffer_size()
+
+    def _stop(self, track):
+        # The pinned player's synchronous join would otherwise run inside
+        # aiortc on the event loop. SessionLifetime joins off the loop.
+        thread = getattr(self, '_HumanPlayer__thread', None)
+        if kiosk.PEIZONG and thread and thread.is_alive():
+            started = self._HumanPlayer__started
+            started.discard(track)
+            if not started:
+                self._HumanPlayer__thread_quit.set()
+            return
+        super()._stop(track)
+
     def notify(self,eventpoint):
         if eventpoint and eventpoint.get('status')=='start':
             eventpoint['_track_at']=time.monotonic()
@@ -232,10 +253,11 @@ class Session:
         self.user=user;self.turn=None;self.epoch=0;self.actions=ActionController();self.background=set();self.inputs={}
         self.wake_buffer=WakeBuffer(cfg.get('wake_silence_ms',900),cfg.get('vad_threshold',0.65),cfg.get('listen_db_threshold',-40));self.wake_listening=False;self.awake=False;self.wake_epoch=0;self.wake_task=None;self.wake_activity=0.
         self.stop_cmd_buffer=WakeBuffer(420,cfg.get('vad_threshold',0.65),cfg.get('listen_db_threshold',-40));self.stop_cmd_task=None
-        self.close_lock=asyncio.Lock();self.wake_pending=PcmTail(5000);self.collecting_wake=False
+        self.wake_pending=PcmTail(5000);self.collecting_wake=False
         self.model_connects=0;self.wake_checks=0;self.wake_detections=0
         self.fay_voice=FayVoiceBuffer(cfg.get('vad_silence_ms',DEFAULT_VAD_MS),cfg.get('vad_threshold',0.65),cfg.get('listen_db_threshold',-40));self.fay_task=None;self.fay_active=False;self.fay_item_id=None
         self.direct_tools_ok=True;self.created_at=time.monotonic()
+        self.lifetime=SessionLifetime(self)
         self.playback_active=False;self.last_playback_ended_at=0.0
         self.has_greeted=False;self._last_instruction_sig=None
         self.last_interrupted=None;self.last_assistant_reply='';self.cancel_guard_until=0.0;self._last_nod_at=0.0;self._filler_idx=0
@@ -373,7 +395,7 @@ class Session:
     def _instruction_signature(self,payload):
         return hashlib.sha256(json.dumps(payload,ensure_ascii=False,sort_keys=True).encode('utf-8')).hexdigest()
     def background_task(self,coroutine):
-        task=asyncio.create_task(coroutine);self.background.add(task);task.add_done_callback(self.background.discard);return task
+        return self.lifetime.background(coroutine)
     def start_trace(self,turn,at,event=None):
         if turn.get('trace') or not hasattr(self.gateway.settings,'directory'):return
         turn['trace']=ReplyTrace(self.gateway.settings.directory,turn,self.gateway.settings.value['model'],
@@ -424,29 +446,55 @@ class Session:
             await self.ws.send_json(dict(type=kind,**values))
         except (ConnectionResetError, aiohttp.ClientConnectionError):
             # The peer can close after the check while the final event is being sent.
-            # Leave cleanup to socket()'s finally block (it owns the close lock).
+            # The socket and the monitor share a single cleanup task.
             return
+    def _schedule_playback(self,event):
+        if not self.closed:
+            self.background_task(self.playback(event))
     async def offer(self,data):
+        if (not isinstance(data,dict) or data.get("type","offer")!="offer"
+                or not isinstance(data.get("sdp"),str) or not data["sdp"].strip()):
+            raise web.HTTPBadRequest(text="Invalid media offer")
         async with self.lock:
-            if self.pc:raise web.HTTPConflict(text='Already connected')
-            def callback(event):
-                asyncio.run_coroutine_threadsafe(self.playback(event),self.gateway.loop)
-            aid=self.current_avatar_id()
+            if self.closed or self.pc or self.gateway.owner is not self:
+                raise web.HTTPConflict(text="Session inactive or already connected")
             try:
-                opt=self.gateway.engine.options(self.id,avatar_id=aid)
-            except TypeError:
-                opt=self.gateway.engine.options(self.id)
-            if self.validation:
-                opt.check_alignment=True
-                if Path('/formal/.validating').read_bytes()==b'control':
-                    opt.r=10
-            self.p=self.gateway.engine.Presenter(opt,self.gateway.assets,callback)
-            player=XiaolinPlayer if (kiosk.PEIZONG or AVATARS==('xiaolin',)) and self.gateway.settings.value['lipsync_backend']=='wav2lip' else HumanPlayer
-            self.player=player(self.p);self.pc=rtc_manager.RTCPeerConnection()
-            data,_=prepare_local_offer(data)
-            await negotiate_media(self.pc,self.player,data['sdp'])
-            self.video_codec=selected_video_codec(self.pc.localDescription.sdp)
-            return dict(type='answer',sdp=self.pc.localDescription.sdp)
+                def callback(event):
+                    if not self.closed:
+                        self.gateway.loop.call_soon_threadsafe(self._schedule_playback,event)
+                aid=self.current_avatar_id()
+                try:
+                    opt=self.gateway.engine.options(self.id,avatar_id=aid)
+                except TypeError:
+                    opt=self.gateway.engine.options(self.id)
+                if self.validation:
+                    opt.check_alignment=True
+                    if Path('/formal/.validating').read_bytes()==b'control':
+                        opt.r=10
+                self.p=self.gateway.engine.Presenter(opt,self.gateway.assets,callback)
+                player=XiaolinPlayer if (kiosk.PEIZONG or AVATARS==('xiaolin',)) and self.gateway.settings.value['lipsync_backend']=='wav2lip' else HumanPlayer
+                self.player=player(self.p);self.pc=rtc_manager.RTCPeerConnection()
+                data,_=prepare_local_offer(data)
+                await self.lifetime.negotiate(negotiate_media(self.pc,self.player,data['sdp']))
+                if self.closed or self.gateway.owner is not self:
+                    raise web.HTTPConflict(text="Session expired")
+                self.video_codec=selected_video_codec(self.pc.localDescription.sdp)
+                return dict(type='answer',sdp=self.pc.localDescription.sdp)
+            except asyncio.CancelledError:
+                if self.closed:
+                    raise web.HTTPConflict(text="Session closed") from None
+                await self.close()
+                raise
+            except Exception as exc:
+                self.lifetime.counts["offer_errors"]+=1
+                await self.close()
+                if isinstance(exc,web.HTTPException):
+                    raise
+                if isinstance(exc,asyncio.TimeoutError):
+                    raise web.HTTPGatewayTimeout(text="Media negotiation timed out") from None
+                if isinstance(exc,(ValueError,KeyError,IndexError)):
+                    raise web.HTTPBadRequest(text="Invalid media offer") from None
+                raise
     def playback_timing(self,job):
         turn=job['turn']
         timing=dict(avatar_id=turn['avatar_id'],source='welcome' if turn.get('welcome_only') else turn['source'],
@@ -484,6 +532,7 @@ class Session:
         return timing
 
     async def playback(self,event):
+        if self.closed:return
         job=self.jobs.get(event.get('id'))
         if not job or job.get('cancelled') or event.get('generation')!=self.p.generation:return
         if event.get('motion_start') and self.actions.started(event):
@@ -790,7 +839,8 @@ class Session:
             self.fay_task.cancel()
             await asyncio.gather(self.fay_task,return_exceptions=True)
             self.fay_task=None
-        self.gateway.fay_runner.active_turn_id=None
+        if self.gateway.fay_runner:
+            self.gateway.fay_runner.active_turn_id=None
         if source=='new_input':
             await self._finish_interrupt_upstream(previous,self.provider,had_active,item_id,played_ms)
             await self.emit('interrupted')
@@ -1616,7 +1666,8 @@ class Session:
             self.dlog.update_turn(turn_id,status=reason,detail=dict(interrupted_reason='会话停止或休眠'))
         if self.fay_task and not self.fay_task.done():
             self.fay_task.cancel();await asyncio.gather(self.fay_task,return_exceptions=True);self.fay_task=None
-        self.gateway.fay_runner.active_turn_id=None
+        if self.gateway.fay_runner:
+            self.gateway.fay_runner.active_turn_id=None
         if self.fay_active:
             self.fay_active=False
             if self.current_avatar_id()=='xiaolin':
@@ -1627,23 +1678,14 @@ class Session:
         if self.provider:await self.provider.close();self.provider=None
         await self.emit('provider_stopped',listening=self.wake_listening)
     async def close(self,code=1000):
-        async with self.close_lock:
-            if self.closed:return
-            self.closed=True;await self.stop_listening()
-            if self.player:
-                event=getattr(self.player,'_HumanPlayer__thread_quit',None)
-                if event:event.set()
-                engine.base.clear_queue(self.player.audio._queue);engine.base.clear_queue(self.player.video._queue)
-                thread=getattr(self.player,'_HumanPlayer__thread',None)
-                if thread:await asyncio.to_thread(thread.join,8)
-            if self.pc:await self.pc.close()
-            if not self.ws.closed:await self.ws.close(code=code)
-            if self.background:await asyncio.gather(*list(self.background),return_exceptions=True)
+        await self.lifetime.close(code,engine.base.clear_queue)
+
 
 class Gateway:
     def __init__(self,*,knowledge_backends=None,identity_resolver=None):
         self.knowledge_backends=knowledge_backends
         self.identity_resolver=identity_resolver
+        self.lifecycle_counts=Counter()
         self.engine=engine;self.settings_lock=asyncio.Lock();self.assets=None;self.owner=None;self.loop=None
         self.settings=Settings(default_vad_ms=DEFAULT_VAD_MS);self.dlog=DialogueWriter(self.settings.directory);self.validation_log=None;self.http=None;self.router=None;self.monitor=None;self.owner_lock=asyncio.Lock()
         self.fay_runner=None;self.fay_sync_lock=asyncio.Lock();self.fay_refresh_task=None
@@ -1861,22 +1903,45 @@ class Gateway:
             dialogue_mode=self.settings.value.get('dialogue_mode','qwen_realtime'),
             fay_core_running=bool(self.fay_core_running) if aid=='xiaolin' else False,
         )
+    async def release_session(self,session):
+        await session.close()
+        if self.owner is session:
+            self.owner=None
+
     async def monitor_motion(self):
         previous=None
         while True:
-            session=self.owner
-            if session and session.p and not session.closed:
-                value=(session.id,session.p.motion or 'idle')
-                if value!=previous:await session.emit('gesture_state',gesture=value[1]);previous=value
-                if session.wake_listening and session.awake and not session.user_speaking and session.idle.is_set() and not session.p.asr.queue.qsize() and not session.p.motion:
-                    idle_limit=self.settings.value.get('idle_timeout_seconds',TIMEOUT_SECONDS)
-                    if idle_limit>0 and time.monotonic()-session.wake_activity>=idle_limit:
-                        await session.sleep_voice()
-                elif session.provider and not session.awake and not session.user_speaking and session.idle.is_set() and not session.p.asr.queue.qsize():
-                    last_active=max(session.last_input_at or 0.0,session.last_playback_ended_at or 0.0,session.created_at)
-                    if time.monotonic()-last_active>=150.0:
-                        await session.stop_provider()
+            try:
+                previous=await self.monitor_session(self.owner,previous)
+            except Exception as exc:
+                self.lifecycle_counts['monitor_errors']+=1
+                if self.lifecycle_counts['monitor_errors'] in (1,10,100):
+                    logging.getLogger('avatar.lifecycle').warning('Session monitor failed (%s)',type(exc).__name__)
             await asyncio.sleep(.3)
+
+    async def monitor_session(self,session,previous):
+        if not session:return None
+        if session.closed:
+            await self.release_session(session)
+            return None
+        reason=session.lifetime.watch.inspect(session,time.monotonic())
+        if reason:
+            self.lifecycle_counts[reason]+=1
+            await self.release_session(session)
+            return None
+        if session.p:
+            value=(session.id,session.p.motion or 'idle')
+            if value!=previous:await session.emit('gesture_state',gesture=value[1]);previous=value
+            if session.wake_listening and session.awake and not session.user_speaking and session.idle.is_set() and not session.p.asr.queue.qsize() and not session.p.motion:
+                idle_limit=self.settings.value.get('idle_timeout_seconds',TIMEOUT_SECONDS)
+                if idle_limit>0 and time.monotonic()-session.wake_activity>=idle_limit:
+                    await session.sleep_voice()
+            elif session.provider and not session.awake and not session.user_speaking and session.idle.is_set() and not session.p.asr.queue.qsize():
+                last_active=max(session.last_input_at or 0.0,session.last_playback_ended_at or 0.0,session.created_at)
+                if time.monotonic()-last_active>=150.0:
+                    await session.stop_provider()
+        return previous
+
     async def shutdown(self,app):
         if self.fay_refresh_task:
             self.fay_refresh_task.cancel()
@@ -1906,6 +1971,7 @@ class Gateway:
             kiosk=kiosk.ENABLED,
             knowledge_backend='peizong-qa-context' if kiosk.PEIZONG else 'm3.1' if kiosk.ENABLED else 'legacy',
             session_present=bool(session and not session.closed),
+            lifecycle=dict(self.lifecycle_counts),
             release_id=os.getenv('MULTI_AVATAR_RELEASE_ID'),
             avatar_id=aid,
             avatars=self.assets.available_avatars() if hasattr(self.assets,'available_avatars') else ['xiaolin'],
@@ -2167,7 +2233,15 @@ class Gateway:
         return web.json_response(dict(deleted=deleted))
     async def rtc_config(self,request):
         return web.json_response(dict(iceServers=cloud_runtime.ice_servers() if cloud_runtime else []))
-    async def offer(self,request):return web.json_response(await self.authorize(request).offer(await request.json()))
+    async def offer(self,request):
+        owner=self.authorize(request)
+        try:
+            data=await request.json()
+        except (ValueError,UnicodeError):
+            raise web.HTTPBadRequest(text='Invalid offer JSON') from None
+        if self.authorize(request) is not owner:
+            raise web.HTTPForbidden()
+        return web.json_response(await owner.offer(data))
     async def socket(self,request):
         scope=request.query.get('scope','default')
         if kiosk.ENABLED:
@@ -2179,12 +2253,9 @@ class Gateway:
         async with self.owner_lock:
             if self.owner and request.query.get('takeover')=='1' and (request.headers.get('Origin') in ALLOWED or request.headers.get('X-Xiaolin-User')):
                 await self.owner.close(code=4001);self.owner=None
-            if self.owner and (
-                self.owner.closed
-                or (self.owner.pc and self.owner.pc.connectionState in ('failed','closed','disconnected'))
-                or (self.owner.pc is None and time.monotonic()-self.owner.created_at>12.0)
-            ):
-                await self.owner.close();self.owner=None
+            if self.owner and (self.owner.closed or self.owner.lifetime.watch.inspect(self.owner,time.monotonic())):
+                await self.owner.close()
+                self.owner=None
             if self.owner:
                 if kiosk.PEIZONG:
                     busy=web.WebSocketResponse()
@@ -2195,7 +2266,7 @@ class Gateway:
             ws=web.WebSocketResponse(heartbeat=20,max_msg_size=512*1024);await ws.prepare(request)
             identity=uuid.uuid4().hex if kiosk.ENABLED else request.headers.get('X-Xiaolin-User','local-admin')
             user=hashlib.sha256(identity.encode()).hexdigest()[:24]+':'+scope
-            session=Session(self,ws,user);self.owner=session
+            session=Session(self,ws,user)
             session.performance=PerformanceMonitor(self.settings.directory)
             # Only the local pre-cutover test runner can opt into synthetic input.
             # Never mix validation turns with real conversations or external operations.
@@ -2209,12 +2280,14 @@ class Gateway:
                 if self.validation_log is None:
                     self.validation_log=DialogueWriter(Path('/formal/validation-logs'))
                 session.dlog=self.validation_log
-        await self.refresh_fay_state(max_age=5.0)
-        aid=self.settings.value.get('avatar_id','xiaolin')
-        await session.emit('ready',kiosk=kiosk.ENABLED,session_id=session.id,seeduplex_available=seed_available(),validation=session.validation,mic_packet_ms=(20 if kiosk.PEIZONG else 20 if session.seed_live() and os.getenv('XIAOLIN_SEED_MIC_MS')=='20' else 20 if AVATARS==('xiaolin',) and self.settings.value.get('model')=='qwen-audio-3.1-realtime-flash' and os.getenv('XIAOLIN_MIC_MS')=='20' else MIC_BYTES//32),avatar_id=aid,avatars=public_avatar_catalog(self.settings.value['model']),
-            model=self.settings.value['model'],voice=voice_for(aid,self.settings.value['model']),
-            settings=self.settings.public(),fay=self.fay_summary(aid))
+            self.owner=session
+            self.lifecycle_counts["opened"]+=1
         try:
+            await self.refresh_fay_state(max_age=5.0)
+            aid=self.settings.value.get('avatar_id','xiaolin')
+            await session.emit('ready',kiosk=kiosk.ENABLED,session_id=session.id,seeduplex_available=seed_available(),validation=session.validation,mic_packet_ms=(20 if kiosk.PEIZONG else 20 if session.seed_live() and os.getenv('XIAOLIN_SEED_MIC_MS')=='20' else 20 if AVATARS==('xiaolin',) and self.settings.value.get('model')=='qwen-audio-3.1-realtime-flash' and os.getenv('XIAOLIN_MIC_MS')=='20' else MIC_BYTES//32),avatar_id=aid,avatars=public_avatar_catalog(self.settings.value['model']),
+                model=self.settings.value['model'],voice=voice_for(aid,self.settings.value['model']),
+                settings=self.settings.public(),fay=self.fay_summary(aid))
             async for message in ws:
                 if kiosk.ENABLED and kiosk.DRAIN.exists():break
                 try:
@@ -2269,8 +2342,7 @@ class Gateway:
                         else:raise RuntimeError('Unknown command')
                 except Exception as error:await session.report_error('ws_command',str(error)[:350],exc=error)
         finally:
-            await session.close()
-            if self.owner is session:self.owner=None
+            await self.release_session(session)
         return ws
 
 async def main(*,knowledge_backends=None,identity_resolver=None):
