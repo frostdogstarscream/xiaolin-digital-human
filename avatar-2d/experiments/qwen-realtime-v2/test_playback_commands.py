@@ -179,6 +179,80 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
         self.s.provider.append_pcm.assert_called_once_with(
             sample(0)*4 + sample(1500)*5, history=True)
 
+    async def edge_case(self, onset, continuation=(), *, change=None):
+        # Deterministically put the first packets just before the 450 ms
+        # boundary, without relying on the OS timer or mic scheduling.
+        s = self.s
+        s.provider.kiosk_replies = object()
+        old = s.provider
+        async def before_timeout(probe):
+            self.assertTrue(probe.interrupting)
+            for v in [0]*9 + list(onset):
+                await s.audio(sample(v))
+            return False
+        with patch("playback_commands.CommandProbe.heard_followup", before_timeout):
+            for v in [2600]*14+[0]*21:
+                await s.audio(sample(v))
+            for _ in range(40):
+                await asyncio.sleep(0)
+                probe = s.commands.probe
+                if probe and probe.continuation_floor is not None:
+                    break
+            self.assertIsNotNone(probe.continuation_floor)
+            if change:
+                change(s)
+            for v in continuation:
+                await s.audio(sample(v))
+            await asyncio.wait_for(s.stop_cmd_task, .6)
+            await asyncio.gather(*s.background)
+        return old
+
+    async def test_unconfirmed_onset_bridges_echo_shield_once(self):
+        for n in (1, 2, 3, 4):
+            with self.subTest(ms=20*n):
+                self.make_session()
+                start = [410] + [1600]*(n-1)
+                s = self.s
+                old = await self.edge_case(start, [1800])
+                old.append_pcm.assert_called_once_with(
+                    b''.join(sample(v) for v in start + [1800]), history=True)
+                self.assertIsNone(s.turn_watch.followup)
+                self.assertIsNone(s.commands.probe)
+                # Only accumulated nontrivial speech arms the post-stop check.
+                for _ in range(12-n):
+                    await s.audio(sample(1800))
+                self.assertIs(s.turn_watch.followup[0], old)
+
+    async def test_isolated_edge_noise_never_reaches_the_model(self):
+        for onset in ([450], [1800]*4):
+            self.make_session()
+            old = await self.edge_case(onset, [0]*6)
+            old.append_pcm.assert_not_called()
+            self.assertIsNone(self.s.turn_watch.followup)
+
+    async def test_pending_onset_dies_on_new_owner_or_manual_stop(self):
+        for change in (lambda s:setattr(s, "wake_epoch", s.wake_epoch + 1),
+                       lambda s:setattr(s, "turn", s.turn.copy()),
+                       lambda s:setattr(s.commands, "probe", None),
+                       lambda s:setattr(s, "closed", True)):
+            self.make_session()
+            old = await self.edge_case([1600]*2, change=change)
+            old.append_pcm.assert_not_called()
+
+    async def test_probe_covers_the_full_echo_shield_without_extending_bare_wake(self):
+        from playback_commands import CommandProbe
+        probe = CommandProbe(self.s, self.s.jobs["one"])
+        timeouts = []
+        async def timeout(waiter, timeout):
+            waiter.close()
+            timeouts.append(timeout)
+            raise asyncio.TimeoutError()
+        with patch("playback_commands.asyncio.wait_for", timeout):
+            self.assertFalse(await probe.heard_followup())
+            probe.interrupting = True
+            self.assertFalse(await probe.heard_followup())
+        self.assertEqual(timeouts, [.4, gw.ECHO_TAIL_SECONDS])
+
     async def test_bare_wake_during_playback_waits_for_a_question(self):
         self.result.return_value = dict(text='你好，樊总。')
         await self.feed()

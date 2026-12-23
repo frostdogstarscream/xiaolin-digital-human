@@ -20,7 +20,7 @@ from video_policy import (VideoPreparation, adaptive_nvenc, cloud_bundle_host, c
                           public_bundle_offer, reuse_nvenc)
 from collections import Counter
 from session_lifecycle import SessionLifetime
-from playback_commands import PlaybackCommands
+from playback_commands import ECHO_TAIL_SECONDS, PlaybackCommands
 import kiosk_policy as kiosk
 from kiosk_page import render_display
 from human_turn_helpers import (
@@ -234,7 +234,7 @@ class Session:
         # A queued render is not speaker output. Keep the legacy queue guard
         # for other providers, whose playback callbacks use different clocks.
         if self.playback_active or (qsize>0 and not self._live_qwen()):return True
-        return (time.monotonic()-self.last_playback_ended_at)<0.45
+        return (time.monotonic()-self.last_playback_ended_at)<ECHO_TAIL_SECONDS
     def duplex_active(self):
         return isinstance(getattr(self,'provider',None),SeedConnection) and self.provider.duplex
 

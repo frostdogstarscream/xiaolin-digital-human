@@ -12,7 +12,11 @@ import time
 import aiohttp
 
 from human_turn_helpers import acknowledged_prefix, parse_stop_command, playback_command
-from wake_gate import PcmTail, rms_from_db, wake_question, wav_bytes
+from wake_gate import PcmTail, db_from_rms, rms_from_db, wake_question, wav_bytes
+
+# A stopped reply keeps its echo shield for this long. The command probe
+# must own every mic block until the normal input path can take over.
+ECHO_TAIL_SECONDS = .45
 
 
 def suffix_candidate(pcm, text, spec):
@@ -59,6 +63,7 @@ class CommandProbe:
         self.tail = PcmTail(5000)  # ASR, optional 500 ms check and 1.2 s model handshake
         self.speech_bytes = 0
         self.speech = asyncio.Event()
+        self.continuation_floor = self.last_packet = None
 
     def current(self, session):
         if (session.closed or not session.awake or self.epoch != session.wake_epoch
@@ -71,6 +76,13 @@ class CommandProbe:
                 and not session.turn.get('cancelled') and not session.turn.get('completed'))
 
     def listen(self, pcm, rms, floor):
+        self.last_packet = time.monotonic()
+        if self.continuation_floor is not None:
+            voiced = db_from_rms(rms) >= self.continuation_floor
+            self.tail.append(pcm if voiced else bytes(len(pcm)))
+            if voiced:
+                self.speech.set()
+            return
         self.tail.append(pcm)
         if rms >= rms_from_db(floor):
             self.speech_bytes += len(pcm)
@@ -80,10 +92,31 @@ class CommandProbe:
     async def heard_followup(self):
         if not self.speech.is_set():
             try:
-                await asyncio.wait_for(self.speech.wait(), timeout=.40)
+                timeout = ECHO_TAIL_SECONDS if self.interrupting else .40
+                await asyncio.wait_for(self.speech.wait(), timeout=timeout)
             except asyncio.TimeoutError:
-                return False
+                return self.speech.is_set()
         return True
+
+    async def continued_onset(self, listen_db):
+        # The first 20-80 ms of a new word can straddle the echo shield.
+        # Keep at most 120 ms, only if a normal mic packet confirms the
+        # onset *after* the shield. Isolated playback tail is never replayed.
+        if self.last_packet is None or time.monotonic() - self.last_packet > .12:
+            return False
+        edge = self.tail.take()[-120*32:]
+        for i in range(0, len(edge), 640):
+            if db_from_rms(audioop.rms(edge[i:i+640], 2)) >= listen_db:
+                self.tail.append(edge[i:])
+                break
+        else:
+            return False
+        self.continuation_floor = listen_db
+        try:
+            await asyncio.wait_for(self.speech.wait(), timeout=.12)
+        except asyncio.TimeoutError:
+            pass
+        return self.speech.is_set()
 
 
 class PlaybackCommands:
@@ -214,7 +247,24 @@ class PlaybackCommands:
         probe.interrupting = True
         await session.interrupt(source='voice')
         if action == 'stop' and not await probe.heard_followup():
-            await self._renew_after_stop(session, probe)
+            if self.probe is not probe or not probe.current(session):
+                return
+            listen_db = session.gateway.settings.value.get('listen_db_threshold', -40)
+            if not await probe.continued_onset(listen_db):
+                await self._renew_after_stop(session, probe)
+                return
+            if self.probe is probe and probe.current(session):
+                # A short onset is ordinary live speech. Count it toward the
+                # existing 240 ms check; a short noise must not arm a timeout.
+                session.last_playback_ended_at = 0.
+                pcm = probe.tail.take()
+                probe.provider.append_pcm(pcm, history=True)
+                counts['stop_onsets_preserved'] += 1
+                now = time.monotonic()
+                for i in range(0, len(pcm), 640):
+                    block = pcm[i:i+640]
+                    if db_from_rms(audioop.rms(block, 2)) >= max(-34, listen_db):
+                        session.turn_watch.after_stop_audio(session, now, len(block))
             return
         if not probe.provider or not probe.current(session) or self.probe is not probe:
             return
