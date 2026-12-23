@@ -93,10 +93,28 @@ async function exercise(browser,origin,clips,mode='dialogue'){
       qwenDemo.wakeState==='waiting' && document.querySelector('#avatar').videoWidth===1080,null,{timeout:40000});
     await page.evaluate(()=>{
       window.checks=[];
+      // The page's latency statistic needs a reliable end-of-input time.
+      // A joint command may finish before interruption is acknowledged,
+      // clearing that timestamp. Independently verify actual remote sound
+      // during each playback, without retaining audio or reporting a latency
+      // for an input boundary we cannot establish.
+      const {meter,context}=qwenDemo.mic;
+      const video=document.querySelector('#avatar');
+      meter.port.addEventListener('message',({data})=>{
+        const active=checks.findLast(e=>e.type==='playing' || e.type==='interrupted');
+        if(active?.type!=='playing'||data<active.clock||!Number.isFinite(data)||
+            video.paused||video.muted||video.volume<=0)return;
+        active.audible++;
+      });
       qwenDemo.ws.addEventListener('close',()=>checks.push({type:'close'}));
       qwenDemo.ws.addEventListener('message',m=>{
         const e=JSON.parse(m.data);
-        if(['error','transcription_failed','interrupted','playing','playback_done','wake_detected',
+        if(e.type==='playing'){
+          checks.push({type:e.type,id:e.response_id,voice:e.timing?.source==='voice',
+            clock:context.currentTime*1000,at:performance.now(),audible:0});
+        }else if(e.type==='speech_stopped'){
+          checks.push({type:e.type,noBoundary:qwenDemo.latency.end==null});
+        }else if(['error','transcription_failed','interrupted','playback_done','wake_detected',
             'assistant_text','user_text','wake_state'].includes(e.type)){
           checks.push({type:e.type,source:e.source,state:e.state,text:e.text,at:performance.now()});
         }
@@ -126,7 +144,8 @@ async function exercise(browser,origin,clips,mode='dialogue'){
         dropped:end.dropped-start.dropped,lost:end.lost-start.lost});
     }
     if(mode==='busy')await checkBusy(browser,origin);
-    const results=[],postStop=[];
+    const results=[],postStop=[],timingGaps=[];
+    let meteredPlays=0, meteredVoice=0;
     const edge=mode==='edge';
     const mixed=mode==='dialogue'||mode==='stops'||mode==='phrases'||edge;
     const clipDelays=[];
@@ -172,7 +191,12 @@ async function exercise(browser,origin,clips,mode='dialogue'){
         const last=checks.findLast(e=>e.type==='assistant_text')?.text||'';
         const ack=checks.filter(e=>e.type==='interrupted');
         const video=document.querySelector('#avatar');
+        const plays=checks.filter(e=>e.type==='playing');
+        const voice=plays.filter(e=>e.voice);
+        const missing=voice.filter(e=>!qwenDemo.latency.history.some(row=>row.response_id===e.id));
         return {spoken:count('playing'),ended:count('playback_done'),wakes:count('wake_detected'),
+          metered:plays.filter(e=>e.audible>=2).length,voice:voice.length,
+          missing:missing.length,noBoundary:checks.filter(e=>e.type==='speech_stopped'&&e.noBoundary).length,
           questions:count('user_text'),interrupts:ack.map(x=>x.source),wake:qwenDemo.wakeState,
           heard:/听/.test(question) && /听|可以|清楚|能/.test(last),
           omitted:/^详细介绍一下示例馆的主要成果[。？?，,！!]*$/.test(checks.find(e=>e.type==='user_text')?.text||''),
@@ -188,6 +212,10 @@ async function exercise(browser,origin,clips,mode='dialogue'){
       assert.ok(result.ready && !result.failures,label);
       assert.equal(result.wake,clip==='bye'?'waiting':'awake',label);
       assert.equal(result.spoken,next?2:1,label);
+      assert.equal(result.metered,result.spoken,label+' missing remote audio after playback notice');
+      meteredPlays+=result.metered;
+      meteredVoice+=result.voice;
+      if(result.missing)timingGaps.push({step:label,missing:result.missing,noBoundary:result.noBoundary});
       assert.equal(result.ended,stop?0:1,label);
       assert.equal(result.wakes,clip==='wake'?1:0,label);
       assert.equal(result.questions,clip==='wake'?0:next?2:1,label);
@@ -247,7 +275,8 @@ async function exercise(browser,origin,clips,mode='dialogue'){
       assert.equal(after.relay,'udp');
     }
     const diff=k=>after[k]-before[k];
-    const summary={remoteAudio:turns.length,route:after.type,protocol:after.protocol,
+    const summary={remoteAudio:turns.length,meteredPlays,meteredVoice,timingGaps,
+      route:after.type,protocol:after.protocol,
       relay:after.relay,fps:Math.round(diff('decoded')*10000/diff('at'))/10,
       freezes:diff('freezes'),freezeMs:diff('freezeMs'),framesDropped:diff('dropped'),
       lost:diff('lost'),turns:mixed?undefined:turns,
