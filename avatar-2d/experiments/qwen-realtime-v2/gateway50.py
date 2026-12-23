@@ -15,7 +15,7 @@ from log_writer import DialogueWriter
 from performance_monitor import PerformanceMonitor
 from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, SeedEndpoint, classify, classify_short
 import turn_manager
-from video_policy import adaptive_nvenc, configure_history, reuse_nvenc
+from video_policy import VideoPreparation, adaptive_nvenc, configure_history, reuse_nvenc
 from collections import Counter
 from session_lifecycle import SessionLifetime
 from playback_commands import PlaybackCommands
@@ -94,7 +94,7 @@ async def origin_gate(request,handler):
     if request.method not in ('GET','HEAD') and origin not in ALLOWED:raise web.HTTPForbidden()
     return await handler(request)
 
-async def negotiate_media(pc,player,sdp):
+async def negotiate_media(pc,player,sdp,preparation=None):
     # aiortc selects common codecs in setRemoteDescription. Setting preferences
     # afterwards leaves VP8 first on a normal browser offer.
     pc.addTrack(player.audio)
@@ -103,6 +103,8 @@ async def negotiate_media(pc,player,sdp):
     codecs=RTCRtpSender.getCapabilities('video').codecs
     video.setCodecPreferences(sorted(codecs,key=lambda c:c.name not in ('H264','rtx')))
     await pc.setRemoteDescription(RTCSessionDescription(type='offer',sdp=sdp))
+    if preparation is not None:
+        await preparation.bind(video)
     paced=os.getenv('XIAOLIN_RTP_PACING')=='1'
     if paced or os.getenv('XIAOLIN_RTP_PROBE')=='1' or getattr(player,'trace_sender',False):
         from performance_monitor import VideoPacer
@@ -182,6 +184,8 @@ class Session:
         self.fay_voice=FayVoiceBuffer(cfg.get('vad_silence_ms',DEFAULT_VAD_MS),cfg.get('vad_threshold',0.65),cfg.get('listen_db_threshold',-40));self.fay_task=None;self.fay_active=False;self.fay_item_id=None
         self.direct_tools_ok=True;self.created_at=time.monotonic()
         self.lifetime=SessionLifetime(self)
+        self.video_preparation=(VideoPreparation(self.lifetime.counts)
+                                if kiosk.PEIZONG and getattr(gateway,'preopen_video',False) else None)
         self.turn_watch=turn_manager.TurnWatch()
         self.last_voice_at=None
         self.playback_active=False;self.last_playback_ended_at=0.0
@@ -408,7 +412,7 @@ class Session:
                     self.player.trace_sender=getattr(self,'acceptance',False)
                     self.player.media_probe=self.performance.start(validation=self.player.trace_sender)
                 data,_=prepare_local_offer(data)
-                await self.lifetime.negotiate(negotiate_media(self.pc,self.player,data['sdp']))
+                await self.lifetime.negotiate(negotiate_media(self.pc,self.player,data['sdp'],self.video_preparation))
                 if self.closed or self.gateway.owner is not self:
                     raise web.HTTPConflict(text="Session expired")
                 self.video_codec=selected_video_codec(self.pc.localDescription.sdp)
@@ -1765,7 +1769,10 @@ class Gateway:
                 if not (self.settings.directory/avatar_profile(aid)['knowledge_db']).is_file():
                     raise RuntimeError('Knowledge database missing for '+aid)
         self.loop=asyncio.get_running_loop();self.engine=self.lipsync_engine(self.settings.value['lipsync_backend']);self.assets=await asyncio.to_thread(self.engine.Assets)
-        self.configure_video(self.settings.value['lipsync_backend'])
+        selected=self.configure_video(self.settings.value['lipsync_backend'])
+        self.preopen_video=(kiosk.PEIZONG and selected=='h264_nvenc'
+                            and self.settings.value['lipsync_backend']=='wav2lip'
+                            and os.getenv('PEIZONG_PREOPEN_NVENC','1')=='1')
         self._build_posters()
         self.http=aiohttp.ClientSession(trust_env=False);self.router=Router(self.settings,self.http,dlog=self.dlog)
         try:self.configure_knowledge()
@@ -1972,6 +1979,7 @@ class Gateway:
         if reuse_nvenc(backend,selected,peizong=kiosk.PEIZONG,xiaolin_only=AVATARS==('xiaolin',)):
             from aiortc import codecs
             codecs.H264Encoder=adaptive_nvenc(codecs.H264Encoder,allow_network_trials=not kiosk.PEIZONG)
+        return selected
     async def avatars_api(self,request):
         aid=self.settings.value.get('avatar_id','xiaolin')
         return web.json_response(dict(active_avatar=aid,avatars=public_avatar_catalog(self.settings.value['model'])))
@@ -2221,7 +2229,7 @@ class Gateway:
         try:
             await self.refresh_fay_state(max_age=5.0)
             aid=self.settings.value.get('avatar_id','xiaolin')
-            await session.emit('ready',kiosk=kiosk.ENABLED,session_id=session.id,seeduplex_available=seed_available(),validation=session.validation,mic_packet_ms=(20 if kiosk.PEIZONG else 20 if session.seed_live() and os.getenv('XIAOLIN_SEED_MIC_MS')=='20' else 20 if AVATARS==('xiaolin',) and self.settings.value.get('model')=='qwen-audio-3.1-realtime-flash' and os.getenv('XIAOLIN_MIC_MS')=='20' else MIC_BYTES//32),avatar_id=aid,avatars=public_avatar_catalog(self.settings.value['model']),
+            await session.emit('ready',kiosk=kiosk.ENABLED,prepare_video=session.video_preparation is not None,session_id=session.id,seeduplex_available=seed_available(),validation=session.validation,mic_packet_ms=(20 if kiosk.PEIZONG else 20 if session.seed_live() and os.getenv('XIAOLIN_SEED_MIC_MS')=='20' else 20 if AVATARS==('xiaolin',) and self.settings.value.get('model')=='qwen-audio-3.1-realtime-flash' and os.getenv('XIAOLIN_MIC_MS')=='20' else MIC_BYTES//32),avatar_id=aid,avatars=public_avatar_catalog(self.settings.value['model']),
                 model=self.settings.value['model'],voice=voice_for(aid,self.settings.value['model']),
                 settings=self.settings.public(),fay=self.fay_summary(aid))
             async for message in ws:
@@ -2232,6 +2240,10 @@ class Gateway:
                         data=json.loads(message.data);kind=data.get('type')
                         if kind=='media_metrics':
                             session.performance.observe(data.get('metrics'),session.turn,session.validation or session.acceptance,pc=session.pc)
+                        elif kind=='prepare_video' and kiosk.PEIZONG:
+                            if (session.video_preparation and not session.closed and not session.pc
+                                    and session is self.owner):
+                                session.video_preparation.start(session.background_task)
                         elif kind=='capture_settings':
                             session.capture_aec=data.get('aec') is True
                             if not session.capture_aec and session.duplex_active():

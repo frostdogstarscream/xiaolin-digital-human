@@ -1,5 +1,7 @@
 """Select H.264 bitrate handling independently from the gateway and audio pipeline."""
+import asyncio
 import os
+import weakref
 from pathlib import Path
 
 
@@ -26,6 +28,80 @@ def reuse_nvenc(backend, encoder, *, peizong, xiaolin_only):
     if peizong:
         return os.getenv("PEIZONG_NVENC_REUSE", "1") == "1"
     return xiaolin_only and os.getenv("XIAOLIN_NVENC_REUSE", "1") == "1"
+
+
+class VideoPreparation:
+    """One unused encoder per connecting display. No dummy frame, PTS or cross-client pool."""
+
+    SLOT = "_RTCRtpSender__encoder"
+
+    def __init__(self, counts):
+        self.counts = counts
+        self.pending = self.encoder = self.bound = None
+        self.finished = False
+
+    @staticmethod
+    def _open():
+        from aiortc import codecs
+        encoder = codecs.H264Encoder()
+        encoder.open_display()
+        return encoder
+
+    async def _prepare(self):
+        try:
+            encoder = await asyncio.wait_for(asyncio.to_thread(self._open), timeout=1.5)
+        except Exception:
+            self.counts["encoder_open_fallback"] += 1
+            return
+        if not self.finished:
+            self.encoder = encoder
+            self.counts["encoder_prepared"] += 1
+
+    def start(self, background):
+        if self.pending is None and not self.finished:
+            self.pending = background(self._prepare())
+
+    def discard(self):
+        self.finished = True
+        self.encoder = None
+        if self.pending and not self.pending.done():
+            self.pending.cancel()
+        self.pending = None
+
+    async def bind(self, video):
+        """Use only aiortc's existing, empty H.264 slot before sender.send()."""
+        if self.pending is None:
+            return
+        try:
+            sender = video.sender
+            negotiated = getattr(video, "_codecs", ())
+            if not negotiated or negotiated[0].mimeType.lower() != "video/h264":
+                return
+            # Never hold up SDP indefinitely or replace an existing encoder.
+            await asyncio.wait((self.pending,), timeout=.25)
+            if self.encoder is None or getattr(sender, self.SLOT, False) is not None:
+                return
+            if getattr(sender, "_RTCRtpSender__started", None) is not False:
+                return
+            try:
+                self.bound = weakref.ref(self.encoder)
+                setattr(sender, self.SLOT, self.encoder)
+            except (AttributeError, TypeError):
+                self.bound = None
+                return
+            self.counts["encoder_bound"] += 1
+        finally:
+            self.discard()
+
+    def release_unused(self, sender):
+        # aiortc clears the encoder in _run_rtp. If ICE never connected,
+        # the loop never ran and the sender can still hold a hardware session.
+        if self.bound is None or getattr(sender, "_RTCRtpSender__started", True):
+            return
+        encoder = self.bound()
+        if encoder is not None and getattr(sender, self.SLOT, None) is encoder:
+            setattr(sender, self.SLOT, None)
+            self.bound = None
 
 
 def adaptive_nvenc(base, *, allow_network_trials=True):

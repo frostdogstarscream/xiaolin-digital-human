@@ -1115,7 +1115,7 @@ function waitForCandidates(pc,retry,relayOnly=false){
     check();
   });
 }
-async function connectRtc(){
+async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
   const config=await responseConfig.json();
@@ -1124,6 +1124,8 @@ async function connectRtc(){
   const route=new URLSearchParams(location.search).get('rtc_route');
   const policy=mediaRoute(config,reconnectAttempts,route,navigator.userAgent.includes('Firefox/'));
   const pc=demo.pc=new RTCPeerConnection(policy);
+  // Let the dedicated gateway open its encoder while the browser gathers ICE.
+  if(prepareVideo && demo.avatarId==='peizong')send({type:'prepare_video'});
   pc.addEventListener('icecandidateerror',e=>{
     if(e.errorCode===486&&demo.pc===pc&&!demo.ready)retryQuota=true;
   });
@@ -1308,7 +1310,7 @@ function controlConnect(){
       applyAvatarState(event.avatar_id||event.settings?.avatar_id,event.avatars,event.voice);applySettings(event.settings);applyFaySummary(event.fay);
       state('准备连接');
       connectionNotice('音视频连接中','正在建立音视频连接…');
-      try{await connectRtc();}catch(reason){if(demo.ws===ws)reconnectMedia(retryQuota?'中继通道繁忙':reason.message);}
+      try{await connectRtc(event.prepare_video===true);}catch(reason){if(demo.ws===ws)reconnectMedia(retryQuota?'中继通道繁忙':reason.message);}
     }else if(event.type==='provider_ready'){
       demo.provider=true;
       state(event.model==='fay-agent'?'Fay认知已就绪':'实时语音已就绪');

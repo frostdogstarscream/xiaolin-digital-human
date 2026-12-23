@@ -163,6 +163,8 @@ class SessionLifetime:
             await asyncio.shield(self._retire(reader, provider))
 
     async def _cleanup(self, s, code, clear_queue):
+        if getattr(s, "video_preparation", None):
+            s.video_preparation.discard()
         if getattr(s, "performance", None):
             try:
                 s.performance.close()
@@ -205,6 +207,8 @@ class SessionLifetime:
             # aiortc 1.14 keeps retransmit payloads after stop. Only discard
             # this peer's copies after close has returned, never on reconnect.
             for sender in getattr(s.pc, "getSenders", tuple)():
+                if getattr(s, "video_preparation", None):
+                    s.video_preparation.release_unused(sender)
                 history = getattr(sender, "_RTCRtpSender__rtp_history", None)
                 if isinstance(history, dict):
                     history.clear()

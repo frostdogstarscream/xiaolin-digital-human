@@ -1,4 +1,5 @@
 """Replay stalled video windows with no real network, microphone or GPU."""
+import asyncio
 import os
 import runpy
 import sys
@@ -162,7 +163,7 @@ class RecoveryTests(unittest.TestCase):
             def _split_bitstream(self, raw):
                 yield raw
         frame=Obj(width=1080,height=1920)
-        ctx=Obj(encode=lambda f:[b'frame'])
+        ctx=Obj(open=Mock(),encode=Mock(return_value=[b'frame']))
         av=Obj(CodecContext=Obj(create=lambda *_:ctx),
                video=Obj(frame=Obj(PictureType=Obj(I=1,NONE=0))))
         codecs=Obj(h264=Obj(H264Encoder=Base),CODECS={'video':[]})
@@ -170,6 +171,15 @@ class RecoveryTests(unittest.TestCase):
         with patch.dict(sys.modules,{'av':av,'aiortc':Obj(codecs=codecs),'aiortc.codecs':codecs}), \
              patch.dict(os.environ,{'XIAOLIN_VIDEO_ENCODER':'h264_nvenc'}):
             runpy.run_path(str(filename))['configure']()
+            prepared=codecs.H264Encoder()
+            prepared.open_display()
+            ctx.open.assert_called_once_with()
+            ctx.encode.assert_not_called()
+            self.assertIs(prepared.codec,ctx)
+            self.assertEqual(list(prepared._encode_frame(frame,False)),[b'frame'])
+            ctx.encode.assert_called_once_with(frame)
+            with self.assertRaises(RuntimeError):
+                prepared.open_display()
             encoder=codecs.H264Encoder()
             for force in [False,True,False]:
                 self.assertEqual(list(encoder._encode_frame(frame,force)),[b'frame'])
@@ -178,6 +188,90 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual((ctx.gop_size,ctx.width,ctx.height,ctx.framerate,ctx.bit_rate),
                              (100,1080,1920,50,8000000))
             self.assertEqual((ctx.time_base.numerator,ctx.time_base.denominator),(1,90000))
+
+
+class VideoPreparationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from collections import Counter
+        from video_policy import VideoPreparation
+        self.prep = VideoPreparation(Counter())
+        self.encoder = Mock()
+        self.prep._open = Mock(return_value=self.encoder)
+        self.video = Obj(sender=Obj(_RTCRtpSender__encoder=None, _RTCRtpSender__started=False),
+                         _codecs=[Obj(mimeType="video/H264")])
+
+    async def test_setup_once_consumed_once_and_unconnected_peer_released(self):
+        p = self.prep
+        p.start(asyncio.create_task)
+        p.start(asyncio.create_task)
+        await p.bind(self.video)
+        self.assertIsNone(p.pending)
+        self.assertIsNone(p.encoder)
+        self.assertIs(getattr(self.video.sender, p.SLOT), self.encoder)
+        p.start(asyncio.create_task)
+        await p.bind(self.video)
+        p._open.assert_called_once_with()
+        self.assertEqual(p.counts['encoder_bound'], 1)
+        p.release_unused(self.video.sender)
+        self.assertIsNone(getattr(self.video.sender, p.SLOT))
+
+    async def test_keep_bound_sender_after_it_has_started(self):
+        p = self.prep
+        p.start(asyncio.create_task)
+        await p.bind(self.video)
+        self.video.sender._RTCRtpSender__started = True
+        p.release_unused(self.video.sender)
+        self.assertIs(getattr(self.video.sender, p.SLOT), self.encoder)
+
+    async def test_no_override_of_another_encoder_or_codec(self):
+        from video_policy import VideoPreparation
+        for mime, slot, started in (('video/VP8',None,False),('video/H264',object(),False),
+                                     ('video/H264',None,True)):
+            with self.subTest(mime=mime,started=started):
+                p = VideoPreparation(self.prep.counts)
+                p._open = self.prep._open
+                self.video._codecs[0].mimeType = mime
+                setattr(self.video.sender,p.SLOT,slot)
+                self.video.sender._RTCRtpSender__started = started
+                p.start(asyncio.create_task)
+                await p.pending
+                await p.bind(self.video)
+                self.assertIsNone(p.encoder)
+                self.assertIs(getattr(self.video.sender,p.SLOT),slot)
+        self.assertFalse(self.prep.counts['encoder_bound'])
+
+    async def test_missing_private_slot_falls_back(self):
+        p = self.prep
+        del self.video.sender._RTCRtpSender__encoder
+        p.start(asyncio.create_task)
+        await p.bind(self.video)
+        self.assertFalse(hasattr(self.video.sender,p.SLOT))
+
+    async def test_failed_initialization_falls_back(self):
+        p = self.prep
+        p._open.side_effect = RuntimeError('unavailable')
+        p.start(asyncio.create_task)
+        await p.bind(self.video)
+        self.assertIsNone(getattr(self.video.sender,p.SLOT))
+        self.assertEqual(p.counts['encoder_open_fallback'],1)
+
+    async def test_discard_pending_preparation(self):
+        p = self.prep
+        p.start(asyncio.create_task)
+        task = p.pending
+        p.discard()
+        await asyncio.gather(task,return_exceptions=True)
+        await p.bind(self.video)
+        self.assertIsNone(getattr(self.video.sender,p.SLOT))
+        self.assertIsNone(p.encoder)
+
+    async def test_discard_completed_preparation(self):
+        p = self.prep
+        p.start(asyncio.create_task)
+        await p.pending
+        self.assertIs(p.encoder,self.encoder)
+        p.discard()
+        self.assertIsNone(p.encoder)
 
 
 class RetransmissionHistory(unittest.IsolatedAsyncioTestCase):
