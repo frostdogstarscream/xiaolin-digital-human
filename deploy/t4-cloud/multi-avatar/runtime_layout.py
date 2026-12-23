@@ -42,6 +42,7 @@ def peizong_d_sources():
         "service/rtc_compat.py",
         "experiments/presenter-50fps/idle_scheduler.py",
         "experiments/presenter-50fps/motion_transitions.py",
+        "experiments/presenter-v2-1080/engine_baseline.py",
         "experiments/presenter-v2-1080/live_engine_v2.py",
         "experiments/presenter-v2-1080/video_encoder.py",
     ):

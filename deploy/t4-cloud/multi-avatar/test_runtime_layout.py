@@ -98,6 +98,9 @@ class LayoutTests(unittest.TestCase):
             "session_lifecycle.py", "capture_session.js", "video_policy.py",
             "seed_events.py", "playback_commands.py",
         )}
+        extra.add("avatar-2d/experiments/presenter-v2-1080/engine_baseline.py")
+        # The tools path of this kiosk is a symlink to its read-only runtime volume.
+        self.assertFalse(any(name.startswith("avatar-2d/tools/") for name in sources))
         self.assertEqual(set(sources.values()), original | extra)
         actual = {p.relative_to(self.package).as_posix() for p in self.package.rglob("*") if p.is_file()}
         self.assertEqual(actual, set(sources) | {"SHA256SUMS"})
