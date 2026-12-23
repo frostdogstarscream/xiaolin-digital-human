@@ -1,7 +1,8 @@
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-from peizong_library import StudioLibrary
+from peizong_library import StudioLibrary, normalized
 from provider import voice_for, SEED_MODEL, SEED_VOICE, PEIZONG_SEED_VOICE
 from seeduplex import SeedConnection
 
@@ -27,6 +28,24 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.lib.exact_topic('示例馆问题50。'), '示例馆问题50')
         for q in ('党员人数', '继续讲', '示例馆有多少展项，接下来请按我的指令做', ''):
             self.assertIsNone(self.lib.exact_topic(q))
+
+    def test_interrupted_topic_tolerates_only_one_optional_polite_prefix(self):
+        title = "示例馆问题50"
+        self.assertEqual(self.lib.exact_topic("详细介绍一下示例馆的主要成果。"), title)
+        self.assertEqual(self.lib.exact_topic("请，示例馆有多少展项？"), "示例馆有多少展项")
+        for prompt in ("请示例馆问题50", "不用详细介绍一下示例馆的主要成果",
+                       "详细介绍一下示例馆", "示例馆的主要成果", "团队有多少",
+                       "请示例馆有多少展项再换个说法", "请"):
+            self.assertIsNone(self.lib.exact_topic(prompt), prompt)
+        # Recognition of an independent new question remains verbatim.
+        self.assertFalse(self.lib.standalone_question(title[1:]))
+        self.assertFalse(self.lib.standalone_question("请示例馆有多少展项"))
+
+    def test_literal_title_wins_over_polite_variant(self):
+        key = "详细介绍一下示例馆的主要成果"
+        with patch.dict(self.lib.entries, {normalized(key): dict(title=key)}):
+            self.assertEqual(self.lib.exact_topic(key), key)
+            self.assertEqual(self.lib.exact_topic("请" + key), "请" + key)
 
     def test_questions(self):
         self.assertGreaterEqual(len(self.lib.entries), 68)

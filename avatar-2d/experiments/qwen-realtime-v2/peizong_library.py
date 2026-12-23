@@ -43,7 +43,14 @@ class StudioLibrary:
 
     def exact_topic(self, question):
         """Return only a catalog title, never visitor text or a partial match."""
-        entry = self.entries.get(normalized(question))
+        key = normalized(question)
+        entry = self.entries.get(key)
+        # ASR sometimes adds or drops one polite "请" at the start. Only
+        # vary that particle, never a shorter phrase, alias or fuzzy hit.
+        # A literal published title always has priority.
+        if not entry and key and not key.startswith("请请"):
+            alternate = key[1:] if key.startswith("请") else "请" + key
+            entry = self.entries.get(alternate)
         return entry["title"] if entry else None
 
     def lookup(self, query):
