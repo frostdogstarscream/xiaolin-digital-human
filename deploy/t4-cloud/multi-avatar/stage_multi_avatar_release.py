@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 
 import release_guard as guard
+import runtime_layout
 
 BASE = guard.BASE
 PEIZONG_SRC = BASE / "peizong-v2"
@@ -102,16 +103,7 @@ def stage(vad_ms=None, xiaolin_only=False, spare=False, kiosk=False):
         (root / name).symlink_to("/eval/avatar-2d/" + name, target_is_directory=True)
     shutil.copy2(source_release / "avatar-2d/source-manifest.json", root / "source-manifest.json")
 
-    # Apply upgraded multi-avatar package files
-    shutil.copy2(PKG / "service/gesture_planner.py", root / "service/gesture_planner.py")
-    for fname in ("engine50.py", "render50.py", "encoder50.py"):
-        shutil.copy2(PKG / "presenter-50fps" / fname, root / "experiments/presenter-50fps" / fname)
-    for fname in ("cloud_runtime.py","video_policy.py", "seed_events.py","session_lifecycle.py","turn_manager.py","kiosk_policy.py","admin.html","wake_gate.py", "provider.py", "reply_trace.py", "seeduplex.py", "capabilities.py", "fay_bridge.py", "gateway50.py", "index.html", "demo.js",
-                  "human_turn_helpers.py", "log_writer.py", "performance_monitor.py", "performance_monitor.js", "capture_session.js", "fay_audio.py", "adaptive_endpoint.py", "knowledge_bridge.py", "dialogue_logger.py"):
-        shutil.copy2(PKG / "qwen-realtime-v2" / fname, root / "experiments/qwen-realtime-v2" / fname)
-    library = PKG / "qwen-realtime-v2/peizong_library.py"
-    if library.is_file():
-        shutil.copy2(library, root / "experiments/qwen-realtime-v2/peizong_library.py")
+    runtime_layout.install(PKG, root, require_peizong=not xiaolin_only)
 
     def _link_or_copy(src_file, dst_file):
         try:

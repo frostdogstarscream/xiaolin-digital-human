@@ -1,0 +1,155 @@
+// Node 20+ with Playwright and local Chrome. Fixed loopback candidate, no real microphone.
+'use strict';
+const assert = require('node:assert/strict');
+const {chromium} = require('playwright');
+const origin = 'http://127.0.0.1:18778';
+const release = process.argv[2];
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function health(){
+  const response = await fetch(origin+'/api/health', {redirect:'error', signal:AbortSignal.timeout(4500)});
+  assert.equal(response.status, 200);
+  const h = await response.json();
+  assert.equal(h.release_id, release);
+  assert.equal(h.kiosk, true);
+  assert.equal(h.avatar_id,'peizong');
+  assert.equal(h.material_version,'peizong-phase1-D-hair');
+  assert.equal(h.model, 'doubao-seeduplex-3.0');
+  assert.equal(h.video_fps, 50);
+  assert.ok(!h.render_error);
+  return h;
+}
+
+async function idle(){
+  for(let attempt=0; attempt<60; attempt++){
+    const h = await health();
+    if(!h.session_present && !h.provider_connected && !h.audio_queue &&
+       !h.rtc_connected && h.lifecycle.opened===h.lifecycle.closed)return h;
+    await wait(250);
+  }
+  throw Error('Previous session did not release its media');
+}
+
+async function stopBeforeOffer(page){
+  await page.evaluate(async ()=>{
+    const ws = new WebSocket('ws://127.0.0.1:18778/ws');
+    await new Promise((resolve,reject)=>{
+      const timer = setTimeout(()=>{ws.close();reject(Error('Control timeout'));},6000);
+      let ready = false;
+      ws.onmessage = msg=>{
+        if(JSON.parse(msg.data).type==='ready'){
+          ready=true;
+          ws.close(1000);
+        }
+      };
+      ws.onclose = ()=>{
+        clearTimeout(timer);
+        if(ready)resolve();
+        else reject(Error('No ready event'));
+      };
+    });
+  });
+  await idle();
+}
+
+function injectFakeMicrophone(){
+  window.testStreams=[];
+  // The first permission result is deliberately held across a control reconnect.
+  navigator.mediaDevices.getUserMedia=async ()=>{
+    const audio=new AudioContext();
+    const dst=audio.createMediaStreamDestination();
+    const entry={audio,stream:dst.stream};
+    window.testStreams.push(entry);
+    if(window.testStreams.length===1)await new Promise(done=>{entry.allow=done;});
+    return dst.stream;
+  };
+}
+
+async function exercise(browser){
+  const errors=[];
+  const page=await browser.newPage({viewport:{width:1070,height:800},deviceScaleFactor:1.2});
+  page.on('pageerror',e=>errors.push(e.name));
+  await page.goto(origin+'/api/health');
+  for(let i=0; i<8; i++)await stopBeforeOffer(page);
+  await page.addInitScript(injectFakeMicrophone);
+  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+  const until=predicate=>page.waitForFunction(predicate,null,{timeout:40000});
+  const listening=()=>until(()=>window.qwenDemo?.ready && qwenDemo.listening && !!qwenDemo.mic
+                            && document.querySelector('#avatar').videoWidth===1080);
+  await until(()=>!!window.testStreams[0]?.allow);
+  await page.evaluate(()=>{
+    for(let i=0;i<4;i++)document.querySelector('#sound-prompt').click();
+  });
+  await wait(300);
+  assert.equal(await page.evaluate(()=>testStreams.length),1);
+  await page.evaluate(()=>qwenDemo.ws.close());
+  await listening();
+  await page.evaluate(()=>testStreams[0].allow());
+  await until(()=>testStreams[0].stream.getAudioTracks()[0].readyState==='ended');
+  assert.deepEqual(await page.evaluate(()=>[
+    testStreams.length, qwenDemo.mic.stream===testStreams[1].stream,
+    qwenDemo.events.filter(e=>e.type==='listen_ready').length]),[2,true,1]);
+
+  // Lose a device. The old capture should be torn down before the next tap.
+  await page.evaluate(()=>{
+    window.lastContext=qwenDemo.mic.context;
+    qwenDemo.mic.stream.getAudioTracks()[0].dispatchEvent(new Event('ended'));
+  });
+  await until(()=>!qwenDemo.mic && lastContext.state==='closed');
+  await page.evaluate(()=>document.querySelector('#sound-prompt').click());
+  await listening();
+  // Reopen the capture without renegotiating the RTC peer.
+  for(let i=0; i<4; i++){
+    await page.evaluate(()=>{
+      window.lastContext=qwenDemo.mic.context;
+      document.querySelector('#mic').click();
+      document.querySelector('#mic').click();
+    });
+    await listening();
+    assert.equal(await page.evaluate(()=>lastContext.state),'closed');
+  }
+  // Browser lifecycle simulation includes a back/forward-cache restore.
+  await page.evaluate(()=>{
+    window.lastContext=qwenDemo.mic.context;
+    window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+  });
+  await until(()=>!qwenDemo.ws && !qwenDemo.pc && !qwenDemo.mic && lastContext.state==='closed');
+  await idle();
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  await listening();
+  await page.evaluate(()=>qwenDemo.ws.close());
+  await until(()=>!qwenDemo.ready);
+  await listening();
+  const counts=await page.evaluate(()=>({
+    requests:testStreams.length,
+    liveTracks:testStreams.flatMap(r=>r.stream.getAudioTracks()).filter(t=>t.readyState==='live').length,
+    listenReady:qwenDemo.events.filter(e=>e.type==='listen_ready').length,
+    video:[document.querySelector('#avatar').videoWidth,document.querySelector('#avatar').videoHeight]
+  }));
+  assert.equal(counts.liveTracks,1);
+  assert.equal(counts.requests,9);
+  assert.equal(counts.listenReady,8);
+  assert.deepEqual(counts.video,[1080,1920]);
+  await page.evaluate(()=>Promise.all(testStreams.map(r=>r.audio.close())));
+  await page.close();
+  assert.deepEqual(errors,[]);
+  return counts;
+}
+
+async function main(){
+  assert.match(release||'',/^[a-f0-9]{12}$/, 'Provide the expected lab release ID');
+  const initial=await health();
+  assert.ok(!initial.session_present && !initial.provider_connected);
+  const browser=await chromium.launch({channel:'chrome',headless:true,
+    args:['--mute-audio','--no-proxy-server','--autoplay-policy=no-user-gesture-required',
+          '--use-fake-device-for-media-stream']});
+  try{
+    const result=await exercise(browser);
+    const end=await idle();
+    const opened=end.lifecycle.opened-(initial.lifecycle.opened||0);
+    assert.equal(opened,12);
+    assert.equal(end.lifecycle.closed-(initial.lifecycle.closed||0),opened);
+    console.log(JSON.stringify({release,...result,opened,closed:opened}));
+  }finally{await browser.close();}
+}
+main().catch(e=>{console.error(e.message.slice(0,400));process.exitCode=1;});
