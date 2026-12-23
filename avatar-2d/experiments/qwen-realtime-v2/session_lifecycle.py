@@ -90,6 +90,8 @@ class SessionLifetime:
 
     async def _cleanup(self, code, clear_queue):
         s = self.session
+        if getattr(s, "performance", None):
+            s.performance.close()
         if self.negotiating is not None:
             self.negotiating.cancel()
             await asyncio.gather(self.negotiating, return_exceptions=True)

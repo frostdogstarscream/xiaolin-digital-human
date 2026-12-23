@@ -5,7 +5,7 @@ import numpy as np
 from aiohttp import web,WSMsgType
 from provider import QwenConnection,ProviderError,MODEL,VOICE,voice_for,SEED_MODEL
 from seeduplex import SeedConnection, seed_available
-from reply_trace import ReplyTrace, stamp, drain
+from reply_trace import ReplyTrace, stamp, drain, write_playback, timing_writer_status
 from capabilities import (
     Settings,Router,COORDINATOR,AVATARS,avatar_profile,coordinator_tool_for,
     public_avatar_catalog,instruction,credentials,beijing_date_str,
@@ -184,7 +184,7 @@ async def negotiate_media(pc,player,sdp):
     video.setCodecPreferences(sorted(codecs,key=lambda c:c.name not in ('H264','rtx')))
     await pc.setRemoteDescription(RTCSessionDescription(type='offer',sdp=sdp))
     paced=os.getenv('XIAOLIN_RTP_PACING')=='1'
-    if paced or os.getenv('XIAOLIN_RTP_PROBE')=='1':
+    if paced or os.getenv('XIAOLIN_RTP_PROBE')=='1' or getattr(player,'trace_sender',False):
         from performance_monitor import VideoPacer
         VideoPacer.install(pc, video.sender,enabled=paced)
     await pc.setLocalDescription(await pc.createAnswer())
@@ -238,6 +238,8 @@ class XiaolinPlayer(HumanPlayer):
         yuv=cv2.cvtColor(frame,cv2.COLOR_BGR2YUV_I420)
         make_frame=getattr(VideoFrame,'from_numpy_buffer',VideoFrame.from_ndarray)
         self.video._queue.put((make_frame(yuv,format='yuv420p'),None))
+        if getattr(self,'media_probe',None):
+            self.media_probe.pushed(time.monotonic())
 
 
 class Session:
@@ -478,6 +480,9 @@ class Session:
                 self.p=self.gateway.engine.Presenter(opt,self.gateway.assets,callback)
                 player=XiaolinPlayer if (kiosk.PEIZONG or AVATARS==('xiaolin',)) and self.gateway.settings.value['lipsync_backend']=='wav2lip' else HumanPlayer
                 self.player=player(self.p);self.pc=rtc_manager.RTCPeerConnection()
+                if kiosk.PEIZONG and getattr(self,'performance',None):
+                    self.player.trace_sender=getattr(self,'acceptance',False)
+                    self.player.media_probe=self.performance.start(validation=self.player.trace_sender)
                 data,_=prepare_local_offer(data)
                 await self.lifetime.negotiate(negotiate_media(self.pc,self.player,data['sdp']))
                 if self.closed or self.gateway.owner is not self:
@@ -590,8 +595,10 @@ class Session:
             await self.emit('playback_done',response_id=job['id'],total_ms=round(job.get('enqueued_ms',0)))
             fields={k:v for k,v in job.items() if k in ('id','first_pcm_at','created_at','first_play_at','ended_at','audio_bytes','delta_count')}
             if 'first_play_at' in job:fields.update(self.playback_timing(job))
-            with (OUT/'playback-metrics.jsonl').open('a') as log:log.write(json.dumps(fields)+'\n')
             turn=job['turn']
+            write_playback(getattr(self.gateway.settings,'directory',OUT),fields,turn.get('id'),
+                           self.validation or getattr(self,'acceptance',False),
+                           legacy_output=None if kiosk.PEIZONG else OUT)
             if not turn.get('cancelled'):
                 turn['completed']=True;turn['answer']=job['text']
                 self.has_greeted=True
@@ -1872,7 +1879,7 @@ class Gateway:
         except Exception:
             await self.http.close()
             raise
-        self.fay_runner=FayTurnRunner(self.http)
+        if not kiosk.PEIZONG:self.fay_runner=FayTurnRunner(self.http)
         self.monitor=asyncio.create_task(self.monitor_motion())
         self._warm_task=asyncio.create_task(self._warm_welcome_cache())
         if kiosk.PEIZONG:return
@@ -2004,7 +2011,7 @@ class Gateway:
             kiosk=kiosk.ENABLED,
             knowledge_backend='peizong-qa-context' if kiosk.PEIZONG else 'm3.1' if kiosk.ENABLED else 'legacy',
             session_present=bool(session and not session.closed),
-            lifecycle=dict(self.lifecycle_counts),
+            lifecycle=dict(self.lifecycle_counts),timing_writer=timing_writer_status(),
             release_id=os.getenv('MULTI_AVATAR_RELEASE_ID'),
             avatar_id=aid,
             avatars=self.assets.available_avatars() if hasattr(self.assets,'available_avatars') else ['xiaolin'],

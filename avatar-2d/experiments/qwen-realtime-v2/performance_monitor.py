@@ -1,10 +1,70 @@
 """Bounded RTC observations and a rate-limited request for a fresh video frame."""
 import asyncio
+import gc
+import os
+import threading
 from collections import deque
 from pathlib import Path
 import time
 
 from reply_trace import enqueue, _id
+
+
+class MediaProbe:
+    """Session-scoped high-water marks. Keep no frames, audio, or request text."""
+
+    def __init__(self):
+        self.loop = self.timer = self.expected = self.last_video = self.gc_start = None
+        self.gc_ms = self.loop_ms = self.video_ms = 0.
+        self.count = 0
+        self.lock = threading.Lock()
+
+    def start(self, *, collect_gc=False):
+        if self.loop is not None:
+            return
+        self.loop = asyncio.get_running_loop()
+        self._tick()
+        if collect_gc:
+            gc.callbacks.append(self._gc)
+
+    def _tick(self):
+        now = self.loop.time()
+        if self.expected is not None:
+            self.loop_ms = max(self.loop_ms, (now-self.expected)*1000)
+        self.expected = now+.05
+        self.timer = self.loop.call_at(self.expected, self._tick)
+
+    def _gc(self, phase, info):
+        if phase == 'start':
+            self.gc_start = time.monotonic()
+        elif self.gc_start is not None:
+            self.gc_ms = max(self.gc_ms, (time.monotonic()-self.gc_start)*1000)
+            self.gc_start = None
+
+    def pushed(self, now):
+        # The renderer pushes batches on its own thread.
+        with self.lock:
+            if self.last_video is not None:
+                self.video_ms = max(self.video_ms, (now-self.last_video)*1000)
+            self.last_video = now
+            self.count += 1
+
+    def snapshot(self):
+        with self.lock:
+            gap, count = self.video_ms, self.count
+            self.video_ms = self.count = 0
+        row = dict(push_gap_ms=round(gap, 1), pushed_frames=count,
+                   loop_delay_ms=round(self.loop_ms, 1), gc_ms=round(self.gc_ms, 1))
+        self.gc_ms = self.loop_ms = 0.
+        return row
+
+    def close(self):
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        if self._gc in gc.callbacks:
+            gc.callbacks.remove(self._gc)
+        self.loop = self.expected = None
 
 
 class VideoPacer:
@@ -16,7 +76,7 @@ class VideoPacer:
         self.enabled = enabled
         self.packet_count = 0
         self.last_seq = None
-        self.timestamp = None
+        self.timestamp = self.last_frame = None
         self.reset_stats()
 
     @classmethod
@@ -54,10 +114,11 @@ class VideoPacer:
     def reset_stats(self):
         self.peak = self.waits = self.frames = 0
         self.requests = self.misses = self.late = self.peak_burst = 0
-        self.longest = self.oversleep = 0.
+        self.longest = self.oversleep = self.frame_gap = 0.
 
     def snapshot(self):
-        row = dict(paced_frames=self.frames if self.enabled else 0, max_frame_bytes=self.peak,
+        row = dict(send_gap_ms=round(self.frame_gap*1000, 1), sent_frames=self.frames,
+                   paced_frames=self.frames if self.enabled else 0, max_frame_bytes=self.peak,
                    nack_requests=self.requests, history_misses=self.misses, nack_age_128_511=self.late,
                    max_burst_bytes=self.peak_burst,
                    pacing_waits=self.waits, max_pacing_ms=round(self.longest*1000, 2),
@@ -71,6 +132,9 @@ class VideoPacer:
             stamp = packet[4:8]
             if self.timestamp != stamp:
                 self.timestamp, self.start, self.size, self.waited = stamp, self.clock(), 0, 0.
+                if self.last_frame is not None:
+                    self.frame_gap = max(self.frame_gap, self.start-self.last_frame)
+                self.last_frame = self.start
                 self.frames += 1
                 self.index = self.burst = 0
                 self.count = self.packet_count
@@ -111,8 +175,20 @@ class PerformanceMonitor:
         self.directory = Path(directory)
         self.windows = deque(maxlen=60)
         self.last = None
+        self.probe = None
         self.last_refresh = None
         self.zero_decode = 0
+
+    def start(self, *, validation=False):
+        if self.probe is None:
+            self.probe = MediaProbe()
+            self.probe.start(collect_gc=validation)
+        return self.probe
+
+    def close(self):
+        if self.probe:
+            self.probe.close()
+            self.probe = None
 
     def _recover_video(self, pc, now, row):
         # Only this session's active video sender. Never let client metrics
@@ -155,12 +231,15 @@ class PerformanceMonitor:
                          'presentation_stalled' if safe.get('presented_fps')==0 else 'receiving')
         if isinstance(getattr(pc,'video_pacer',None),VideoPacer):
             safe.update(pc.video_pacer.snapshot())
+        if self.probe:
+            safe.update(self.probe.snapshot())
         self._recover_video(pc,now,safe)
         self.last = now
         self.windows.append(safe)
         area = 'validation-timing' if validation else 'timing'
         enqueue(self.directory/area/'media.jsonl',
-                dict(safe,time_ms=round(time.time()*1000),turn_id=_id((turn or {}).get('id'))))
+                dict(safe,time_ms=round(time.time()*1000),validation=validation,
+                     release_id=_id(os.getenv('MULTI_AVATAR_RELEASE_ID')),turn_id=_id((turn or {}).get('id'))))
 
     def summary(self):
         return dict(latest=self.windows[-1] if self.windows else None,

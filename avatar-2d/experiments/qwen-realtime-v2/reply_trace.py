@@ -4,14 +4,12 @@ import json
 import logging
 import os
 import re
-import threading
+from collections import deque
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 LIMIT_MS = 1000
-_LOCK = threading.Lock()
-_WRITES = set()
 
 
 def _id(value):
@@ -19,26 +17,61 @@ def _id(value):
 
 
 def _write(path, record):
-    try:
-        with _LOCK:
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if path.exists() and path.stat().st_size >= 8 * 1024 * 1024:
-                path.replace(path.with_suffix('.jsonl.1'))
-            with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a') as f:
-                f.write(json.dumps(record, separators=(',', ':')) + '\n')
-    except OSError:
-        logging.getLogger('qwen').exception('Cannot append reply timing')
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.exists() and path.stat().st_size >= 8 * 1024 * 1024:
+        path.replace(path.with_suffix('.jsonl.1'))
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'a') as f:
+        f.write(json.dumps(record, separators=(',', ':')) + '\n')
 
 
-def enqueue(path, row):
-    task = asyncio.create_task(asyncio.to_thread(_write, path, row))
-    _WRITES.add(task)
-    task.add_done_callback(_WRITES.discard)
+class TimingWriter:
+    """A single FIFO worker per gateway. Disk pressure never blocks media tasks."""
+
+    def __init__(self, capacity=256):
+        self.capacity = capacity
+        self.queue = deque()
+        self.task = None
+        self.rejected = self.errors = 0
+
+    def submit(self, path, row):
+        if len(self.queue) >= self.capacity:
+            self.rejected += 1
+            return False
+        self.queue.append((path, row))
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self._run())
+        return True
+
+    async def _run(self):
+        while self.queue:
+            path, row = self.queue.popleft()
+            try:
+                await asyncio.to_thread(_write, path, row)
+            except Exception as exc:
+                self.errors += 1
+                if self.errors in (1, 10, 100):
+                    logging.getLogger('qwen').warning("Timing write failed (%s)", type(exc).__name__)
+
+    async def drain(self):
+        if self.task is not None and not self.task.done():
+            await asyncio.shield(self.task)
+
+    def status(self):
+        return dict(pending=len(self.queue), rejected=self.rejected, errors=self.errors)
 
 
-async def drain():
-    if _WRITES:
-        await asyncio.gather(*list(_WRITES), return_exceptions=True)
+_writer = TimingWriter()
+enqueue = _writer.submit
+drain = _writer.drain
+timing_writer_status = _writer.status
+
+
+def write_playback(directory, fields, turn_id, validation, legacy_output=None):
+    area = 'validation-timing' if validation else 'timing'
+    output = Path(directory)/area if legacy_output is None or validation else legacy_output
+    row = dict(fields, id=_id(fields.get('id')), turn_id=_id(turn_id),
+               release_id=_id(os.getenv('MULTI_AVATAR_RELEASE_ID')), validation=validation)
+    enqueue(output/'playback-metrics.jsonl', row)
 
 
 def stamp(event, now):
