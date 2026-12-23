@@ -32,6 +32,25 @@ def sources(*, peizong):
     return files
 
 
+def peizong_d_sources():
+    """Pin the D kiosk tree, including helpers otherwise inherited from the last release."""
+    files = {
+        ("avatar-2d/" if name.startswith("service/") else "avatar-2d/experiments/") + name: source
+        for name, source in sources(peizong=True).items()
+    }
+    for name in (
+        "service/rtc_compat.py",
+        "experiments/presenter-50fps/idle_scheduler.py",
+        "experiments/presenter-50fps/motion_transitions.py",
+        "experiments/presenter-v2-1080/live_engine_v2.py",
+        "experiments/presenter-v2-1080/video_encoder.py",
+    ):
+        files["avatar-2d/" + name] = "avatar-2d/" + name
+    for name in ("peizong_qa.psv", "demo_role_a_studio_kb_20260901.json"):
+        files["state/" + name] = "deploy/t4-cloud/multi-avatar/" + name
+    return files
+
+
 def install(package, root, *, require_peizong):
     """Check every runtime dependency before writing any of them into a fresh stage."""
     package, root = Path(package), Path(root)

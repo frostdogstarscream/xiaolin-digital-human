@@ -1,0 +1,195 @@
+// Opt-in, real model usage. Inputs are fixed synthetic 16 kHz mono PCM16 clips.
+// No microphone, on-screen text, dialogue content or credentials in test output.
+'use strict';
+const assert = require('node:assert/strict');
+const {readFileSync, lstatSync} = require('node:fs');
+const {join} = require('node:path');
+const {createHash} = require('node:crypto');
+const samples = {
+  "wake": "a8214880a1dc51b50856f7cdf7370565b241bc5b511bf9baaf60d293b04483dc",
+  "year": "e225caad1e191c604f15eeee6508c549d7dcf116ee9466e8859c1fbb7c624fba",
+  "team": "dfb3ce991c1da1ec5363d9a06432ad74f832f0e1f7f770583d884ea80489bcc5",
+  "listen": "810d63e4e2e9a9268b16a971a1c661b7eeb6f0c9fb54729a7ca49326d972c716",
+  "intro": "97e09567ce9b2792da22fdd961e6c2b6e7c7227a745a7a1879c1bc2d11abaa4b",
+  "stop": "3a4bcd6d042f556c44e05fa940e7a752fa14563c8619a41d69a3336dd69761be",
+  "pause": "d3dc9f59940c616da5a93d859070442d179e12c53a7fe704e3f3794651115772",
+  "bye": "ee3b07d0660f1d704e9c29d5b7a158ecac4592784740c0323df808229ff846fb",
+  "ask": "9388f9ac286ec344f0887be9fbd21a1bf81fc8306536fd693abe7f5821d99b28",
+  "wakeask": "8db3f5fd92b92dc43ea9a8d0775fee05dffbe773b25543cf75febae64fbe15d3",
+  "talk3": "bcd00ee751646eebffba09f9570c7b02261852f25b0707c376c457198ee92983",
+  "long": "4e0bf458cad5997848338fdf5ec7bb3794f619029a7eb00577de02dfa95eaa2e",
+  "joint": "d52dc2ec5edc1073145ff33f2b019f2f31859d92552f2079e0737945a7e134fe"
+};
+
+function prepare(folder){
+  const clips={};
+  for(const [key,hash] of Object.entries(samples)){
+    const path=join(folder, key+'.pcm');
+    const info=lstatSync(path);
+    assert.ok(info.isFile() && info.size <= 32000*7 && info.size%2===0,key);
+    const pcm=readFileSync(path);
+    assert.equal(createHash('sha256').update(pcm).digest('hex'),hash,'Unexpected test clip '+key);
+    clips[key]=pcm.toString('base64');
+  }
+  return (browser, origin, mode)=>exercise(browser,origin,clips,mode);
+}
+
+function syntheticMic(){
+  navigator.mediaDevices.getUserMedia=async ()=>{
+    const context=new AudioContext(), dst=context.createMediaStreamDestination();
+    await context.resume();
+    window.playClip=base=>{
+      const bytes=Uint8Array.from(atob(base),x=>x.charCodeAt(0));
+      const pcm=new Int16Array(bytes.buffer);
+      const buffer=context.createBuffer(1,pcm.length,16000);
+      buffer.copyToChannel(Float32Array.from(pcm,x=>x/32768),0);
+      const source=context.createBufferSource();
+      source.buffer=buffer;
+      source.connect(dst);
+      source.start();
+    };
+    return dst.stream;
+  };
+}
+
+async function videoStats(){
+  const stats=await qwenDemo.pc.getStats();
+  const values=[...stats.values()];
+  const v=values.find(x=>x.type==='inbound-rtp' && x.kind==='video');
+  const selected=values.find(x=>x.type==='transport' && x.selectedCandidatePairId);
+  const pair=stats.get(selected?.selectedCandidatePairId);
+  const local=stats.get(pair?.localCandidateId);
+  return {at:performance.now(),type:local?.candidateType,protocol:local?.protocol,
+    relay:local?.relayProtocol,decoded:v?.framesDecoded,freezes:v?.freezeCount,
+    freezeMs:Math.round(v?.totalFreezesDuration*1000),lost:v?.packetsLost,dropped:v?.framesDropped};
+}
+
+async function checkBusy(browser,origin){
+  const other=await browser.newPage();
+  try{
+    await other.addInitScript(syntheticMic);
+    await other.goto(origin+'/',{waitUntil:'domcontentloaded'});
+    await other.waitForFunction(()=>document.querySelector('#rtc')?.innerText.includes('请关闭其他')
+      && !qwenDemo.ready && !qwenDemo.mic,null,{timeout:8000});
+  }finally{await other.close();}
+}
+
+async function exercise(browser,origin,clips,mode='dialogue'){
+  assert.equal(origin,'http://127.0.0.1:18778');
+  const page=await browser.newPage({viewport:{width:1070,height:800},deviceScaleFactor:1.2});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.name));
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  try{
+    await page.addInitScript(syntheticMic);
+    await page.goto(origin+(mode==='relay'?'/?rtc_route=udp':'/'),{waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>window.qwenDemo?.listening && qwenDemo.mic && qwenDemo.ready &&
+      qwenDemo.wakeState==='waiting' && document.querySelector('#avatar').videoWidth===1080,null,{timeout:40000});
+    await page.evaluate(()=>{
+      window.checks=[];
+      qwenDemo.ws.addEventListener('close',()=>checks.push({type:'close'}));
+      qwenDemo.ws.addEventListener('message',m=>{
+        const e=JSON.parse(m.data);
+        if(['error','transcription_failed','interrupted','playing','playback_done','wake_detected',
+            'assistant_text','user_text','wake_state'].includes(e.type)){
+          checks.push({type:e.type,source:e.source,state:e.state,text:e.text,at:performance.now()});
+        }
+      });
+    });
+    await wait(600);
+    const before=await page.evaluate(videoStats);
+    if(mode==='busy')await checkBusy(browser,origin);
+    const results=[];
+    async function expect(clip,kind,minimum=1,timeout=18000){
+      await page.waitForFunction(({kind,minimum})=>checks.filter(e=>e.type===kind).length>=minimum ||
+        checks.some(e=>['error','close','transcription_failed'].includes(e.type)),{kind,minimum},{timeout})
+        .catch(()=>{throw Error(clip+' timed out waiting for '+kind);});
+      assert.ok(await page.evaluate(()=>!checks.some(e=>['error','close','transcription_failed'].includes(e.type))),clip);
+    }
+    async function speak(clip,command){
+      await wait(mode==='dialogue'?950:1000); // outside the previous reply's acoustic tail
+      await page.evaluate(base=>{checks.length=0;playClip(base);},clips[clip]);
+      await expect(clip,'playing');
+      if(command){
+        await wait(790);
+        await page.evaluate(base=>playClip(base),clips[command]);
+        if(command!=='talk3')await expect(command,'interrupted',1,7000);
+      }
+      const stop=command==='stop'||command==='pause';
+      const next=['joint','ask','wakeask'].includes(command);
+      if(next)await expect(command,'playing',2);
+      if(!stop)await expect(command||clip,'playback_done',1,125000);
+      if(clip==='bye'){
+        await page.waitForFunction(()=>qwenDemo.wakeState==='waiting' && !qwenDemo.provider,null,{timeout:9000});
+      }
+      await wait(mode==='dialogue'?350:520);
+      const result=await page.evaluate(()=>{
+        const count=type=>checks.filter(e=>e.type===type).length;
+        const question=checks.findLast(e=>e.type==='user_text')?.text||'';
+        const last=checks.findLast(e=>e.type==='assistant_text')?.text||'';
+        const ack=checks.filter(e=>e.type==='interrupted');
+        const video=document.querySelector('#avatar');
+        return {spoken:count('playing'),ended:count('playback_done'),wakes:count('wake_detected'),
+          questions:count('user_text'),interrupts:ack.map(x=>x.source),wake:qwenDemo.wakeState,
+          heard:/听/.test(question) && /听|可以|清楚|能/.test(last),
+          hasTeamQuestion:/多少.{0,3}党员/.test(question),
+          hasYearQuestion:/哪.{0,2}年/.test(question),
+          team:/(?:12|十二)(?:名|位|人|个)/.test(last),year:/2014|二[〇零一]一四/.test(last),
+          ready:qwenDemo.ready && qwenDemo.listening && qwenDemo.pc?.connectionState==='connected' &&
+            video.videoWidth===1080 && video.videoHeight===1920,
+          failures:checks.some(e=>['error','close','transcription_failed'].includes(e.type))};
+      });
+      const label=command||clip;
+      assert.ok(result.ready && !result.failures,label);
+      assert.equal(result.wake,clip==='bye'?'waiting':'awake',label);
+      assert.equal(result.spoken,next?2:1,label);
+      assert.equal(result.ended,stop?0:1,label);
+      assert.equal(result.wakes,clip==='wake'?1:0,label);
+      assert.equal(result.questions,clip==='wake'?0:next?2:1,label);
+      assert.deepEqual(result.interrupts,next||stop?['voice']:[],label);
+      if(clip==='team'||['ask','joint'].includes(command)){
+        assert.ok(result.hasTeamQuestion,label+' missing the question about party membership');
+        assert.ok(result.team,label+' incorrect member count');
+      }
+      if(clip==='year'||command==='wakeask'){
+        assert.ok(result.hasYearQuestion,label+' missing the question about the year');
+        assert.ok(result.year,label+' incorrect year');
+      }
+      if(clip==='listen')assert.ok(result.heard,label);
+      results.push(label);
+    }
+    for(const clip of ['wake','year','team','listen'])await speak(clip);
+    if(mode==='dialogue'){
+      await speak('intro','stop');
+      await speak('team');
+      await speak('intro','ask');
+      await speak('intro','wakeask');
+      await speak('intro','joint');
+      await speak('year','talk3');
+      await speak('bye');
+      await speak('wake');
+      await speak('team');
+    }
+    const after=await page.evaluate(videoStats);
+    const turns=await page.evaluate(()=>qwenDemo.latency.history
+      .filter(x=>x.source==='voice' && Number.isFinite(x.voice_to_remote_ms))
+      .map(x=>({firstMs:x.voice_to_remote_ms,asrMs:x.tail_to_stop_ms,
+        modelMs:x.stop_to_pcm_ms,renderMs:x.pcm_to_play_ms,browserMs:x.play_notice_to_sound_ms})));
+    if(mode==='dialogue')assert.ok(turns.length>=10,'Missing browser audio observations');
+    else assert.equal(turns.length,3,'Expected one observed response for each ordinary question');
+    if(mode==='relay'){
+      assert.equal(after.type,'relay');
+      assert.equal(after.relay,'udp');
+    }
+    const diff=k=>after[k]-before[k];
+    const summary={remoteAudio:turns.length,route:after.type,protocol:after.protocol,
+      relay:after.relay,fps:Math.round(diff('decoded')*10000/diff('at'))/10,
+      freezes:diff('freezes'),freezeMs:diff('freezeMs'),framesDropped:diff('dropped'),
+      lost:diff('lost'),turns:mode==='dialogue'?undefined:turns};
+    assert.ok(Number.isFinite(summary.fps)&&summary.fps>0,'Video never decoded');
+    assert.ok(Number.isFinite(summary.freezes)&&Number.isFinite(summary.framesDropped),'Missing video measurements');
+    assert.deepEqual(errors,[]);
+    return {passed:results,...summary};
+  }finally{await page.close();}
+}
+module.exports={prepare};

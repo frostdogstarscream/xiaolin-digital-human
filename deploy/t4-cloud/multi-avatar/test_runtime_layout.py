@@ -86,3 +86,42 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Duplicate"):
             layout.install(self.app,self.target,require_peizong=True)
         self.assertFalse(self.target.exists())
+
+    def test_d_kiosk_pins_the_whole_baseline_and_only_adds_reviewed_modules(self):
+        import hashlib
+        import json
+        build_package.build(self.package, peizong_d=True)
+        sources = layout.peizong_d_sources()
+        baseline = build_package.HERE / "baselines/peizong-1e0b9ee8e5b2.sha256"
+        original = {line.split("  ", 1)[1] for line in baseline.read_text().splitlines()}
+        extra = {"avatar-2d/experiments/qwen-realtime-v2/" + name for name in (
+            "session_lifecycle.py", "capture_session.js", "video_policy.py",
+            "seed_events.py", "playback_commands.py",
+        )}
+        self.assertEqual(set(sources.values()), original | extra)
+        actual = {p.relative_to(self.package).as_posix() for p in self.package.rglob("*") if p.is_file()}
+        self.assertEqual(actual, set(sources) | {"SHA256SUMS"})
+        for line in (self.package / "SHA256SUMS").read_text().splitlines():
+            digest, name = line.split("  ",1)
+            data = (self.package / name).read_bytes()
+            self.assertEqual(hashlib.sha256(data).hexdigest(),digest)
+            self.assertEqual(data.replace(b"\r\n", b"\n"),
+                             (build_package.PROJECT / sources[name]).read_bytes().replace(b"\r\n",b"\n"))
+        refs = self.package / "state"
+        docs = json.loads((refs / "demo_role_a_studio_kb_20260901.json").read_bytes())
+        qa = (refs / "peizong_qa.psv").read_text("utf8").splitlines()
+        self.assertEqual(len(docs),10)
+        self.assertGreaterEqual(len(qa),68)
+        for row in qa:
+            idx, question, aliases, answer = row.split("|")
+            self.assertTrue(1 <= int(idx) <= len(docs) and question and answer)
+        self.assertFalse(self.app.exists())
+
+    def test_cannot_mix_kiosk_profiles_or_overwrite_an_existing_target(self):
+        with self.assertRaisesRegex(ValueError, "one avatar profile"):
+            build_package.build(self.package, xiaolin_only=True, peizong_d=True)
+        self.assertFalse(self.package.exists())
+        self.package.mkdir()
+        with self.assertRaises(FileExistsError):
+            build_package.build(self.package, peizong_d=True)
+        self.assertFalse(list(self.package.iterdir()))

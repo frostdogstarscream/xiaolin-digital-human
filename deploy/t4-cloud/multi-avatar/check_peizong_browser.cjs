@@ -138,17 +138,41 @@ async function exercise(browser){
 
 async function main(){
   assert.match(release||'',/^[a-f0-9]{12}$/, 'Provide the expected lab release ID');
+  const [mode, folder] = process.argv.slice(3);
+  assert.ok(!mode || (['--dialogue','--matrix'].includes(mode) && folder),
+    'Use --dialogue or --matrix with the verified synthetic fixture directory');
   const initial=await health();
-  assert.ok(!initial.session_present && !initial.provider_connected);
+  assert.ok(!initial.session_present && !initial.provider_connected && !initial.rtc_connected);
+  assert.equal(initial.knowledge_backend, 'peizong-qa-context');
+  assert.equal(initial.settings.knowledge_enabled,true);
+  const dialogue=mode && require('./peizong_voice_test.cjs').prepare(folder);
   const browser=await chromium.launch({channel:'chrome',headless:true,
     args:['--mute-audio','--no-proxy-server','--autoplay-policy=no-user-gesture-required',
           '--use-fake-device-for-media-stream']});
   try{
-    const result=await exercise(browser);
+    const matrix=mode==='--matrix';
+    let result;
+    if(matrix){
+      result={};
+      for(const route of ['busy','relay','again']){
+        result[route]=await dialogue(browser,origin,route);
+        await idle();
+      }
+    }else{
+      result=dialogue ? await dialogue(browser, origin) : await exercise(browser);
+    }
     const end=await idle();
     const opened=end.lifecycle.opened-(initial.lifecycle.opened||0);
-    assert.equal(opened,12);
+    assert.equal(opened,matrix ? 3 : dialogue ? 1 : 12);
     assert.equal(end.lifecycle.closed-(initial.lifecycle.closed||0),opened);
+    if(mode==='--dialogue'){
+      for(const [key,count] of [['command_followups',3],['verified_followups',1]]){
+        assert.equal((end.lifecycle[key]||0)-(initial.lifecycle[key]||0),count,key);
+      }
+    }
+    for (const [key,count] of Object.entries(end.lifecycle)) {
+      if (/(_errors|_timeouts?|_failed|_stalled)$/.test(key))assert.equal(count,initial.lifecycle[key]||0,key);
+    }
     console.log(JSON.stringify({release,...result,opened,closed:opened}));
   }finally{await browser.close();}
 }
