@@ -169,6 +169,27 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(s.gateway.owner, new)
         self.assertFalse(new.closed)
 
+    async def test_close_ends_unfinished_candidate_gathering_only_on_retiring_peer(self):
+        for state, present, needed in (("new",False,False), ("new",True,True),
+                                       ("checking",True,True), ("completed",True,False),
+                                       ("failed",True,False), ("closed",None,False)):
+            s, order = session(), []
+            s.pc = NS(iceConnectionState=state, remoteDescription=present,
+                      addIceCandidate=AsyncMock(side_effect=lambda arg: order.append(arg)),
+                      close=AsyncMock(side_effect=lambda: order.append("close")))
+            await asyncio.gather(s.close(), s.close())
+            self.assertEqual(order, [None, "close"] if needed else ["close"])
+            self.assertEqual(s.lifetime.counts["ice_finished_on_close"], int(needed))
+
+    async def test_failed_end_of_candidates_still_closes_transport_and_websocket(self):
+        s = session()
+        s.pc = NS(iceConnectionState="checking", close=AsyncMock(),
+                  addIceCandidate=AsyncMock(side_effect=ConnectionError()))
+        await s.close()
+        self.assertEqual(s.lifetime.counts["ice_finish_errors"], 1)
+        s.pc.close.assert_awaited_once()
+        s.ws.close.assert_awaited_once()
+
     async def test_failed_peer_cleanup_still_releases_ws(self):
         s = session()
         s.pc = NS(close=AsyncMock(side_effect=RuntimeError("peer")))
@@ -424,6 +445,58 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         await gw.Gateway.monitor_session(s.gateway, s, None)
         s.sleep_voice.assert_not_awaited()
         await s.close()
+
+
+class AbandonedIceTests(unittest.TestCase):
+    """Real aiortc/aioice on IPv4 loopback, with no discovery server or media."""
+
+    def test_half_trickle_offer_has_no_pending_checks_or_retries_after_close(self):
+        import re
+        import aioice.ice
+        from aiortc import RTCPeerConnection, RTCConfiguration, RTCSessionDescription
+
+        async def exercise():
+            loop = asyncio.get_running_loop()
+            errors = []
+            loop.set_exception_handler(lambda _, event: errors.append(type(event.get('exception')).__name__))
+            # A local silent socket models a browser that never applies its answer.
+            sink, _ = await loop.create_datagram_endpoint(asyncio.DatagramProtocol, local_addr=('127.0.0.1',0))
+            pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+            peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+            try:
+                peer.addTransceiver('audio', direction='recvonly')
+                await peer.setLocalDescription(await peer.createOffer())
+                sdp = peer.localDescription.sdp.replace('a=end-of-candidates\r\n', '')
+                port = sink.get_extra_info('sockname')[1]
+                sdp, found = re.subn(r'127\.0\.0\.1 [0-9]+ typ host', f'127.0.0.1 {port} typ host', sdp)
+                self.assertEqual(found, 1)
+                await peer.close()
+                s = session()
+                s.pc = pc
+                await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type='offer'))
+                await pc.setLocalDescription(await pc.createAnswer())
+                await asyncio.sleep(.08)
+                self.assertEqual(pc.iceConnectionState, 'checking')
+                pending = [task for task in asyncio.all_tasks()
+                           if task.get_coro().__qualname__ in ('Connection.check_start','RTCPeerConnection.__connect')]
+                self.assertTrue(pending)
+                await s.close()
+                self.assertEqual(pc.connectionState, 'closed')
+                self.assertEqual(s.lifetime.counts['ice_finished_on_close'], 1)
+                # A transaction left behind would retry on the closed UDP socket after 500 ms.
+                await asyncio.sleep(.6)
+                self.assertEqual(errors, [])
+                self.assertTrue(all(t.done() for t in pending))
+            finally:
+                sink.close()
+                await peer.close()
+                await pc.close()
+                loop.set_exception_handler(None)
+
+        # Use the server's loop also on Windows.
+        with patch.object(aioice.ice, "get_host_addresses", return_value=["127.0.0.1"]):
+            with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+                runner.run(asyncio.wait_for(exercise(), 6))
 
 
 class FollowupRecoveryTests(unittest.IsolatedAsyncioTestCase):

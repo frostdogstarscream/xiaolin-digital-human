@@ -189,6 +189,14 @@ class SessionLifetime:
             if pending:
                 self.counts["background_timeouts"] += len(pending)
         stopped = not s.player or await self._step("player_stop", lambda: self._stop_player(clear_queue), 9)
+        # A browser may submit its offer while still gathering ICE. In aioice
+        # 0.12 an unfinished check then waits for more candidates even after
+        # its socket closes. End trickle on this *retiring* peer only, so
+        # connect() can consume the close signal and cancel its STUN retries.
+        ice = getattr(s.pc, "iceConnectionState", None)
+        if (ice == "checking" or (ice == "new" and getattr(s.pc, "remoteDescription", None))):
+            if await self._step("ice_finish", lambda: s.pc.addIceCandidate(None), .5):
+                self.counts["ice_finished_on_close"] += 1
         closed = not s.pc or await self._step("peer_close", s.pc.close, 5)
         # Once the sender has stopped and the render thread has exited, no
         # producer can refill the queues or touch the per-session caches.
