@@ -20,6 +20,7 @@ from collections import Counter
 from session_lifecycle import SessionLifetime
 from playback_commands import PlaybackCommands
 import kiosk_policy as kiosk
+from kiosk_page import render_display
 from human_turn_helpers import (
     FILLER_PHRASES,build_interrupted_hint,has_leaked_tool_tag,is_continue_request,
     is_farewell_utterance,is_noise_fragment,parse_stop_command,
@@ -2285,17 +2286,15 @@ async def main(*,knowledge_backends=None,identity_resolver=None):
     app=web.Application(middlewares=[origin_gate,kiosk.gate],client_max_size=512*1024)
     app.on_startup.append(gateway.startup);app.on_shutdown.append(gateway.shutdown)
     async def gone(request):raise web.HTTPGone()
+    # Load matching HTML and scripts once, so a reconnect cannot mix releases.
+    script_bytes=b'\n'.join((HERE/name).read_bytes() for name in
+                           ('performance_monitor.js','capture_session.js','demo.js'))
+    if kiosk.ENABLED:
+        display_html=render_display((HERE/'index.html').read_text(encoding='utf8'),
+                                    script_bytes,peizong=kiosk.PEIZONG)
     async def page(request):
         if not kiosk.ENABLED:return web.FileResponse(HERE/'index.html')
-        html=(HERE/'index.html').read_text(encoding='utf8')
-        if kiosk.PEIZONG:
-            html=html.replace('<html ', '<html data-presenter="peizong" ',1)
-            html=html.replace('/demo.js?v=', '/demo.js?v='+script_version+'-')
-            html=html.replace('小霖小霖','你好范总').replace('小霖','范晓晴')
-            html=html.replace('范晓晴 · 全息语音交互','范晓晴 · 劳模创新示例馆')
-            html=html.replace('范晓晴正在就位，音视频连接中…','正在连接范总…')
-        css='<style>[data-view]:not([data-view="chat"]),[data-avatar-switch],#mode-fay,#fay-persona-btn,#fay-mcp-btn,#fay-task-wrap,#fay-modal,#voice-view,#model-view,#knowledge-view,#logs-view{display:none!important}</style>'
-        return web.Response(text=html.replace('</head>',css+'</head>'),content_type='text/html',headers={'Cache-Control':'no-store'})
+        return web.Response(text=display_html,content_type='text/html',headers={'Cache-Control':'no-store'})
     async def admin_action(request):
         if not kiosk.ENABLED:raise web.HTTPNotFound()
         if request.path.endswith('/release'):
@@ -2312,11 +2311,6 @@ async def main(*,knowledge_backends=None,identity_resolver=None):
     async def admin(request):
         if not kiosk.ENABLED:raise web.HTTPNotFound()
         return web.FileResponse(HERE/'admin.html')
-    # Keep the existing reverse proxy route and bundle both scripts only once.
-    script_bytes=b'\n'.join((HERE/name).read_bytes() for name in
-                           ('performance_monitor.js','capture_session.js','demo.js'))
-    import hashlib as script_hash
-    script_version=script_hash.sha256(script_bytes).hexdigest()[:12]
     async def script(request):return web.Response(body=script_bytes,content_type='application/javascript',charset='utf-8',headers={'Cache-Control':'no-cache'})
     async def fay_shim(request):return web.FileResponse(HERE/'fay-https-shim.js')
     app.add_routes([web.get('/',page),web.get('/admin',admin),web.post('/api/admin/search',admin_action),web.post('/api/admin/release',admin_action),web.get('/demo.js',script),web.get('/fay-https-shim.js',fay_shim),web.get('/ws',gateway.socket),

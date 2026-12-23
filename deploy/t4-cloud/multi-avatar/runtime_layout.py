@@ -5,7 +5,7 @@ import shutil
 
 GATEWAY = (
     "admin.html", "index.html", "demo.js", "capture_session.js", "performance_monitor.js",
-    "gateway50.py", "session_lifecycle.py", "turn_manager.py", "kiosk_policy.py",
+    "gateway50.py", "session_lifecycle.py", "turn_manager.py", "kiosk_policy.py", "kiosk_page.py",
     "provider.py", "seeduplex.py", "seed_events.py", "wake_gate.py", "adaptive_endpoint.py",
     "video_policy.py", "playback_commands.py", "human_turn_helpers.py", "capabilities.py", "knowledge_bridge.py",
     "fay_audio.py", "fay_bridge.py", "dialogue_logger.py", "log_writer.py",

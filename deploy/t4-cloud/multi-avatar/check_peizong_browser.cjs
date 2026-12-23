@@ -65,15 +65,44 @@ function injectFakeMicrophone(){
   };
 }
 
-async function exercise(browser){
+async function exercise(browser, restricted){
   const errors=[];
   const page=await browser.newPage({viewport:{width:1070,height:800},deviceScaleFactor:1.2});
   page.on('pageerror',e=>errors.push(e.name));
   await page.goto(origin+'/api/health');
   for(let i=0; i<8; i++)await stopBeforeOffer(page);
-  await page.addInitScript(injectFakeMicrophone);
-  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
   const until=predicate=>page.waitForFunction(predicate,null,{timeout:40000});
+  await page.addInitScript(injectFakeMicrophone);
+  if(restricted){
+    await page.addInitScript(()=>{
+      // Fail even accessing the object, then simulate a full store on writes.
+      Object.defineProperty(window,'localStorage',{configurable:true,
+        get(){throw new DOMException('blocked','SecurityError');}});
+      window.testUseQuota=()=>Object.defineProperty(window,'localStorage',{value:{
+        getItem(){return null;},
+        setItem(){throw new DOMException('full','QuotaExceededError');}
+      }});
+    });
+    const script='**/demo.js*';
+    await page.route(script,route=>route.abort());
+    await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+    const link=page.locator('#boot-retry');
+    await link.waitFor({state:'visible',timeout:15000});
+    assert.equal(await page.locator('#holo-role-badge').textContent(),'范晓晴 · 劳模创新示例馆');
+    assert.equal(await page.locator('#holo-wake-word').textContent(),'你好范总');
+    assert.equal(await page.locator('#holo-samples .holo-sample-chip').count(),3);
+    assert.equal(await page.locator('#mic').isVisible(),false);
+    assert.equal((await health()).session_present,false);
+    await page.unroute(script);
+    await link.click();
+    await until(()=>window.qwenDemo?.ready && document.querySelector('#avatar').videoWidth===1080);
+    await wait(500);
+    assert.deepEqual(await page.evaluate(()=>[qwenDemo.wantMic, testStreams.length]),[false,0]);
+    await page.evaluate(()=>window.testUseQuota());
+    await page.locator('#mic').click();
+  }else{
+    await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+  }
   const listening=()=>until(()=>window.qwenDemo?.ready && qwenDemo.listening && !!qwenDemo.mic
                             && document.querySelector('#avatar').videoWidth===1080);
   await until(()=>!!window.testStreams[0]?.allow);
@@ -126,6 +155,10 @@ async function exercise(browser){
     listenReady:qwenDemo.events.filter(e=>e.type==='listen_ready').length,
     video:[document.querySelector('#avatar').videoWidth,document.querySelector('#avatar').videoHeight]
   }));
+  assert.equal(await page.locator('#boot-retry').count(),0);
+  assert.equal(await page.locator('#holo-role-badge').textContent(),'范晓晴 · 劳模创新示例馆');
+  assert.equal(await page.locator('#holo-samples .holo-sample-chip').count(),3);
+  assert.equal(await page.locator('#holo-wake-word').textContent(),'你好范总');
   assert.equal(counts.liveTracks,1);
   assert.equal(counts.requests,9);
   assert.equal(counts.listenReady,8);
@@ -139,13 +172,14 @@ async function exercise(browser){
 async function main(){
   assert.match(release||'',/^[a-f0-9]{12}$/, 'Provide the expected lab release ID');
   const [mode, folder] = process.argv.slice(3);
-  assert.ok(!mode || (['--dialogue','--matrix'].includes(mode) && folder),
-    'Use --dialogue or --matrix with the verified synthetic fixture directory');
+  const restricted=mode==='--restricted';
+  assert.ok(!mode || restricted || (['--dialogue','--matrix'].includes(mode) && folder),
+    'Use --restricted, or --dialogue or --matrix with the verified synthetic fixture directory');
   const initial=await health();
   assert.ok(!initial.session_present && !initial.provider_connected && !initial.rtc_connected);
   assert.equal(initial.knowledge_backend, 'peizong-qa-context');
   assert.equal(initial.settings.knowledge_enabled,true);
-  const dialogue=mode && require('./peizong_voice_test.cjs').prepare(folder);
+  const dialogue=mode && !restricted && require('./peizong_voice_test.cjs').prepare(folder);
   const browser=await chromium.launch({channel:'chrome',headless:true,
     args:['--mute-audio','--no-proxy-server','--autoplay-policy=no-user-gesture-required',
           '--use-fake-device-for-media-stream']});
@@ -159,7 +193,7 @@ async function main(){
         await idle();
       }
     }else{
-      result=dialogue ? await dialogue(browser, origin) : await exercise(browser);
+      result=dialogue ? await dialogue(browser, origin) : await exercise(browser,restricted);
     }
     const end=await idle();
     const opened=end.lifecycle.opened-(initial.lifecycle.opened||0);

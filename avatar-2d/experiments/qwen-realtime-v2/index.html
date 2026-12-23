@@ -883,6 +883,17 @@
     .fay-frame-wrap { flex: 1; min-height: 0; background: #f5f7fa; overflow: auto; }
     .fay-frame-wrap iframe { width: 100%; height: 100%; min-width: 900px; border: 0; display: block; }
       /* Keep the host centred and give the guide its own space on wide displays. */
+    /* A real link still works if the script request or initialization fails. */
+    #boot-retry {display:none}
+    html[data-presenter="peizong"] .stage:has(#boot-retry) :is(#holo-ambient,#holo-top-status,#holo-right-col,#admin-hover-bar) {
+      visibility:hidden;
+    }
+    html[data-presenter="peizong"] #boot-retry {
+      display:block; position:absolute; bottom:0; width:100%; text-align:center; text-decoration:none;
+      background:#0a1624; line-height:1.6; visibility:hidden;
+      animation:boot-wait 0s 8s forwards;
+    }
+    @keyframes boot-wait {to {visibility:visible}}
     html[data-presenter="peizong"] #holo-avatar-switch,
     html[data-presenter="peizong"] .cta-btn[hidden],
     html[data-presenter="peizong"] .stage:not(.media-live) #holo-bottom-tip {display:none!important}
@@ -949,6 +960,7 @@
           <button type="button" class="avatar-chip" data-avatar-switch="peizong">范晓晴</button>
         </div>
         <div id="holo-guide" class="holo-guide">
+          <!-- display-guide -->
           <div id="holo-role-badge" class="holo-role-badge">小霖 · 全息语音交互</div>
           <div class="holo-guide-step"><span class="step-num">1.</span>对我说“<b id="holo-wake-word" style="color:#fff;">小霖小霖</b>”唤醒对话，也可直呼唤醒词连同问题一起说。</div>
           <div class="holo-guide-step">
@@ -956,6 +968,7 @@
             <div id="holo-samples" class="holo-samples"></div>
           </div>
           <div class="holo-guide-step"><span class="step-num">3.</span>回答途中说“<b style="color:#fff;">停止回复</b>”或“<b style="color:#fff;">打断</b>”随时插话；说“<b style="color:#fff;">再见</b>”自动退回待机。</div>
+          <!-- /display-guide -->
         </div>
       </div>
 
@@ -983,6 +996,7 @@
         <div id="connect-banner" class="connect-banner">小霖正在就位，音视频连接中…</div>
         <button type="button" id="sound-prompt" class="cta-btn hidden">轻触屏幕开启全息声音与语音监听</button>
         <button type="button" id="reconnect" class="cta-btn" hidden>↻ 重新连接音视频</button>
+        <a id="boot-retry" class="cta-btn" href="">页面加载未完成，点此刷新</a>
       </div>
 
       <div class="stage-toast">
@@ -1283,6 +1297,20 @@
       </div>
     </div>
   </div>
+
+  <template id="peizong-guide">
+          <div id="holo-role-badge" class="holo-role-badge">范晓晴 · 劳模创新示例馆</div>
+          <div class="holo-guide-step"><span class="step-num">1.</span>说“<b id="holo-wake-word">你好范总</b>”唤醒我</div>
+          <div class="holo-guide-step">
+            <span class="step-num">2.</span>试着问我
+            <div id="holo-samples" class="holo-samples" data-presenter-samples="peizong">
+              <span class="holo-sample-chip">“示例馆是哪年成立的？”</span>
+              <span class="holo-sample-chip">“示例馆有多少展项？”</span>
+              <span class="holo-sample-chip">“示例馆问题30？”</span>
+            </div>
+          </div>
+          <div class="holo-guide-step"><span class="step-num">3.</span>说“停止回复”打断，或说“再见”回到待机</div>
+  </template>
 
   <script src="/demo.js?v=20261222-p0-2"></script>
 </body>

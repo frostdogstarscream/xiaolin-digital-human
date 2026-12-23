@@ -1,9 +1,19 @@
+// Browser policy can deny even reading window.localStorage. Keep control,
+// capture and teardown usable when preferences cannot be persisted.
+function readPreference(key, denied=null){
+  try{return window.localStorage.getItem(key);}
+  catch{return denied;}
+}
+function savePreference(key, value){
+  try{window.localStorage.setItem(key,value);}
+  catch{/* The live page holds its own state. */}
+}
 const $=selector=>document.querySelector(selector);
 const demo=window.qwenDemo={
   pc:null,ws:null,session:null,ready:false,provider:false,listening:false,wakeState:'off',
-  events:[],mic:null,wantMic:localStorage.getItem('xiaolin_auto_mic')!=='0',
+  events:[],mic:null,wantMic:readPreference('xiaolin_auto_mic','0')!=='0',
   rows:new Map(),voiceRows:[],voiceCounter:0,
-  subtitleMode:localStorage.getItem('xiaolin_subtitle_mode')||'auto',
+  subtitleMode:readPreference('xiaolin_subtitle_mode')||'auto',
   subtitleFadeTimer:null,userSubFadeTimer:null,errorTimer:null,
   soundUnlocked:false,speaking:false,coordinating:false,thinking:false,userSpeaking:false,
   micDb:-100,lastActivityAt:Date.now(),
@@ -13,7 +23,7 @@ const demo=window.qwenDemo={
 demo.takeoverPending=false;
 const stage=document.querySelector('.stage');
 let stageScroll=0,fsIdleTimer=null,adminHideTimer=null;
-let fsFitMode=localStorage.getItem('xiaolin_fs_fit')||(window.innerWidth/Math.max(1,window.innerHeight)<=10/16?'cover':'contain');
+let fsFitMode=readPreference('xiaolin_fs_fit')||(window.innerWidth/Math.max(1,window.innerHeight)<=10/16?'cover':'contain');
 const hasConsoleParam=new URLSearchParams(location.search).get('console')==='1';
 
 // Keep both capture timestamps and monotonic delivery timestamps. The remote
@@ -246,7 +256,7 @@ async function toggleFullscreen(){
 if($('#fullscreen'))$('#fullscreen').onclick=toggleFullscreen;
 if($('#fs-fit-btn'))$('#fs-fit-btn').onclick=()=>{
   fsFitMode=fsFitMode==='cover'?'contain':'cover';
-  localStorage.setItem('xiaolin_fs_fit',fsFitMode);
+  savePreference('xiaolin_fs_fit',fsFitMode);
   applyFsFit();resetFsIdle();
 };
 ['mousemove','mousedown','touchstart'].forEach(evt=>stage.addEventListener(evt,e=>{
@@ -476,7 +486,7 @@ function currentWakeWord(){
   return primaryWakeWord(demo.settings?.wake_word);
 }
 function syncWakeWordUI(raw,forceInput=false){
-  const spec=String(raw||demo.settings?.wake_word||'小霖小霖').trim()||'小霖小霖';
+  const spec=String(raw||demo.settings?.wake_word||'').trim()||primaryWakeWord();
   const word=primaryWakeWord(spec);
   if($('#holo-wake-word'))$('#holo-wake-word').textContent=word;
   if($('#wake-word-badge'))$('#wake-word-badge').textContent=word;
@@ -574,23 +584,26 @@ function renderHoloSamples(){
   if(badge){
     badge.textContent=aid==='peizong'?(info?.role_badge||'范晓晴 · 劳模创新示例馆'):(presets?'徐州移动 · 数智化支撑中心':((demo.fay?.persona_name||info?.name||'小霖')+' · 全息语音交互'));
   }
-  const items=aid==='peizong'?['示例馆是哪年成立的？','示例馆有多少展项？','示例馆问题30？']:((presets&&SAMPLE_SETS[task])?SAMPLE_SETS[task]:(presets?SAMPLE_SETS['部门接待']:SAMPLE_SETS['__default']));
+  if(aid==='peizong'){
+    // The dedicated display already has the complete guide, even before JS.
+    if(box.dataset.presenterSamples!=='peizong'){
+      const samples=$('#peizong-guide')?.content.querySelector('#holo-samples');
+      if(samples)box.replaceChildren(...samples.cloneNode(true).childNodes);
+    }
+    return;
+  }
+  const items=presets?(Array.isArray(SAMPLE_SETS[task])?SAMPLE_SETS[task]:SAMPLE_SETS['部门接待']):SAMPLE_SETS['__default'];
   box.replaceChildren();
   for(const q of items){
-    const btn=document.createElement(aid==='peizong'?'span':'button');
-    if(aid!=='peizong')btn.type='button';
+    const btn=document.createElement('button');
+    btn.type='button';
     btn.className='holo-sample-chip';
     btn.textContent='“'+q+'”';
-    if(aid!=='peizong')btn.onclick=()=>askViaStage(q);
+    btn.onclick=()=>askViaStage(q);
     box.append(btn);
   }
 }
 renderHoloSamples();
-if(document.documentElement.dataset.presenter==='peizong'){
-  const steps=document.querySelectorAll('#holo-guide .holo-guide-step');
-  steps[0].innerHTML='<span class="step-num">1.</span>说“<b id="holo-wake-word">你好范总</b>”唤醒我';
-  steps[2].innerHTML='<span class="step-num">3.</span>说“停止回复”暂停，或说“再见”回到待机';
-}
 
 function syncHoloGuide(){
   const guide=$('#holo-guide');
@@ -799,7 +812,7 @@ function updateSubtitleBtn(){
 $('#subtitle-btn').onclick=()=>{
   const order=['auto','always','off'];
   demo.subtitleMode=order[(order.indexOf(demo.subtitleMode)+1)%order.length];
-  localStorage.setItem('xiaolin_subtitle_mode',demo.subtitleMode);
+  savePreference('xiaolin_subtitle_mode',demo.subtitleMode);
   updateSubtitleBtn();
 };
 function showUserSubtitle(text){
@@ -984,7 +997,7 @@ function modelNote(){
   const fay=$('#dialogue-mode-choice').value==='fay_agent';
   $('#model-choice').disabled=fay;
   $('#model-note').textContent=fay?'Fay 模式使用独立的对话引擎。':seedVoice($('#model-choice').value)?
-    '豆包使用麦克风和自动断句，暂不支持文字提问。保存后请重新唤醒小霖。':
+    '豆包使用麦克风和自动断句，暂不支持文字提问。保存后请重新唤醒数字人。':
     '支持语音和文字提问。切换模型会结束当前对话，视频保持连接。';
 }
 function updateControls(){
@@ -1034,7 +1047,6 @@ async function activateHoloSession(){
       await sound(true);
     }
     if(demo.pc?.connectionState==='connected'&&!demo.mic){
-      localStorage.setItem('xiaolin_auto_mic','1');
       await startMic();
     }
     $('#sound-prompt')?.classList.add('hidden');
@@ -1051,7 +1063,7 @@ async function tryAutoEnterHolo(){
       if(!demo.soundUnlocked||!demo.mic)$('#sound-prompt')?.classList.remove('hidden');
     }
   }
-  if(!demo.soundUnlocked||($('#avatar').muted)){
+  if(!demo.soundUnlocked||$('#avatar').muted||(!demo.wantMic&&!demo.mic)){
     $('#sound-prompt')?.classList.remove('hidden');
   }
 }
@@ -1162,7 +1174,7 @@ function stopMic(preserveIntent=false){
   capture.stop();
   demo.mic=null;demo.micDb=-100;demo.listening=false;
   latency.reset();
-  if(!preserveIntent){demo.wantMic=false;localStorage.setItem('xiaolin_auto_mic','0');}
+  if(!preserveIntent){demo.wantMic=false;savePreference('xiaolin_auto_mic','0');}
   refreshMicMeterUI();updateControls();
 }
 function captureLost(){
@@ -1180,7 +1192,7 @@ async function startMic({autoRestore=false}={}){
   const connected=()=>!leaving&&demo.ws===ws&&demo.pc===pc&&ws?.readyState===WebSocket.OPEN;
   if(!connected()||pc?.connectionState!=='connected')throw Error('请等待音视频连接完成');
   demo.wantMic=true;
-  if(!autoRestore)localStorage.setItem('xiaolin_auto_mic','1');
+  if(!autoRestore)savePreference('xiaolin_auto_mic','1');
   const agc=Boolean(demo.settings?.mic_agc_enabled);
   try{
     await capture.start({
@@ -1267,9 +1279,14 @@ function controlConnect(){
   if(leaving)return;
   retryQuota=false;
   connectionNotice('准备连接','正在连接语音服务…');
-  const params=new URLSearchParams();
   let wsGotReady=false;
-  const ws=demo.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws'+(params.size?'?'+params.toString():''));
+  let ws;
+  try{
+    ws=demo.ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
+  }catch{
+    connectionNotice('暂时无法连接','浏览器未能建立语音连接，请检查站点权限后重试',true);
+    return;
+  }
   clearTimeout(handshakeTimer);
   handshakeTimer=setTimeout(()=>{
     if(demo.ws===ws&&!demo.ready)reconnectMedia(retryQuota?'中继通道繁忙':'连接超时');
@@ -1440,7 +1457,6 @@ stage.addEventListener('click',e=>{
 });
 $('#avatar').ondblclick=()=>toggleFullscreen();
 $('#mic').onclick=()=>{
-  localStorage.setItem('xiaolin_auto_mic',demo.mic?'0':'1');
   startMic().catch(reason=>error(reason.message));
 };
 function triggerManualInterrupt(){
@@ -1535,7 +1551,7 @@ function applySettings(config){
   const listenDb=config.listen_db_threshold??-40;
   const bargeDb=config.barge_in_db_threshold??-24;
   const agc=Boolean(config.mic_agc_enabled);
-  const wakeWordSpec=config.wake_word||'小霖小霖';
+  const wakeWordSpec=config.wake_word||primaryWakeWord();
   updateVadSliderUI(vadMs);
   updateDbThresholdUI(listenDb,bargeDb);
   syncWakeWordUI(wakeWordSpec,true);
@@ -1844,3 +1860,4 @@ $('#add-knowledge').onclick=async()=>{
   finally{button.disabled=false;}
 };
 controlConnect();
+document.querySelector('#boot-retry')?.remove();
