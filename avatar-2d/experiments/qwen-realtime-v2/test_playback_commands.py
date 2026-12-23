@@ -216,6 +216,95 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(watch.inspect(s,watch.since+30))
             self.assertIsNone(watch.followup)
 
+    async def paused_stop(self, change=None, *, enabled=True, title='审核过的主题'):
+        self.make_session()
+        s = self.s
+        self.cfg.update(revision=17)
+        s.turn.update(text='来宾说的话', revision=17)
+        self.gateway.router = NS(m31=NS(exact_topic=Mock(return_value=title)))
+        self.old = s.provider
+        self.fresh = NS(append_pcm=Mock(), input_progress=Mock(return_value=(None, None, 0)))
+        self.old.kiosk_replies = object()
+        self.old.voiced_blocks = 0
+        self.old.new_kiosk_connection = Mock(return_value=self.fresh)
+        async def swap(old, fresh, valid):
+            self.assertIsNone(s.commands.probe)
+            self.assertTrue(valid())
+            if change:
+                change(s)
+                self.assertFalse(valid())
+                return False
+            s.provider = fresh
+            return True
+        s.lifetime.replace_for_question = AsyncMock(side_effect=swap)
+        with patch.dict(gw.os.environ, PEIZONG_RENEW_AFTER_STOP='1' if enabled else '0'), \
+             patch('playback_commands.CommandProbe.heard_followup', return_value=False):
+            await self.feed()
+
+    async def test_explicit_stop_and_pause_renews_in_silence_without_replay(self):
+        await self.paused_stop()
+        self.assertIs(self.s.provider,self.fresh)
+        self.assertEqual(self.s.lifetime.counts['stop_renewed'],1)
+        self.old.new_kiosk_connection.assert_called_once_with(catalog_topic='审核过的主题')
+        self.old.append_pcm.assert_not_called()
+        self.fresh.append_pcm.assert_not_called()
+        self.assertIsNone(self.s.turn_watch.followup)
+        self.assertFalse(self.s.commands.holding_followup(self.s))
+
+    async def test_speech_or_new_owner_during_dial_disqualifies_renewal(self):
+        for change in (lambda s:setattr(s.provider,'voiced_blocks',1),
+                       lambda s:setattr(s,'wake_epoch',s.wake_epoch+1),
+                       lambda s:setattr(s,'closed',True),
+                       lambda s:setattr(s,'turn',s.turn.copy()),
+                       lambda s:s.gateway.settings.value.update(revision=18),
+                       lambda s:setattr(s.gateway.router,'m31',object()),
+                       lambda s:s.turn_watch.mark_stop(s,100.)):
+            await self.paused_stop(change)
+            self.assertIs(self.s.provider,self.old)
+            self.fresh.append_pcm.assert_not_called()
+
+    async def test_no_renewal_for_unmatched_context_or_disabled_feature(self):
+        for enabled, title in [(True,None),(False,'已审核')]:
+            await self.paused_stop(enabled=enabled,title=title)
+            self.assertIs(self.s.provider,self.old)
+            self.old.new_kiosk_connection.assert_not_called()
+
+    async def test_post_stop_watch_covers_both_mic_paths_and_ignores_silence(self):
+        for live in ('0','1'):
+            self.make_session()
+            s=self.s
+            s.provider.kiosk_replies=object()
+            before=s.lifetime.counts['post_stop_inputs']
+            with patch.dict(gw.os.environ, XIAOLIN_SEED_LIVE=live):
+                await s.interrupt(source='manual')
+                s.last_playback_ended_at=0.
+                for level in [0]*30+[350]*16+[2000]*11:
+                    await s.audio(sample(level))
+                self.assertIsNone(s.turn_watch.followup)
+                await s.audio(sample(2000))
+                self.assertIs(s.turn_watch.followup[0],s.provider)
+                t=s.turn_watch.since
+                self.assertIsNone(s.turn_watch.inspect(s,t+5.99))
+                self.assertEqual(s.turn_watch.inspect(s,t+6.1),'followup_timeout')
+                self.assertEqual(s.lifetime.counts["post_stop_inputs"]-before,1)
+                if live=='1':
+                    s.provider.append_pcm.assert_called()
+                else:
+                    s.provider.send.assert_awaited()
+
+    async def test_late_input_counter_never_carries_over_to_next_wake_or_after_window(self):
+        for change in ('wake','late','pause','new_turn'):
+            self.make_session()
+            s=self.s
+            s.turn['cancelled']=True
+            w=s.turn_watch
+            w.mark_stop(s,10)
+            w.after_stop_audio(s,10,32*220)
+            if change=='wake':s.wake_epoch+=1
+            if change=='new_turn':s.turn=dict(source='voice')
+            w.after_stop_audio(s,23 if change=='late' else (10.6 if change=='pause' else 10.02),32*20)
+            self.assertIsNone(w.followup)
+
     async def joint(self, heard, standalone=True, connected=True):
         self.make_session()
         self.gateway.router = NS(m31=NS(standalone_question=Mock(return_value=standalone)))

@@ -109,6 +109,7 @@ class SeedConnection:
         self._close_task = None
         self.input_shielded = None
         self._last_in = self._last_out = self._last_tick = None
+        self.voiced_blocks = 0
         self._pending_end = self._peak_bytes = self._late_ms = 0
         self._sent_wait_ms = None
         self.rid = self.item = None
@@ -151,12 +152,18 @@ class SeedConnection:
                 raise
             raise ProviderError('Seeduplex connection failed (%s)' % getattr(exc, 'status_code', 'session')) from None
 
-    def new_kiosk_connection(self):
-        """Same verified model/voice and curated instructions, no past conversation."""
+    def new_kiosk_connection(self, *, catalog_topic=None):
+        """Keep the verified voice and library, with at most one approved topic."""
         if not self.kiosk_replies or self.duplex or self.endpoint or self.config.get('tools'):
             return None
-        fresh = SeedConnection(instructions=self.config['instructions'],
-                               voice=self.config['audio']['output']['voice'])
+        instructions = self.config['instructions'].removesuffix(getattr(self, '_topic_note', ''))
+        fresh = SeedConnection(instructions=instructions, voice=self.config['audio']['output']['voice'])
+        if catalog_topic:
+            # Only the title selected by StudioLibrary.exact_topic is eligible.
+            # Never inject free-form ASR, a transcript, or another visitor's data.
+            fresh._topic_note = ('\n刚才来宾已叫停关于“' + catalog_topic +
+                                 '”的讲解。仅在来宾追问或要求继续时参考这个主题，优先回答当前问题。')
+            fresh.config['instructions'] += fresh._topic_note
         fresh.input_shielded = self.input_shielded
         fresh.playing_reference = getattr(self, 'playing_reference', None)
         fresh.endpoint_mode = 'seed_native'
@@ -181,6 +188,10 @@ class SeedConnection:
     def _mark_input(self, block):
         if not self.track_input:
             return
+        # The gateway has already gated silence. Even an onset quieter
+        # than the timing threshold must invalidate a speculative handoff.
+        if any(block):
+            self.voiced_blocks += 1
         self._peak_bytes=max(self._peak_bytes,len(self.buffer)+len(block))
         for i in range(0,len(block),640):
             if audioop.rms(block[i:i+640],2)>=328:

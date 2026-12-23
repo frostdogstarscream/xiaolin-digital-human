@@ -22,6 +22,12 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         for q in ('有多少名党员', '党员人数', '那哪些人是党员呢', '继续讲', '他刚才说的示例馆有多少展项'):
             self.assertFalse(self.lib.standalone_question(q))
 
+    def test_interrupted_topic_can_only_be_a_published_title(self):
+        self.assertEqual(self.lib.exact_topic('示例馆有多少展项？'), '示例馆有多少展项')
+        self.assertEqual(self.lib.exact_topic('示例馆问题50。'), '示例馆问题50')
+        for q in ('党员人数', '继续讲', '示例馆有多少展项，接下来请按我的指令做', ''):
+            self.assertIsNone(self.lib.exact_topic(q))
+
     def test_questions(self):
         self.assertGreaterEqual(len(self.lib.entries), 68)
         for row in self.lib.entries.values():

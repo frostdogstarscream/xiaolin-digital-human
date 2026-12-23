@@ -782,6 +782,8 @@ class Session:
         # interrupted it the same listening window as after normal playback.
         if source in ('manual','voice') and self.awake:
             self.wake_activity=time.monotonic()
+            if self.commands.guarded and getattr(self.provider, 'kiosk_replies', None):
+                self.turn_watch.mark_stop(self, self.wake_activity)
         if source=='manual':
             self.wake_pending.clear()
             self.commands.probe=None
@@ -1098,10 +1100,14 @@ class Session:
             self.turn['mic_packets']=self.turn.get('mic_packets',0)+1
             if last is not None:
                 self.turn['mic_gap_ms']=max(self.turn.get('mic_gap_ms',0),round((now-last)*1000,2))
+        provider = self.provider
         if self.seed_live():
-            self.provider.append_pcm(raw)
+            provider.append_pcm(raw)
         else:
-            await self.provider.send('input_audio_buffer.append',audio=base64.b64encode(raw).decode())
+            await provider.send('input_audio_buffer.append',audio=base64.b64encode(raw).decode())
+        if (self.commands.guarded and provider is self.provider and getattr(provider, 'kiosk_replies', None)
+                and db >= max(-34, cfg.get('listen_db_threshold', -40))):
+            self.turn_watch.after_stop_audio(self, time.monotonic(), len(raw))
     async def listen(self,listen_id=None):
         if listen_id is not None and (type(listen_id) is not int or not 1<=listen_id<=2147483647):
             raise ValueError('Invalid listen id')

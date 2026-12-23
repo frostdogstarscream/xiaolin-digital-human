@@ -41,6 +41,11 @@ class StudioLibrary:
         """Only complete, curated questions. A keyword hit may depend on prior context."""
         return normalized(text) in self.entries
 
+    def exact_topic(self, question):
+        """Return only a catalog title, never visitor text or a partial match."""
+        entry = self.entries.get(normalized(question))
+        return entry["title"] if entry else None
+
     def lookup(self, query):
         q = normalized(query)
         if not q or re.search('小霖|电话|地址簿|手机|联系|微信|住址|家庭|年龄|身份证|薪|工资|成本|报价|利润|密码|营收|预算|身高|生日|住哪|邮箱|几点|开放时间|邮编|预约', q):

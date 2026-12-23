@@ -147,6 +147,27 @@ class ProviderBoundaries(unittest.IsolatedAsyncioTestCase):
         self.p.config['tools']=[{}]
         self.assertIsNone(self.p.new_kiosk_connection())
 
+    def test_new_connection_preserves_only_one_interrupted_catalog_title(self):
+        self.p.transcript='not public'
+        base = self.p.config['instructions']
+        with patch.dict(os.environ, PEIZONG_PREVIEW='1'):
+            first = self.p.new_kiosk_connection(catalog_topic='上一话题')
+            second = first.new_kiosk_connection(catalog_topic='另一话题')
+            standalone = second.new_kiosk_connection()
+        self.assertEqual(first.config['audio'], self.p.config['audio'])
+        self.assertTrue(first.config['instructions'].startswith(base+'\n'))
+        self.assertIn('另一话题', second.config['instructions'])
+        self.assertNotIn('上一话题', second.config['instructions'])
+        self.assertNotIn(self.p.transcript, first.config['instructions'])
+        self.assertEqual(standalone.config['instructions'], base)
+
+    def test_quiet_onset_invalidates_renewal_but_silence_does_not(self):
+        self.p.append_pcm(bytes(640))
+        self.assertEqual(self.p.voiced_blocks, 0)
+        self.p.append_pcm(bytes([1, 0]) * 320)
+        self.assertEqual(self.p.voiced_blocks, 1)
+        self.assertIsNone(self.p.input_progress()[0])
+
     def replay(self):
         self.p.append_pcm(b'\x00\x08' * 16000, history=True, command_prefixes=('打断','打断一下'))
         self.assertFalse(self.push(ASR+'started',item_id='prefix',_frame_at=17.))

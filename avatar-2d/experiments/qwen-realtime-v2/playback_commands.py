@@ -170,6 +170,37 @@ class PlaybackCommands:
         probe.provider = fresh
         return suffix
 
+    async def _renew_after_stop(self, session, probe):
+        # The first independent utterance after a cancelled answer can wait
+        # ~25s for ASR on the old socket. Do not race a second copy of it.
+        if (self.probe is not probe or not probe.current(session)
+                or os.getenv('PEIZONG_RENEW_AFTER_STOP', '1') != '1'):
+            return
+        old = probe.provider
+        library = getattr(getattr(session.gateway, 'router', None), 'm31', None)
+        topic_for = getattr(library, 'exact_topic', None)
+        if not topic_for or not getattr(old, 'kiosk_replies', None):
+            return
+        turn = probe.job['turn']
+        topic = topic_for(turn.get('text') or '')
+        revision = session.gateway.settings.value.get('revision')
+        if not topic or not turn.get('cancelled') or turn.get('revision') != revision:
+            return
+        fresh = old.new_kiosk_connection(catalog_topic=topic)
+        if fresh is None:
+            return
+        # Resume normal intake during the dial. Any voiced packet on the old
+        # link disqualifies the new one. Never splice a question across links.
+        self.probe = None
+        sent, marker = old.voiced_blocks, turn.get('_listen_after_stop')
+        def valid():
+            return (self.probe is None and probe.current(session)
+                    and old.voiced_blocks == sent and turn.get('_listen_after_stop') is marker
+                    and session.gateway.router.m31 is library
+                    and session.gateway.settings.value.get('revision') == revision)
+        adopted = await session.lifetime.replace_for_question(old, fresh, valid)
+        session.lifetime.counts['stop_renewed' if adopted else 'stop_retained'] += 1
+
     async def _handle_audio(self, session, probe, pcm, text, quiet):
         action = playback_command(text, session.current_wake_spec(), probe.job.get('text'), quiet=quiet)
         if not action:
@@ -183,6 +214,7 @@ class PlaybackCommands:
         probe.interrupting = True
         await session.interrupt(source='voice')
         if action == 'stop' and not await probe.heard_followup():
+            await self._renew_after_stop(session, probe)
             return
         if not probe.provider or not probe.current(session) or self.probe is not probe:
             return

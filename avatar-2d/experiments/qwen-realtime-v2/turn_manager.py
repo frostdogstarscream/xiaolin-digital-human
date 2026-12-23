@@ -61,6 +61,31 @@ class TurnWatch:
         self.marker = self.since = None
         self.followup = None
 
+    def mark_stop(self, session, now):
+        # A delayed follow-up is ordinary live audio, not command replay.
+        # Arm a short observation window, not a deadline for the visitor.
+        self.followup = None
+        if session.turn and session.awake:
+            session.turn['_listen_after_stop'] = (session.wake_epoch, now, now, 0)
+
+    def after_stop_audio(self, session, now, nbytes):
+        turn = session.turn
+        state = turn.get('_listen_after_stop') if turn and turn.get('cancelled') else None
+        if not state or self.followup or session.user_speaking:
+            return
+        epoch, start, last, size = state
+        if not session.awake or epoch != session.wake_epoch or now-start > 12:
+            turn.pop('_listen_after_stop', None)
+            return
+        size = (size if now-last <= .4 else 0) + nbytes
+        if size < 240 * 32:
+            turn['_listen_after_stop'] = (epoch, start, now, size)
+            return
+        turn.pop('_listen_after_stop', None)
+        session.wake_activity = now
+        self.awaiting_followup(session, now)
+        session.lifetime.counts['post_stop_inputs'] += 1
+
     def awaiting_followup(self, session, now):
         # A command cancelled the old turn. Until ASR starts a new one there
         # is no active turn to protect with the normal dialogue watchdog.
