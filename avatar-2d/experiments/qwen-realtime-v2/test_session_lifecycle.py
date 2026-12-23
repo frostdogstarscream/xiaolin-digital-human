@@ -185,6 +185,60 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(s.closed)
 
 
+    async def test_early_render_does_not_start_a_clock_and_reuses_the_worker(self):
+        import threading
+        launched = threading.Event()
+        def render(quit_event):
+            launched.set()
+            quit_event.wait(3)
+        presenter = NS(render=render, opt=NS(avatar_id='peizong'))
+        with patch.object(gw.kiosk, 'PEIZONG', True), patch.dict(gw.os.environ, PEIZONG_EARLY_RENDER='1'):
+            player = gw.XiaolinPlayer(presenter)
+            try:
+                player.prepare_render()
+                demand = presenter.media_demand
+                self.assertTrue(await asyncio.to_thread(launched.wait, 1))
+                worker = player._HumanPlayer__thread
+                player.prepare_render()
+                self.assertIs(presenter.media_demand, demand)
+                self.assertFalse(demand.is_set())
+                for track in (player.audio, player.video):
+                    self.assertFalse(hasattr(track, '_timestamp'))
+                    self.assertTrue(track._queue.empty())
+                    player._start(track)
+                    self.assertTrue(demand.is_set())
+                    self.assertIs(worker, player._HumanPlayer__thread)
+            finally:
+                player.audio.stop()
+                player.video.stop()
+                if worker := player._HumanPlayer__thread:
+                    await asyncio.to_thread(worker.join, 1)
+                    self.assertFalse(worker.is_alive())
+
+    async def test_offer_abandoned_before_any_track_releases_warmup_worker(self):
+        s = session()
+        s.p = NS(render=lambda stop: stop.wait(4), flush_talk=Mock(), opt=NS(avatar_id='peizong'),
+                 release_session_buffers=Mock())
+        with patch.object(gw.kiosk, 'PEIZONG', True), patch.dict(gw.os.environ, PEIZONG_EARLY_RENDER='1'):
+            s.player = gw.XiaolinPlayer(s.p)
+            s.player.prepare_render()
+            worker = s.player._HumanPlayer__thread
+            await asyncio.wait_for(s.close(), 1.5)
+        self.assertEqual(s.lifetime.counts["stop_listening_errors"], 0)
+        self.assertFalse(s.p.media_demand.is_set())
+        self.assertFalse(worker.is_alive())
+        s.p.release_session_buffers.assert_called_once()
+        self.assertEqual(s.lifetime.counts['render_join_timeouts'], 0)
+
+    async def test_no_early_render_when_disabled_or_outside_dedicated_kiosk(self):
+        for enabled, flag, avatar in [(False,'1','peizong'), (True,'0','peizong'), (True,'1','xiaolin')]:
+            with patch.object(gw.kiosk, 'PEIZONG', enabled), patch.dict(gw.os.environ, PEIZONG_EARLY_RENDER=flag):
+                p = NS(opt=NS(avatar_id=avatar), render=Mock())
+                player = gw.XiaolinPlayer(p)
+                player.prepare_render()
+                self.assertFalse(hasattr(p, 'media_demand'))
+                self.assertIsNone(player._HumanPlayer__thread)
+
     async def test_paired_buffers_and_last_track_shutdown(self):
         import threading
         with patch.object(gw.kiosk, 'PEIZONG', True):

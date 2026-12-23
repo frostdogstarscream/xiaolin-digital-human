@@ -69,12 +69,24 @@ def _prime_render_thread(self):
     self.stats['render_warmup_ms'] = round((time.monotonic()-start)*1000, 1)
 
 
+def _wait_for_media(self, quit_event):
+    # During negotiation, only the static warmup may run. Wait for an RTP
+    # sender to call recv() before advancing either clock, pose or PCM queue.
+    demand = getattr(self, 'media_demand', None)
+    if demand is not None:
+        start = time.monotonic()
+        while not quit_event.is_set() and not demand.wait(.05):
+            pass
+        self.stats['render_demand_wait_ms'] = round((time.monotonic() - start) * 1000, 1)
+
+
 def render(self, quit_event):
     self.quit_event = quit_event
     try:
         peizong = os.getenv('PEIZONG_PREVIEW') == '1' and self.opt.avatar_id == 'peizong'
         if (self.opt.r == 5 or peizong) and not quit_event.is_set():
             _prime_render_thread(self)
+            _wait_for_media(self, quit_event)
         while not quit_event.is_set():
             # A small idle queue reduces start latency. Keep the full budget
             # while running inference or closing a mouth after speech.

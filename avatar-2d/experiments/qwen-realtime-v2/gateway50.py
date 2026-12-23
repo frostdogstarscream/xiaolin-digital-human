@@ -1,6 +1,7 @@
 """Dual-engine 50fps multi-avatar realtime gateway: Mode A (Qwen Realtime) <-> Mode B (Fay/Cognitive) with zero-drop WebRTC avatar switching."""
 import asyncio,audioop,base64,hashlib,importlib,json,logging,os,re,signal,sys,time,uuid
 from pathlib import Path
+import threading
 import weakref
 import numpy as np
 from aiohttp import web,WSMsgType
@@ -109,7 +110,10 @@ async def negotiate_media(pc,player,sdp,preparation=None):
     if paced or os.getenv('XIAOLIN_RTP_PROBE')=='1' or getattr(player,'trace_sender',False):
         from performance_monitor import VideoPacer
         VideoPacer.install(pc, video.sender,enabled=paced)
-    await pc.setLocalDescription(await pc.createAnswer())
+    answer = await pc.createAnswer()
+    if kiosk.PEIZONG and isinstance(player, XiaolinPlayer):
+        player.prepare_render()
+    await pc.setLocalDescription(answer)
 
 
 def selected_video_codec(sdp):
@@ -128,6 +132,23 @@ def render_timing(job,event):
 
 
 class XiaolinPlayer(HumanPlayer):
+    def prepare_render(self):
+        # The pinned player owns and joins the same thread that later sends
+        # the media. CUDA initialization is thread-specific on the T4.
+        presenter = getattr(self, '_HumanPlayer__container', None)
+        if (not kiosk.PEIZONG or os.getenv('PEIZONG_EARLY_RENDER', '1') != '1'
+                or getattr(self, '_HumanPlayer__thread', False) is not None
+                or getattr(getattr(presenter, 'opt', None), 'avatar_id', None) != 'peizong'):
+            return
+        self._first_request = presenter.media_demand = threading.Event()
+        super()._start(self.video)
+
+    def _start(self, track):
+        super()._start(track)
+        if request := getattr(self, '_first_request', None):
+            self._first_request = None
+            request.set()
+
     def get_buffer_size(self):
         if kiosk.PEIZONG:
             # Both tracks carry exactly one 20 ms unit per rendered frame.

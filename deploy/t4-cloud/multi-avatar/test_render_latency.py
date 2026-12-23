@@ -186,6 +186,22 @@ class PacketAlignment(unittest.TestCase):
             self.assertEqual(found,lag)
             self.assertEqual(min(errors),0)
 
+    def test_prime_waits_for_first_recv_or_disconnect(self):
+        wait = load_function('render50.py', '_wait_for_media')
+        for abort in (True, False):
+            demand, stop = threading.Event(), threading.Event()
+            state = SimpleNamespace(media_demand=demand, stats={})
+            worker = threading.Thread(target=wait, args=(state,stop), daemon=True)
+            worker.start()
+            worker.join(.075)
+            self.assertTrue(worker.is_alive())
+            (stop if abort else demand).set()
+            worker.join(1)
+            self.assertFalse(worker.is_alive())
+            self.assertIn('render_demand_wait_ms', state.stats)
+            self.assertIs(demand.is_set(), not abort)
+        wait(SimpleNamespace(), threading.Event())
+
     def test_prime_does_not_deliver_dummy_media_or_advance_state(self):
         prime=load_function('render50.py','_prime_render_thread')
         calls=[]
