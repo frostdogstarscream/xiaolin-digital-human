@@ -13,7 +13,7 @@ SCRIPTS = (
 )
 QWEN = (
     "seed_events.py","session_lifecycle.py","turn_manager.py","kiosk_policy.py","admin.html","capabilities.py", "provider.py", "reply_trace.py", "seeduplex.py", "wake_gate.py", "fay_bridge.py", "gateway50.py",
-    "index.html", "demo.js", "log_writer.py", "performance_monitor.py", "performance_monitor.js", "fay_audio.py", "adaptive_endpoint.py", "knowledge_bridge.py", "dialogue_logger.py", "human_turn_helpers.py",
+    "index.html", "demo.js", "log_writer.py", "performance_monitor.py", "performance_monitor.js", "capture_session.js", "fay_audio.py", "adaptive_endpoint.py", "knowledge_bridge.py", "dialogue_logger.py", "human_turn_helpers.py",
 )
 
 

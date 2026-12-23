@@ -469,6 +469,8 @@ class Session:
                     opt=self.gateway.engine.options(self.id,avatar_id=aid)
                 except TypeError:
                     opt=self.gateway.engine.options(self.id)
+                if kiosk.PEIZONG and getattr(self,'acceptance',False):
+                    opt.check_alignment=True
                 if self.validation:
                     opt.check_alignment=True
                     if Path('/formal/.validating').read_bytes()==b'control':
@@ -1165,14 +1167,16 @@ class Session:
             self.provider.append_pcm(raw)
         else:
             await self.provider.send('input_audio_buffer.append',audio=base64.b64encode(raw).decode())
-    async def listen(self):
+    async def listen(self,listen_id=None):
+        if listen_id is not None and (type(listen_id) is not int or not 1<=listen_id<=2147483647):
+            raise ValueError('Invalid listen id')
         if not self.pc or self.pc.connectionState!='connected':raise RuntimeError('请等待人物音视频连接完成')
         async with self.gateway.http.get('http://127.0.0.1:8780/health',timeout=aiohttp.ClientTimeout(total=4)) as response:
             response.raise_for_status();health=await response.json()
         if health.get('state')!='ready':raise RuntimeError('服务器唤醒识别服务尚未就绪')
         self.wake_listening=True
         await self.sleep_voice()
-        await self.emit('listen_ready',word=self.current_wake_word(),timeout_seconds=self.gateway.settings.value.get('idle_timeout_seconds',TIMEOUT_SECONDS))
+        await self.emit('listen_ready',listen_id=listen_id,word=self.current_wake_word(),timeout_seconds=self.gateway.settings.value.get('idle_timeout_seconds',TIMEOUT_SECONDS))
     async def _cancel_wake_check(self):
         task=self.wake_task
         self._probe_parts=None
@@ -2363,7 +2367,7 @@ class Gateway:
                             session.validation_vad=vad
                             await session.start()
                             session.awake=True
-                        elif kind in ('start','listen'):await session.listen()
+                        elif kind in ('start','listen'):await session.listen(data.get('listen_id'))
                         elif kind=='sleep':await session.sleep_voice()
                         elif kind=='text':await session.text(data.get('text',''))
                         elif kind=='interrupt':await session.interrupt()
@@ -2407,7 +2411,8 @@ async def main(*,knowledge_backends=None,identity_resolver=None):
         if not kiosk.ENABLED:raise web.HTTPNotFound()
         return web.FileResponse(HERE/'admin.html')
     # Keep the existing reverse proxy route and bundle both scripts only once.
-    script_bytes=(HERE/'performance_monitor.js').read_bytes()+b'\n'+(HERE/'demo.js').read_bytes()
+    script_bytes=b'\n'.join((HERE/name).read_bytes() for name in
+                           ('performance_monitor.js','capture_session.js','demo.js'))
     import hashlib as script_hash
     script_version=script_hash.sha256(script_bytes).hexdigest()[:12]
     async def script(request):return web.Response(body=script_bytes,content_type='application/javascript',charset='utf-8',headers={'Cache-Control':'no-cache'})

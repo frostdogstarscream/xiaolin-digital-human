@@ -67,8 +67,8 @@ def install(root):
         ("        scope=request.query.get('scope','default')",
          """        if request.remote!='127.0.0.1' or request.query.get('scope')!='m31':raise web.HTTPForbidden()
         scope='m31'"""),
-        ("            if self.validation:\n                opt.check_alignment=True",
-         "            opt.check_alignment=True\n            if self.validation:\n                opt.check_alignment=True"),
+        ("self.p=self.gateway.engine.Presenter(opt,self.gateway.assets,callback)",
+         "opt.check_alignment=True;self.p=self.gateway.engine.Presenter(opt,self.gateway.assets,callback)"),
         ("        self._warm_task=asyncio.create_task(self._warm_welcome_cache())",
          "        self._warm_task=None;self._weather_task=None\n        return"),
         ("    async def refresh_fay_state(self,max_age=0):",

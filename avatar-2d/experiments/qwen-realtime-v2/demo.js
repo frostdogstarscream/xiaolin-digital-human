@@ -888,16 +888,24 @@ function connectionNotice(label,detail,manual=false){
   $('#rtc').textContent=detail;
   updateHoloPromptText(false);
 }
+function releaseMedia(){
+  const {ws,pc}=demo;
+  demo.ws=null;demo.pc=null;demo.ready=false;
+  demo.provider=false;demo.wakeState='off';demo.voiceRows=[];
+  demo.userSpeaking=false;demo.speaking=false;demo.thinking=false;demo.coordinating=false;
+  clearTimeout(demo.postPlayTimer);
+  stopCaption(true);
+  stopMic(true);
+  if(ws){ws.onmessage=ws.onclose=ws.onerror=null;ws.close();}
+  if(pc){pc.onconnectionstatechange=pc.ontrack=null;pc.close();}
+  $('#avatar').srcObject=null;
+  stage.classList.remove('media-live');
+}
 function reconnectMedia(reason){
   if(leaving||reconnectTimer)return;
   clearTimeout(handshakeTimer);
-  stopCaption(true);
   clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
-  demo.ready=false;demo.provider=false;demo.listening=false;demo.wakeState='off';demo.speaking=false;demo.coordinating=false;demo.thinking=false;demo.userSpeaking=false;
-  updateControls();
-  const old=demo.ws;demo.ws=null;if(old){old.onclose=null;old.onerror=null;old.close();}
-  if(demo.pc){demo.pc.onconnectionstatechange=null;demo.pc.close();demo.pc=null;}
-  stopMic(true);
+  releaseMedia();
   $('#poster-fallback')?.classList.remove('hidden-frame');
   $('#connect-banner')?.classList.remove('hidden');
   $('#rtc-dot')?.classList.remove('connected','waiting','awake','speaking');
@@ -1146,55 +1154,85 @@ async function connectRtc(){
   await pc.setRemoteDescription(await response.json());
   if(demo.pc===pc&&pc.connectionState!=='connected')connectDeadline=setTimeout(()=>{if(demo.pc===pc&&pc.connectionState!=='connected')reconnectMedia('媒体连接超时');},connMs);
 }
-function waitListener(){return new Promise((resolve,reject)=>{const start=Date.now();const timer=setInterval(()=>{if(demo.listening){clearInterval(timer);resolve();}else if(Date.now()-start>7000){clearInterval(timer);reject(Error('唤醒监听启动超时'));}},50);});}
-async function stopMic(preserveIntent=false){
-  if(!preserveIntent){demo.wantMic=false;localStorage.setItem('xiaolin_auto_mic','0');}
-  const mic=demo.mic;demo.mic=null;demo.micDb=-100;
+function waitListener(mic){
+  return capture.waitForReady(mic,id=>send({type:'listen',listen_id:id}));
+}
+const capture=new window.AvatarCaptureSession();
+function stopMic(preserveIntent=false){
+  capture.stop();
+  demo.mic=null;demo.micDb=-100;demo.listening=false;
   latency.reset();
-  if(mic?.meter){mic.meter.port.onmessage=null;mic.remote.disconnect();mic.meter.disconnect();}
-  if(mic){mic.stopClock?.();mic.worklet.port.onmessage=null;mic.stream.getTracks().forEach(track=>track.stop());mic.worklet.disconnect();mic.source.disconnect();await mic.context.close();}
-  refreshMicMeterUI();
-  updateControls();
+  if(!preserveIntent){demo.wantMic=false;localStorage.setItem('xiaolin_auto_mic','0');}
+  refreshMicMeterUI();updateControls();
+}
+function captureLost(){
+  stopMic(true);
+  if(demo.ws?.readyState===WebSocket.OPEN)send({type:'stop'});
+  state('麦克风已断开');error('请检查麦克风后，轻触屏幕重新开启');
+  $('#sound-prompt')?.classList.remove('hidden');
 }
 async function startMic({autoRestore=false}={}){
-  if(demo.mic){demo.wantMic=false;localStorage.setItem('xiaolin_auto_mic','0');send({type:'stop'});await stopMic();return;}
+  if(demo.mic){
+    if(!autoRestore){stopMic();send({type:'stop'});}
+    return;
+  }
+  const {ws,pc}=demo;
+  const connected=()=>!leaving&&demo.ws===ws&&demo.pc===pc&&ws?.readyState===WebSocket.OPEN;
+  if(!connected()||pc?.connectionState!=='connected')throw Error('请等待音视频连接完成');
   demo.wantMic=true;
   if(!autoRestore)localStorage.setItem('xiaolin_auto_mic','1');
   const agc=Boolean(demo.settings?.mic_agc_enabled);
-  const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:agc}});
-  let context;
   try{
-    if(!autoRestore)await sound(true);
-    context=new AudioContext();await context.resume();
-    const source=context.createMediaStreamSource(stream);
-    const code=micProcessorCode;
-    const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));try{await context.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
-    const worklet=new AudioWorkletNode(context,'qwen-mic',{processorOptions:{packetMs:demo.packetMs}});const silent=context.createGain();silent.gain.value=0;source.connect(worklet);worklet.connect(silent);silent.connect(context.destination);
-    const capture=stream.getAudioTracks()[0]?.getSettings?.()||{};
-    send({type:'capture_settings',aec:capture.echoCancellation===true,ns:capture.noiseSuppression===true,agc:capture.autoGainControl===true});
-    demo.listening=false;send({type:'listen'});await waitListener();
-    const stopClock=keepCaptureClock(context,navigator.userAgent);
-    demo.mic={stream,context,source,worklet,silent,stopClock,intervals:[]};
-    attachReplyMeter(demo.mic);
-    worklet.port.onmessage=event=>{
-      const payload=event.data;
-      if(typeof payload?.db==='number'){
-        demo.micDb=payload.db;
-        refreshMicMeterUI();
+    await capture.start({
+      owner:ws,connected,ended:captureLost,
+      acquire:()=>navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:agc}}),
+      prepare:async mic=>{
+        const {stream}=mic;
+        if(!autoRestore)await sound(true);
+        if(!mic.active())return;
+        const context=mic.context=new AudioContext();
+        await context.resume();
+        if(!mic.active())return;
+        const source=mic.source=context.createMediaStreamSource(stream);
+        const url=URL.createObjectURL(new Blob([micProcessorCode],{type:'text/javascript'}));
+        try{await context.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
+        if(!mic.active())return;
+        const worklet=mic.worklet=new AudioWorkletNode(context,'qwen-mic',{processorOptions:{packetMs:demo.packetMs}});
+        const silent=mic.silent=context.createGain();
+        silent.gain.value=0;source.connect(worklet);worklet.connect(silent);silent.connect(context.destination);
+        const settings=stream.getAudioTracks()[0]?.getSettings?.()||{};
+        send({type:'capture_settings',aec:settings.echoCancellation===true,ns:settings.noiseSuppression===true,agc:settings.autoGainControl===true});
+        demo.listening=false;
+        if(!await waitListener(mic)||!mic.active())return;
+        mic.stopClock=keepCaptureClock(context,navigator.userAgent);
+        demo.mic=mic;
+        attachReplyMeter(mic);
+        worklet.port.onmessage=({data:payload})=>{
+          if(!mic.active()||demo.mic!==mic)return;
+          if(typeof payload?.db==='number'){
+            demo.micDb=payload.db;
+            refreshMicMeterUI();
+          }
+          if(!demo.listening||!demo.ready||!payload?.pcm)return;
+          const now=performance.now();
+          if(mic.lastPacket!=null){
+            mic.intervals.push(now-mic.lastPacket);
+            if(mic.intervals.length>250)mic.intervals.shift();
+          }
+          mic.lastPacket=now;
+          latency.input(payload.db,payload.at,demo.settings?.listen_db_threshold??-40,now);
+          ws.send(payload.pcm);
+        };
+        state('待唤醒·'+currentWakeWord());error('');refreshMicMeterUI();updateControls();
       }
-      if(demo.mic?.worklet===worklet&&demo.listening&&demo.ws?.readyState===WebSocket.OPEN&&payload?.pcm){
-        const now=performance.now();
-        if(demo.mic.lastPacket!=null){
-          demo.mic.intervals.push(now-demo.mic.lastPacket);
-          if(demo.mic.intervals.length>250)demo.mic.intervals.shift();
-        }
-        demo.mic.lastPacket=now;
-        latency.input(payload.db,payload.at,demo.settings?.listen_db_threshold??-40,now);
-        demo.ws.send(payload.pcm);
-      }
-    };
-    state('待唤醒·'+currentWakeWord());error('');refreshMicMeterUI();updateControls();
-  }catch(reason){stream.getTracks().forEach(track=>track.stop());if(context)await context.close();if(!autoRestore)demo.wantMic=false;throw reason;}
+    });
+  }catch(reason){
+    if(connected()&&!capture.current){
+      if(demo.listening)send({type:'stop'});
+      stopMic(autoRestore);
+    }
+    throw reason;
+  }
 }
 
 /* ================= FAY & TASK PRESETS (AUTO-COMPATIBLE WITH 6444 & 6445) ================= */
@@ -1261,9 +1299,15 @@ function controlConnect(){
     }else if(event.type==='provider_stopped'){
       stopCaption(true);
       demo.provider=false;demo.speaking=false;demo.thinking=false;demo.coordinating=false;demo.userSpeaking=false;
-      if(!event.listening){demo.listening=false;state('已待机');await stopMic();}
+      if(!event.listening){
+        demo.listening=false;state('已待机');
+        // An earlier stop can be acknowledged while a new listen is pending.
+        if(demo.mic)stopMic();
+      }
       updateControls();
-    }else if(event.type==='listen_ready'){demo.listening=true;updateControls();}
+    }else if(event.type==='listen_ready'){
+      if(capture.acknowledge(event.listen_id)){demo.listening=true;updateControls();}
+    }
     else if(event.type==='wake_detected'){touchActivity();state('正在唤醒');error('');}
     else if(event.type==='wake_state'){
       demo.wakeState=event.state;demo.listening=event.listening;
@@ -1359,9 +1403,7 @@ function controlConnect(){
     if(demo.ws!==ws)return;
     if(event.code===4001){
       clearTimeout(handshakeTimer);clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
-      demo.ws=null;demo.ready=false;demo.listening=false;
-      if(demo.pc){demo.pc.onconnectionstatechange=null;demo.pc.close();demo.pc=null;}
-      stopMic(true);updateControls();
+      releaseMedia();
       connectionNotice('展台使用中','请关闭其他正在展示的窗口，再点击重连',true);
       return;
     }
@@ -1411,22 +1453,20 @@ $('#holo-bottom-tip')?.addEventListener('click',()=>{
   if(!demo.soundUnlocked||!demo.mic){activateHoloSession();return;}
   if(demo.speaking||demo.coordinating||demo.thinking)triggerManualInterrupt();
 });
-$('#stop').onclick=async()=>{demo.wantMic=false;localStorage.setItem('xiaolin_auto_mic','0');await stopMic();send({type:'stop'});};
+$('#stop').onclick=()=>{stopMic();send({type:'stop'});};
 $('#sleep').onclick=()=>send({type:'sleep'});
 $('#reconnect').onclick=()=>{
   clearTimeout(reconnectTimer);reconnectTimer=null;
   clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
   demo.takeoverPending=false;reconnectAttempts=0;$('#reconnect').hidden=true;error('');
   clearTimeout(handshakeTimer);
-  const old=demo.ws;demo.ws=null;if(old){old.onclose=null;old.onerror=null;old.close();}
-  if(demo.pc){demo.pc.onconnectionstatechange=null;demo.pc.close();demo.pc=null;}
+  releaseMedia();
   $('#rtc').textContent='正在重新连接…';controlConnect();
 };
 addEventListener('pageshow',event=>{if(event.persisted&&leaving){
-  leaving=false;demo.ws=null;demo.pc=null;demo.ready=false;demo.listening=false;reconnectTimer=null;
-  stopMic(true);controlConnect();
+  leaving=false;reconnectTimer=null;reconnectAttempts=0;controlConnect();
 }});
-addEventListener('pagehide',()=>{leaving=true;clearTimeout(handshakeTimer);clearTimeout(reconnectTimer);clearTimeout(connectDeadline);clearTimeout(disconnectTimer);demo.mic?.stream.getTracks().forEach(track=>track.stop());demo.ws?.close();demo.pc?.close();});
+addEventListener('pagehide',()=>{leaving=true;clearTimeout(handshakeTimer);clearTimeout(reconnectTimer);clearTimeout(connectDeadline);clearTimeout(disconnectTimer);releaseMedia();});
 
 $('#error').onclick=()=>{if($('#error').textContent.trim())openWorkbench('logs','error');};
 
