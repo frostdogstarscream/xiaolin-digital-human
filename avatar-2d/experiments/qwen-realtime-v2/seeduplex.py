@@ -11,6 +11,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 
+from seed_events import KioskReplies, response_id
 from provider import ArrivalProtocol, ProviderError, SEED_MODEL, SEED_VOICE, PEIZONG_SEED_VOICE, read_event, ws_connect
 
 ENDPOINT = 'wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue'
@@ -103,6 +104,9 @@ class SeedConnection:
         self.pending = deque()
         self.buffer = bytearray()
         self.track_input = os.getenv('PEIZONG_PREVIEW') == '1'
+        self.kiosk_replies = KioskReplies() if self.track_input else None
+        self._close_task = None
+        self.input_shielded = None
         self._last_in = self._last_out = self._last_tick = None
         self._pending_end = self._peak_bytes = self._late_ms = 0
         self._sent_wait_ms = None
@@ -120,9 +124,12 @@ class SeedConnection:
         self.tool_results = []
         self.transcript = ''
 
+    SEND_TIMEOUT = 5
+
     async def _send(self, kind, **values):
-        await self.ws.send(json.dumps(dict(type=kind, event_id='evt_'+uuid.uuid4().hex, **values),
-                                      ensure_ascii=False))
+        async with asyncio.timeout(self.SEND_TIMEOUT):
+            await self.ws.send(json.dumps(dict(type=kind, event_id='evt_'+uuid.uuid4().hex, **values),
+                                          ensure_ascii=False))
 
     async def connect(self):
         try:
@@ -220,6 +227,11 @@ class SeedConnection:
                 self.cancel_wait.append(self.rid)
                 self.retire()
                 self.ignore_output=True
+            elif self.kiosk_replies:
+                if values.get('owner',self.rid) != self.rid:
+                    return
+                self.kiosk_replies.cancel(self.rid)
+                self.rid = None
             self.tool_results.clear()
             await self._send(kind)
         elif kind == 'session.update':
@@ -328,15 +340,24 @@ class SeedConnection:
         if k == 'session.closed':
             raise ProviderError('Seeduplex session ended')
         duplex=getattr(self,'duplex',False)
+        guard = None if duplex else getattr(self, 'kiosk_replies', None)
         if (getattr(self,'endpoint',None) and k in (ASR+'completed',ASR+'failed')
                 and self.item and self.item==e.get('item_id')):
             self.endpoint.reset()
         if k == ASR+'started':
             if e.get('item_id') and self.item==e['item_id']:return
-            if duplex and (not e.get('item_id') or e['item_id'] in self.inputs):return
+            if duplex and not e.get('item_id'):return
+            if (duplex or guard) and e.get('item_id') in self.inputs:return
+            if guard and self.input_shielded and self.input_shielded():
+                return
             self.item = e.get('item_id') or uuid.uuid4().hex
-            if duplex:
+            if duplex or guard:
                 self.inputs.append(self.item)
+            if guard:
+                guard.next_input(self.rid)
+                self.rid=None
+                self.tool_results.clear()
+            if duplex:
                 reference=self.playing_reference()
                 if time.monotonic()<self.local_stop_until:
                     reference=reference or ''
@@ -345,9 +366,19 @@ class SeedConnection:
                     return
                 self.accept_input()
             emit('input_audio_buffer.speech_started', item_id=self.item)
-        elif duplex and k==ASR+'failed' and e.get('item_id')==self.item:
-            self.item=self.overlap=None
-            emit('seed.asr_failed')
+        elif (duplex or guard) and k==ASR+'failed':
+            if not self.item or (e.get('item_id') and e['item_id']!=self.item):
+                return
+            failed=self.item
+            self.item=None
+            if self.overlap is not None:
+                self.overlap=None
+                return
+            if guard:
+                guard.muted=True
+                guard.release(self.rid)
+                self.rid=None
+            emit('seed.asr_failed', item_id=failed)
         elif k in (ASR+'completed',ASR+'delta'):
             if duplex:
                 if not self.item or self.item!=e.get('item_id'):return
@@ -370,19 +401,22 @@ class SeedConnection:
             self.item=None
         elif k.startswith('response.'):
             if duplex and not self.route_response(e):return
+            if guard and not guard.accept(e,self.rid):return
             if k in ('response.done','response.canceled'):
                 if self.rid:
                     emit('response.done', response=dict(id=self.rid,
                          status='completed' if k=='response.done' else 'cancelled'))
                     if duplex:self.retire()
-                    else:self.rid = None
+                    else:
+                        if guard:guard.release(self.rid)
+                        self.rid = None
                 return
             if k not in ('response.output_audio.started','response.output_audio.delta','response.output_audio.done',
                          'response.output_text.delta','response.output_text.done','response.function_call_arguments.done'):
                 return
             if not self.rid:
                 self.output_ended=False
-                self.rid = e.get('response_id') or uuid.uuid4().hex
+                self.rid = response_id(e) or uuid.uuid4().hex
                 self.transcript = ''
                 # No native response.created in this protocol. Preserve the actual signal.
                 emit('response.created', response=dict(id=self.rid), _signal=k)
@@ -400,7 +434,9 @@ class SeedConnection:
                     emit(k, response_id=self.rid, name=item['name'], arguments=item['arguments'], call_id=item['call_id'])
                 emit('response.done', response=dict(id=self.rid,status='completed'))
                 if duplex:self.retire()
-                else:self.rid = None
+                else:
+                    if guard:guard.release(self.rid)
+                    self.rid = None
 
     async def receive(self):
         while not self.pending:
@@ -408,6 +444,11 @@ class SeedConnection:
         return self.pending.popleft()
 
     async def close(self):
+        if self._close_task is None:
+            self._close_task = asyncio.create_task(self._close())
+        await asyncio.shield(self._close_task)
+
+    async def _close(self):
         if self.endpoint:self.endpoint.reset()
         if self.sender:
             self.sender.cancel()
@@ -419,5 +460,13 @@ class SeedConnection:
                     await self._send('session.close')
                     while (await read_event(self.ws)).get('type') != 'session.closed':
                         pass
-            await self.ws.close()
-            self.ws = None
+            ws,self.ws = self.ws,None
+            try:
+                await asyncio.wait_for(ws.close(), timeout=3)
+            except Exception:
+                transport=getattr(ws, 'transport', None)
+                if transport:transport.abort()
+        self.buffer.clear()
+        self.pending.clear()
+        self.tool_results.clear()
+        self.transcript = ''

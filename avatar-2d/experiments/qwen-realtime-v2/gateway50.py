@@ -244,7 +244,7 @@ class Session:
     def __init__(self,gateway,ws,user):
         self.gateway=gateway;self.ws=ws;self.id=uuid.uuid4().hex;self.provider=None;self.reader=None
         self.p=None;self.player=None;self.pc=None;self.lock=asyncio.Lock();self.idle=asyncio.Event();self.idle.set()
-        self.response=None;self.blocked=set();self.jobs={};self.connect_lock=asyncio.Lock();self.closed=False
+        self.response=None;self.blocked=turn_manager.RecentIds();self.jobs={};self.connect_lock=asyncio.Lock();self.closed=False
         self.mic_bytes=0;self.last_input_at=None
         cfg=gateway.settings.value
         self.validation=False;self.dlog=getattr(gateway,'dlog',None)
@@ -258,6 +258,8 @@ class Session:
         self.fay_voice=FayVoiceBuffer(cfg.get('vad_silence_ms',DEFAULT_VAD_MS),cfg.get('vad_threshold',0.65),cfg.get('listen_db_threshold',-40));self.fay_task=None;self.fay_active=False;self.fay_item_id=None
         self.direct_tools_ok=True;self.created_at=time.monotonic()
         self.lifetime=SessionLifetime(self)
+        self.turn_watch=turn_manager.TurnWatch()
+        self.last_voice_at=None
         self.playback_active=False;self.last_playback_ended_at=0.0
         self.has_greeted=False;self._last_instruction_sig=None
         self.last_interrupted=None;self.last_assistant_reply='';self.cancel_guard_until=0.0;self._last_nod_at=0.0;self._filler_idx=0
@@ -652,6 +654,8 @@ class Session:
                 provider.duplex=(self.seed_live() and os.getenv('XIAOLIN_SEED_DUPLEX')=='1'
                                  and getattr(self,'capture_aec',False))
                 provider.playing_reference=self.seed_playing_reference
+                if getattr(provider,'kiosk_replies',None):
+                    provider.input_shielded=self.is_playback_shielded
                 provider.endpoint_mode='seed_native'
                 if provider.duplex and os.getenv('XIAOLIN_SEED_ENDPOINT')=='semantic':
                     provider.endpoint=SeedEndpoint(provider,self._seed_semantics)
@@ -793,7 +797,7 @@ class Session:
             self.idle.set()
             await interrupt_fay(self.gateway.http)
         if provider and had_active:
-            if isinstance(provider,SeedConnection) and provider.duplex:
+            if isinstance(provider,SeedConnection) and (provider.duplex or provider.kiosk_replies):
                 owner=next((j['id'] for j in reversed(self.jobs.values()) if j['turn'] is previous),None)
                 if previous is self.turn and provider is self.provider:
                     self.idle.set()
@@ -896,7 +900,7 @@ class Session:
         self.idle.clear();self.playback_active=True
         job=dict(id=response_id,generation=self.p.generation,created_at=time.monotonic(),pending=b'',rate_state=None,
             started=False,audio_bytes=0,delta_count=0,enqueued_ms=0.0,last_progress_ms=-999.0,text=phrase,turn=turn,calls=[])
-        self.jobs[response_id]=job
+        turn_manager.remember_job(self.jobs,job)
         try:
             await self.emit('response_started',response_id=response_id)
             pcm=self.gateway.welcome_cache.get((aid,phrase))
@@ -1069,6 +1073,8 @@ class Session:
             if audioop.rms(raw,2)>328:c.marks['gateway_voice']=c.now()
         cfg=self.gateway.settings.value
         db=db_from_rms(audioop.rms(raw,2))
+        if self.user_speaking and db>=cfg.get('listen_db_threshold',-40):
+            self.last_voice_at=time.monotonic()
         if self.collecting_wake or (self.awake and self.turn and self.turn.get('welcome_only')):
             job=self.jobs.get(self.response)
             started=bool(self.awake and job and job['turn'] is self.turn and job.get('first_play_at') and not job.get('cancelled'))
@@ -1361,8 +1367,15 @@ class Session:
                         error_code=str(err.get('code','')),session_id=self.id,mode='qwen_realtime',
                         model=self.gateway.settings.value.get('model',''),raw_error=err)
                     continue
-                if kind=='seed.asr_failed' and self.duplex_active():
-                    self.user_speaking=False
+                if kind=='seed.asr_failed':
+                    turn=turn_manager.accept(self,event,'stop')
+                    if turn is None:continue
+                    self.lifetime.counts["asr_failed"]+=1
+                    self.clear_local()
+                    self.idle.set()
+                    self.wake_activity=time.monotonic()
+                    self.dlog.update_turn(turn['id'],status='asr_failed',level='warn')
+                    await self.emit('transcription_failed',item_id=event.get('item_id'))
                     continue
                 if kind=='input_audio_buffer.speech_started':
                     key=turn_manager.input_key(event)
@@ -1466,11 +1479,10 @@ class Session:
                         except Exception:pass
                     self.idle.clear();self.response=cand_id
                     if not self.turn:self.begin_turn(source='voice')
-                    self.jobs[self.response]=dict(id=self.response,item_id=None,generation=self.p.generation,created_at=created_at,
+                    job=dict(id=self.response,item_id=None,generation=self.p.generation,created_at=created_at,
                         pending=b'',rate_state=None,started=False,audio_bytes=0,delta_count=0,enqueued_ms=0.0,last_progress_ms=-999.0,
                         raw_text='',text='',turn=self.turn,calls=[],audio_capped=False)
-                    if len(self.jobs)>128:
-                        for key in list(self.jobs)[:-64]:self.jobs.pop(key,None)
+                    turn_manager.remember_job(self.jobs,job)
                     await self.emit('response_started',response_id=self.response)
                 elif kind=='response.done':
                     response=event['response'];job=self.jobs.get(response.get('id'))
@@ -1639,8 +1651,12 @@ class Session:
                     error_code=err_code,session_id=self.id,mode='qwen_realtime')
             else:
                 await self.report_error('provider_stream',str(error)[:350],exc=error,error_code=err_code,raw_error=raw_err)
-            await provider.close()
-            if self.provider is provider:self.provider=None
+            try:
+                await provider.close()
+            except Exception:
+                self.lifetime.counts["provider_close_errors"]+=1
+            if self.provider is not provider:return
+            self.provider=None
             self.awake=False;self.wake_epoch+=1;self.wake_buffer.reset();self.stop_cmd_buffer.reset()
             await self.emit('provider_stopped',listening=self.wake_listening)
             if self.wake_listening:await self.emit('wake_state',state='waiting',word=self.current_wake_word(),listening=True)
@@ -1673,10 +1689,18 @@ class Session:
             if self.current_avatar_id()=='xiaolin':
                 await interrupt_fay(self.gateway.http)
         self.fay_voice.reset()
-        if self.reader:
-            self.reader.cancel();await asyncio.gather(self.reader,return_exceptions=True);self.reader=None
-        if self.provider:await self.provider.close();self.provider=None
-        await self.emit('provider_stopped',listening=self.wake_listening)
+        reader,self.reader=self.reader,None
+        provider,self.provider=self.provider,None
+        if reader and reader is not asyncio.current_task():
+            reader.cancel()
+            await asyncio.gather(reader,return_exceptions=True)
+        if provider:
+            try:
+                await provider.close()
+            except Exception:
+                self.lifetime.counts['provider_close_errors']+=1
+        if self.provider is None:
+            await self.emit('provider_stopped',listening=self.wake_listening)
     async def close(self,code=1000):
         await self.lifetime.close(code,engine.base.clear_queue)
 
@@ -1930,6 +1954,11 @@ class Gateway:
             await self.release_session(session)
             return None
         if session.p:
+            if kiosk.PEIZONG and (reason:=session.turn_watch.inspect(session,time.monotonic())):
+                self.lifecycle_counts[reason]+=1
+                await session.sleep_voice()
+                await session.emit('error',message='语音连接超时，请重新说“'+session.current_wake_word()+'”。')
+                return previous
             value=(session.id,session.p.motion or 'idle')
             if value!=previous:await session.emit('gesture_state',gesture=value[1]);previous=value
             if session.wake_listening and session.awake and not session.user_speaking and session.idle.is_set() and not session.p.asr.queue.qsize() and not session.p.motion:

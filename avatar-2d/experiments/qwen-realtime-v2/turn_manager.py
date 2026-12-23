@@ -26,3 +26,61 @@ def accept(session,event,phase):
             return None
         turn['asr_received']=True
     return turn
+
+class RecentIds:
+    """Small ordered tombstone set. Response ids are scoped to a provider connection."""
+
+    def __init__(self, limit=256):
+        self.limit = limit
+        self.ids = {}
+
+    def add(self, key):
+        self.ids[key] = None
+        if len(self.ids) > self.limit:
+            del self.ids[next(iter(self.ids))]
+
+    def __contains__(self, key):
+        return key in self.ids
+
+    def __len__(self):
+        return len(self.ids)
+
+
+def remember_job(jobs, job):
+    """Apply the same retention policy to welcome, model and tool replies."""
+    jobs[job['id']] = job
+    if len(jobs) > 128:
+        for rid in list(jobs)[:-64]:
+            jobs.pop(rid, None)
+
+
+class TurnWatch:
+    """Detect a lost terminal event. Never infer a sentence end or replay a request."""
+
+    def __init__(self):
+        self.marker = self.since = None
+
+    def inspect(self, session, now):
+        turn = session.turn
+        if not session.awake or not session.provider or not turn or turn.get('cancelled'):
+            self.marker = None
+            return None
+        job = session.jobs.get(session.response) or {}
+        if turn.get('completed') and session.idle.is_set():
+            self.marker = None
+            return None
+        if session.user_speaking:
+            # Continuous speech can last arbitrarily long. The deadline only
+            # starts on inactivity, with ample margin for natural pauses.
+            phase = "input"
+            marker = (turn['id'], phase, session.last_voice_at)
+        else:
+            phase = "playback" if job.get('audio_bytes') else "reply"
+            marker = (turn['id'], phase, job.get('id'), job.get('audio_bytes'),
+                      job.get('exact_played_ms'), job.get('ended_at'), turn.get('loops'),
+                      len(job.get('text', '')), session.p.asr.queue.qsize())
+        if marker != self.marker:
+            self.marker, self.since = marker, now
+        elif now - self.since >= 20:
+            return phase + "_timeout"
+        return None

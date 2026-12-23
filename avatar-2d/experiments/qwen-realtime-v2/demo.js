@@ -932,6 +932,18 @@ function row(role,text,id){
     element.append(label,document.createElement('span'));
     $('#messages').append(element);
     if(id)demo.rows.set(id,element);
+    // A kiosk can stay open for days. Evict the row and its references together.
+    const messages=$('#messages');
+    while(messages.childElementCount>100){
+      const oldest=messages.firstElementChild;
+      for(const [key,node] of demo.rows){
+        if(node!==oldest)continue;
+        demo.rows.delete(key);
+        demo.voiceRows=demo.voiceRows.filter(id=>id!==key);
+        break;
+      }
+      oldest.remove();
+    }
   }
   element.querySelector('span').textContent=display;
   $('#messages').scrollTop=$('#messages').scrollHeight;
@@ -1270,7 +1282,13 @@ function controlConnect(){
       const id=event.item_id?'voice-item-'+event.item_id:'voice-'+(++demo.voiceCounter);
       demo.voiceRows.push(id);row('user','正在识别…',id);state('正在聆听');refreshMicMeterUI();updateControls();
     }else if(event.type==='speech_stopped'){touchActivity();demo.userSpeaking=false;demo.thinking=true;state('思考中');updateControls();}
-    else if(event.type==='user_text'){
+    else if(event.type==='transcription_failed'){
+      const id=event.item_id?'voice-item-'+event.item_id:demo.voiceRows.shift();
+      demo.voiceRows=demo.voiceRows.filter(x=>x!==id);
+      demo.userSpeaking=false;demo.thinking=false;demo.coordinating=false;demo.speaking=false;
+      if(id&&demo.rows.has(id))row('user','未能识别，请再说一次',id);
+      state('请再说一次');refreshMicMeterUI();updateControls();
+    }else if(event.type==='user_text'){
       touchActivity();
       const id=event.item_id?'voice-item-'+event.item_id:demo.voiceRows.shift();
       demo.voiceRows=demo.voiceRows.filter(x=>x!==id);

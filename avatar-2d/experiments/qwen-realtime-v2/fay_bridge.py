@@ -2,6 +2,7 @@
 plus isolated Peizong cognitive Mode-B fallback using Peizong's dedicated knowledge base & Bellona TTS.
 """
 import asyncio
+import turn_manager
 from collections import Counter
 from fay_audio import FayAudioInbox
 import audioop
@@ -696,7 +697,7 @@ class FayTurnRunner:
             'turn': turn,
             'calls': [],
         }
-        session.jobs[response_id] = job
+        turn_manager.remember_job(session.jobs, job)
         if len(session.jobs) > 128:
             for k in list(session.jobs)[:-64]:
                 session.jobs.pop(k, None)
@@ -859,7 +860,7 @@ class FayTurnRunner:
             'turn': turn,
             'calls': [],
         }
-        session.jobs[response_id] = job
+        turn_manager.remember_job(session.jobs, job)
         if len(session.jobs) > 128:
             for k in list(session.jobs)[:-64]:
                 session.jobs.pop(k, None)
