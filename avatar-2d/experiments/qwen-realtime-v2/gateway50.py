@@ -17,13 +17,14 @@ import turn_manager
 from video_policy import adaptive_nvenc, configure_history, reuse_nvenc
 from collections import Counter
 from session_lifecycle import SessionLifetime
+from playback_commands import PlaybackCommands
 import kiosk_policy as kiosk
 from human_turn_helpers import (
     FILLER_PHRASES,build_interrupted_hint,has_leaked_tool_tag,is_continue_request,
     is_farewell_utterance,is_noise_fragment,parse_stop_command,
     split_interrupted_text,strip_control_tags,
 )
-from wake_gate import PcmTail,WakeBuffer,WAKE_WORD,WELCOME,WELCOME_RESPONSES,TIMEOUT_SECONDS,wake_question,primary_wake_word,wav_bytes,rms_from_db,db_from_rms
+from wake_gate import PcmTail,PlaybackCommandBuffer,WakeBuffer,WAKE_WORD,WELCOME,WELCOME_RESPONSES,TIMEOUT_SECONDS,wake_question,primary_wake_word,wav_bytes,rms_from_db,db_from_rms
 from fay_bridge import (
     FayVoiceBuffer,FayTurnRunner,DEFAULT_PEIZONG_PERSONA,ensure_default_xiaolin_persona,fetch_persona,
     format_persona_prompt,fetch_mcp_tools,to_openai_tool_defs,ensure_fay_live,
@@ -171,7 +172,9 @@ class Session:
         self.lookups={};self.lookup_key=None;self.validation_vad=None;self.timing_mode='fast'
         self.user=user;self.turn=None;self.epoch=0;self.actions=ActionController();self.background=set();self.inputs={}
         self.wake_buffer=WakeBuffer(cfg.get('wake_silence_ms',900),cfg.get('vad_threshold',0.65),cfg.get('listen_db_threshold',-40));self.wake_listening=False;self.awake=False;self.wake_epoch=0;self.wake_task=None;self.wake_activity=0.
-        self.stop_cmd_buffer=WakeBuffer(420,cfg.get('vad_threshold',0.65),cfg.get('listen_db_threshold',-40));self.stop_cmd_task=None
+        self.commands=PlaybackCommands(kiosk.PEIZONG and os.getenv('PEIZONG_GUARDED_STOP','1')=='1')
+        command_buffer=PlaybackCommandBuffer if self.commands.guarded else WakeBuffer
+        self.stop_cmd_buffer=command_buffer(420,cfg.get('vad_threshold',0.65),cfg.get('listen_db_threshold',-40));self.stop_cmd_task=None
         self.wake_pending=PcmTail(5000);self.collecting_wake=False
         self.model_connects=0;self.wake_checks=0;self.wake_detections=0
         self.fay_voice=FayVoiceBuffer(cfg.get('vad_silence_ms',DEFAULT_VAD_MS),cfg.get('vad_threshold',0.65),cfg.get('listen_db_threshold',-40));self.fay_task=None;self.fay_active=False;self.fay_item_id=None
@@ -744,7 +747,9 @@ class Session:
         item_id,played_ms,spoken=self._record_interrupted_turn(previous)
         had_active=bool(self.provider and not self.idle.is_set() and self.response is not None and not (previous and previous.get('welcome_only')))
         fay_running=bool(self.fay_task and not self.fay_task.done())
-        if source=='manual':self.wake_pending.clear()
+        if source=='manual':
+            self.wake_pending.clear()
+            self.commands.probe=None
         if source=='new_input' and not was_running and not had_active and not fay_running:
             self.cancel_guard_until=0.0
             self.idle.set()
@@ -773,9 +778,9 @@ class Session:
             self.gateway.fay_runner.active_turn_id=None
         if source=='new_input':
             await self._finish_interrupt_upstream(previous,self.provider,had_active,item_id,played_ms)
-            await self.emit('interrupted')
+            await self.emit('interrupted',source=source)
         else:
-            await self.emit('interrupted')
+            await self.emit('interrupted',source=source)
             self.background_task(self._finish_interrupt_upstream(previous,self.provider,had_active,item_id,played_ms))
     async def close_cancelled_calls(self,turn,provider):
         if not turn or not provider or self.provider is not provider:return
@@ -904,34 +909,6 @@ class Session:
         self._filler_idx+=1
         turn['filler_enqueued']=True
         self._enqueue_filler_pcm(pcm)
-    async def _detect_stop_command(self,pcm,epoch):
-        http=getattr(self.gateway,'http',None)
-        if not http:return
-        try:
-            async with http.post('http://127.0.0.1:8780/transcribe',data=wav_bytes(pcm),
-                    headers={'X-Avatar-ASR':'1','Content-Type':'audio/wav'},timeout=aiohttp.ClientTimeout(total=2.5)) as response:
-                response.raise_for_status();recognized=await response.json()
-            text=str(recognized.get('text') or '').strip()
-            if epoch!=self.wake_epoch or self.closed or not self.awake or not self._is_speaking_window() or not text:
-                return
-            wake_spec=self.current_wake_spec()
-            parsed=parse_stop_command(text,wake_spec)
-            if parsed:
-                kind,rest=parsed
-                self.wake_activity=time.monotonic()
-                if kind=='stop_only':
-                    await self.interrupt(source='voice')
-                elif rest:
-                    await self.emit('user_text',text=rest)
-                    await self.text(rest,source='voice')
-                return
-            wq=wake_question(text,wake_spec)
-            if wq:
-                self.wake_activity=time.monotonic()
-                await self.emit('user_text',text=wq)
-                await self.text(wq,from_wake=True,source='voice')
-        except Exception:
-            pass
     async def _handle_fay_utterance(self,pcm,epoch,item_id):
         try:
             async with self.gateway.http.post('http://127.0.0.1:8780/transcribe',data=wav_bytes(pcm),
@@ -993,12 +970,13 @@ class Session:
     async def audio(self,raw):
         if not raw or len(raw)%2 or len(raw)>32000:raise RuntimeError('Invalid microphone PCM')
         self.mic_bytes+=len(raw)
+        rms=audioop.rms(raw,2)
         if getattr(self.provider,'clock',None):
             c=self.provider.clock
             c.marks['gateway_rx']=c.now()
-            if audioop.rms(raw,2)>328:c.marks['gateway_voice']=c.now()
+            if rms>328:c.marks['gateway_voice']=c.now()
         cfg=self.gateway.settings.value
-        db=db_from_rms(audioop.rms(raw,2))
+        db=db_from_rms(rms)
         if self.user_speaking and db>=cfg.get('listen_db_threshold',-40):
             self.last_voice_at=time.monotonic()
         if self.collecting_wake or (self.awake and self.turn and self.turn.get('welcome_only')):
@@ -1044,10 +1022,7 @@ class Session:
             if not cfg.get('barge_in_enabled',False):
                 self.fay_voice.reset()
                 self.barge_in_streak_ms=0.0;self.barge_in_preroll.clear()
-                cmd_raw=raw if db>=cfg.get('barge_in_db_threshold',-24) else bytes(len(raw))
-                cmd_pcm=self.stop_cmd_buffer.feed(cmd_raw)
-                if cmd_pcm and 0.18<=len(cmd_pcm)/32000.0<=4.5 and (not self.stop_cmd_task or self.stop_cmd_task.done()):
-                    self.stop_cmd_task=self.background_task(self._detect_stop_command(cmd_pcm,self.wake_epoch))
+                self.commands.capture(self,raw,rms,db)
                 return
             if db<cfg.get('barge_in_db_threshold',-24):
                 self.barge_in_streak_ms=0.0;self.barge_in_preroll.clear()

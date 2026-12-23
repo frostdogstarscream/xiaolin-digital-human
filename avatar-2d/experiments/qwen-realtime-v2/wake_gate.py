@@ -147,12 +147,13 @@ class WakeBuffer:
         self.rms_limit=max(base_limit,rms_from_db(listen_db_threshold)/32768.0)
     def reset(self):
         self.preroll=PcmTail(300);self.parts=[];self.seconds=0.;self.silence=0.;self.speech=0.
-    def feed(self,pcm):
-        samples=array.array('h');samples.frombytes(pcm)
-        if sys.byteorder!='little':samples.byteswap()
-        duration=len(samples)/16000
-        rms=math.sqrt(sum(float(x)*x for x in samples)/max(1,len(samples)))/32768
-        speaking=rms>=self.rms_limit
+    def feed(self,pcm,*,rms=None):
+        duration=len(pcm)/32000
+        if rms is None:
+            samples=array.array('h');samples.frombytes(pcm)
+            if sys.byteorder!='little':samples.byteswap()
+            rms=math.sqrt(sum(float(x)*x for x in samples)/max(1,len(samples)))
+        speaking=rms>=self.rms_limit*32768
         if not self.parts:
             if not speaking:self.preroll.append(pcm);return None
             self.parts=[self.preroll.take(),pcm]
@@ -164,3 +165,24 @@ class WakeBuffer:
             result=b''.join(self.parts) if self.speech+1e-6>=.2 else None
             self.reset();return result
         return None
+
+
+class PlaybackCommandBuffer(WakeBuffer):
+    """Segment on level, preserve soft syllables. Only explicit commands may stop playback."""
+    def reset(self):
+        super().reset()
+        self.loud_bytes = 0
+        self.owner = None
+
+    def feed_command(self, pcm, rms, owner, threshold_db, listen_db):
+        if self.owner is not owner:
+            self.reset()
+            self.owner = owner
+        # Track a bounded quiet band. Silence and speech outside a command never
+        # change the ordinary microphone or barge-in thresholds.
+        floor = min(threshold_db, max(listen_db + 6, threshold_db - 8))
+        if rms >= rms_from_db(threshold_db):
+            self.loud_bytes += len(pcm)
+        loud = self.loud_bytes >= 200 * 32
+        phrase = self.feed(pcm, rms=rms if rms >= rms_from_db(floor) else 0)
+        return phrase, not loud

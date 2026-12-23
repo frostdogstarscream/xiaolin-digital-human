@@ -72,6 +72,34 @@ def parse_stop_command(text: str, wake_word: str = WAKE_WORD):
     return ('stop_only', '')
 
 
+_QUIET_STOPS = frozenset({
+    '停止回复', '停止回答', '停止播报', '停止说话', '停止恢复',
+    '先停一下', '停一下', '打断一下', '暂停一下', '打断', '暂停', '别说了',
+})
+
+
+def playback_command(text, wake_word, playing, *, quiet):
+    """Return a decision, never forward a transcript as user text to the audio model."""
+    clean = _PUNCT_STRIP_RE.sub('', text)
+    body = wake_question(text, wake_word)
+    command = _PUNCT_STRIP_RE.sub('', body if body is not None else text)
+    reference = _PUNCT_STRIP_RE.sub('', playing or '')
+    if not clean or clean in reference:
+        return None
+    if body == '':
+        # A wake word alone cannot interrupt. Require a following voiced phrase.
+        return 'wake'
+    if not command or command in reference:
+        return None
+    if quiet:
+        # An isolated "停", incidental speech, or a quoted example is ambiguous.
+        return 'stop' if clean in _QUIET_STOPS else None
+    parsed = parse_stop_command(text, wake_word)
+    if parsed:
+        return 'stop' if parsed[0] == 'stop_only' else 'question'
+    return 'question' if body else None
+
+
 def is_continue_request(text: str) -> bool:
     cleaned = strip_control_tags(text).strip()
     return bool(cleaned and _CONTINUE_RE.search(cleaned))
