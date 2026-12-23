@@ -1079,6 +1079,8 @@ function mediaRoute(config,attempt,route,firefox){
     if(iceServers.length)return {...config,iceServers,iceTransportPolicy:'relay'};
   }
   const result={...config,iceTransportPolicy:attempt?'relay':'all'};
+  // Keep the previous full relay retry if this browser cannot use one transport.
+  if(attempt && result.bundlePolicy==='max-bundle')delete result.bundlePolicy;
   if(firefox&&Array.isArray(config.iceServers)){
     result.iceServers=config.iceServers.map(server=>{
       const urls=Array.isArray(server.urls)?server.urls:[server.urls];

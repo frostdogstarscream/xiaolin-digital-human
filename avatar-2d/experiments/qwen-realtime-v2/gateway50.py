@@ -16,7 +16,8 @@ from log_writer import DialogueWriter
 from performance_monitor import PerformanceMonitor
 from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, SeedEndpoint, classify, classify_short
 import turn_manager
-from video_policy import VideoPreparation, adaptive_nvenc, configure_history, reuse_nvenc
+from video_policy import (VideoPreparation, adaptive_nvenc, cloud_bundle_host, configure_history,
+                          public_bundle_offer, reuse_nvenc)
 from collections import Counter
 from session_lifecycle import SessionLifetime
 from playback_commands import PlaybackCommands
@@ -103,6 +104,7 @@ async def negotiate_media(pc,player,sdp,preparation=None):
     video=next(t for t in pc.getTransceivers() if t.kind=='video')
     codecs=RTCRtpSender.getCapabilities('video').codecs
     video.setCodecPreferences(sorted(codecs,key=lambda c:c.name not in ('H264','rtx')))
+    sdp = public_bundle_offer(sdp, cloud_bundle_host(peizong=kiosk.PEIZONG))
     await pc.setRemoteDescription(RTCSessionDescription(type='offer',sdp=sdp))
     if preparation is not None:
         await preparation.bind(video)
@@ -2197,7 +2199,10 @@ class Gateway:
         if deleted:await session.refresh_instruction()
         return web.json_response(dict(deleted=deleted))
     async def rtc_config(self,request):
-        return web.json_response(dict(iceServers=cloud_runtime.ice_servers() if cloud_runtime else []))
+        config = dict(iceServers=cloud_runtime.ice_servers() if cloud_runtime else [])
+        if config['iceServers'] and cloud_bundle_host(peizong=kiosk.PEIZONG):
+            config['bundlePolicy'] = 'max-bundle'
+        return web.json_response(config)
     async def offer(self,request):
         owner=self.authorize(request)
         try:

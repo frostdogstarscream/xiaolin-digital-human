@@ -190,6 +190,45 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual((ctx.time_base.numerator,ctx.time_base.denominator),(1,90000))
 
 
+class PublicBundleTests(unittest.TestCase):
+    mdns = "a=candidate:1 1 udp 810 host-a.local 40000 typ host\r\n"
+    primary = "a=candidate:2 1 udp 800 1.1.1.1 20000 typ srflx\r\n"
+    relay = "a=candidate:3 1 udp 709 8.8.8.8 10005 typ relay\r\n"
+    head = "v=0\r\na=group:BUNDLE 0 1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\n"
+    video = "m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=mid:1\r\n"
+    offer = head + mdns + primary + relay + video
+
+    def test_only_public_dedicated_mapped_cloud_advertises_one_transport(self):
+        from video_policy import cloud_bundle_host
+        with patch.dict(os.environ, XIAOLIN_BIND_IP="10.0.0.1", XIAOLIN_TURN_HOST="8.8.8.8",
+                        PEIZONG_LOCAL_TURN="1", PEIZONG_BUNDLE_ICE="1"):
+            self.assertIsNone(cloud_bundle_host(peizong=False))
+            self.assertEqual(cloud_bundle_host(peizong=True), "8.8.8.8")
+            for change in ({"XIAOLIN_BIND_IP":"8.8.8.8"}, {"XIAOLIN_TURN_HOST":""},
+                           {"PEIZONG_LOCAL_TURN":"0"}, {"PEIZONG_BUNDLE_ICE":"0"}):
+                with patch.dict(os.environ, change):
+                    self.assertIsNone(cloud_bundle_host(peizong=True))
+
+    def test_keep_payloads_and_candidate_order_and_only_remove_local_names(self):
+        from video_policy import public_bundle_offer
+        literal = self.mdns.replace("host-a.local", "10.0.0.1")
+        remote = self.mdns.replace("host-a.local", "some.local.invalid")
+        sdp = self.head + literal + self.mdns + remote + self.primary + self.relay + self.video
+        self.assertEqual(public_bundle_offer(sdp, "8.8.8.8"), sdp.replace(self.mdns, ""))
+        self.assertEqual(public_bundle_offer(sdp, None), sdp)
+
+    def test_leave_single_paths_and_multi_transport_or_non_public_offers_untouched(self):
+        from video_policy import public_bundle_offer
+        for offered in (self.offer.replace(self.primary, ""), self.offer.replace(self.relay, ""),
+                        self.head+self.mdns+self.primary+self.video+self.relay, self.head+self.mdns+self.video,
+                        self.offer.replace("1.1.1.1","192.168.1.1"), self.offer.replace("8.8.8.8","8.8.4.4"),
+                        self.offer.replace("20000","0"), self.offer.replace("10005","oops"),
+                        self.offer.replace("1 udp 709","2 udp 709"), self.offer.replace("1 udp 800","1 tcp 800"),
+                        self.offer.replace("BUNDLE 0 1","BUNDLE 1 0"), self.offer.replace("mid:1","mid:2")):
+            with self.subTest(offer=offered):
+                self.assertEqual(public_bundle_offer(offered, "8.8.8.8"), offered)
+
+
 class VideoPreparationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         from collections import Counter

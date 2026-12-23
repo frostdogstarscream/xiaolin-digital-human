@@ -1,8 +1,63 @@
 """Select H.264 bitrate handling independently from the gateway and audio pipeline."""
 import asyncio
+from ipaddress import IPv4Address
 import os
 import weakref
 from pathlib import Path
+
+
+def cloud_bundle_host(*, peizong):
+    """Only the dedicated kiosk behind the public 1:1 NAT supports this shortcut."""
+    host, private = os.getenv("XIAOLIN_TURN_HOST"), os.getenv("XIAOLIN_BIND_IP")
+    if (peizong and host and private and host != private
+            and os.getenv("PEIZONG_LOCAL_TURN") == "1"
+            and os.getenv("PEIZONG_BUNDLE_ICE", "1") == "1"):
+        return host
+    return None
+
+
+def public_bundle_offer(sdp, relay_host):
+    """Skip non-routable mDNS lookups only on the proven, shared audio transport.
+
+    aiortc discards the second transport's candidates when bundling. Never
+    infer fallback coverage from a relay in another media section. Leave
+    local-only, half-trickle and unusual SDP intact for rtc_compat.
+    """
+    if not relay_host:
+        return sdp
+    lines = sdp.splitlines(keepends=True)
+    group, mids, media = [], [], []
+    remove, routes = set(), set()
+    for n, line in enumerate(lines):
+        if line.startswith("a=group:BUNDLE "):
+            group.extend(line.split()[1:])
+        elif line.startswith("m="):
+            media.append(line.split()[0][2:])
+        elif line.startswith("a=mid:"):
+            mids.append(line[6:].strip())
+        elif line.startswith("a=candidate:"):
+            if len(media) != 1:
+                return sdp
+            fields = line.split()
+            if (len(fields) < 8 or fields[1] != "1" or fields[2].lower() != "udp"
+                    or fields[6] != "typ"):
+                continue
+            host, kind = fields[4], fields[7]
+            if kind == "host" and host.lower().rstrip(".").endswith(".local"):
+                remove.add(n)
+                continue
+            if kind not in ("srflx", "relay") or (kind == "relay" and host != relay_host):
+                continue
+            try:
+                ip = IPv4Address(host)
+                if ip.is_global and not ip.is_multicast and 0 < int(fields[5]) <= 65535:
+                    routes.add(kind)
+            except ValueError:
+                continue
+    if (not remove or routes != {"srflx", "relay"} or media != ["audio", "video"]
+            or len(set(mids)) != 2 or len(mids) != 2 or mids != group):
+        return sdp
+    return "".join(line for n, line in enumerate(lines) if n not in remove)
 
 
 def configure_history(sender_module, *, peizong):

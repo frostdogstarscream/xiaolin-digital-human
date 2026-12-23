@@ -60,3 +60,17 @@ test('a delayed config from an old session cannot create a new connection',async
   }});
   await start();
 });
+
+test('dedicated cloud combines both tracks on first attempt and preserves the old relay fallback',()=>{
+  const single={...config,bundlePolicy:'max-bundle'};
+  for(const firefox of [false,true])for(const route of [null,'udp']){
+    const first=mediaRoute(single,0,route,firefox);
+    assert.equal(first.bundlePolicy,'max-bundle');
+    const next=mediaRoute(single,1,route,firefox);
+    assert.equal(next.bundlePolicy,undefined);
+    assert.equal(next.iceTransportPolicy,'relay');
+    assert.deepEqual([].concat(next.iceServers[1].urls),['turns:example.test?transport=tcp']);
+  }
+  assert.equal(single.bundlePolicy,'max-bundle');
+  assert.equal(mediaRoute(config,0,null,false).bundlePolicy,undefined);
+});
