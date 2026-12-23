@@ -337,6 +337,86 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
             self.assertIs(self.s.provider,self.old)
             self.fresh.append_pcm.assert_not_called()
 
+    async def waiting_phrase(self, command, outcome):
+        self.make_session()
+        s = self.s
+        s.gateway.settings.value.update(revision=12)
+        s.turn.update(revision=12, text='旧问题')
+        self.gateway.router = NS(m31=NS(exact_topic=Mock(return_value='示例馆的主要成果')))
+        old = s.provider
+        old.voiced_blocks = 0
+        old.kiosk_replies = object()
+        fresh = NS(append_pcm=Mock(), input_progress=Mock(return_value=(None,None,0)))
+        old.new_kiosk_connection = Mock(return_value=fresh)
+        async def dial(previous, candidate, valid):
+            self.assertTrue(s.commands.holding_followup(s))
+            self.assertTrue(valid())
+            self.assertIs(previous, old)
+            self.assertIs(candidate, fresh)
+            # Packets arrive throughout the handshake.
+            for v in (1900, 2200, 1700):
+                await s.audio(sample(v))
+            self.assertTrue(valid())
+            old.append_pcm.assert_not_called()
+            fresh.append_pcm.assert_not_called()
+            if outcome=='reject':
+                return False
+            if outcome=='cancel':
+                s.commands.probe=None
+                self.assertFalse(valid())
+                return False
+            s.provider = fresh
+            return True
+        s.lifetime.replace_for_question=AsyncMock(side_effect=dial)
+        async def recognized():
+            for _ in range(7):
+                await s.audio(sample(1700))
+            return dict(text=command)
+        self.result.side_effect = recognized
+        with patch.dict(gw.os.environ, PEIZONG_RENEW_AFTER_STOP='1'):
+            await self.feed(3000)
+        s.lifetime.replace_for_question.assert_awaited_once()
+        old.new_kiosk_connection.assert_called_once_with(catalog_topic='示例馆的主要成果')
+        return old, fresh
+
+    async def test_held_phrase_survives_dial_without_sending_any_part_twice(self):
+        for command in ('打断一下。', '你好，樊总。'):
+            for outcome in ('adopt', 'reject', 'cancel'):
+                with self.subTest(command=command,outcome=outcome):
+                    old,fresh = await self.waiting_phrase(command, outcome)
+                    data=sample(0)+sample(1700)*7+sample(1900)+sample(2200)+sample(1700)
+                    self.s.ws.send_json.assert_awaited_once_with(dict(type='interrupted',source='voice'))
+                    if outcome=='cancel':
+                        old.append_pcm.assert_not_called()
+                        fresh.append_pcm.assert_not_called()
+                        self.assertIsNone(self.s.turn_watch.followup)
+                        continue
+                    selected,idle = (fresh,old) if outcome=='adopt' else (old,fresh)
+                    idle.append_pcm.assert_not_called()
+                    selected.append_pcm.assert_called_once_with(data, history=True)
+                    self.assertIs(self.s.turn_watch.followup[0], selected)
+
+    async def test_partial_onset_uses_the_same_owner_as_audio_during_the_dial(self):
+        s = self.s
+        s.gateway.settings.value.update(revision=12)
+        s.turn.update(revision=12,text='旧问题')
+        self.gateway.router=NS(m31=NS(exact_topic=Mock(return_value='示例馆的主要成果')))
+        fresh=NS(append_pcm=Mock(),input_progress=Mock(return_value=(None,None,0)))
+        s.provider.voiced_blocks=0
+        s.provider.new_kiosk_connection=Mock(return_value=fresh)
+        async def dial(previous, candidate, valid):
+            await s.audio(sample(1700))
+            self.assertTrue(valid())
+            s.provider=candidate
+            return True
+        s.lifetime.replace_for_question=AsyncMock(side_effect=dial)
+        with patch.dict(gw.os.environ,PEIZONG_RENEW_AFTER_STOP='1'):
+            old = await self.edge_case([450, 1800], [1600])
+        old.append_pcm.assert_not_called()
+        fresh.append_pcm.assert_called_once_with(
+            sample(450)+sample(1800)+sample(1600)+sample(1700),history=True)
+        self.assertEqual(s.lifetime.counts['held_renewed'],1)
+
     async def test_no_renewal_for_unmatched_context_or_disabled_feature(self):
         for enabled, title in [(True,None),(False,'已审核')]:
             await self.paused_stop(enabled=enabled,title=title)

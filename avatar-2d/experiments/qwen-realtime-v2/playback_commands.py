@@ -203,7 +203,7 @@ class PlaybackCommands:
         probe.provider = fresh
         return suffix
 
-    async def _renew_after_stop(self, session, probe):
+    async def _renew_after_stop(self, session, probe, *, holding=False):
         # The first independent utterance after a cancelled answer can wait
         # ~25s for ASR on the old socket. Do not race a second copy of it.
         if (self.probe is not probe or not probe.current(session)
@@ -222,17 +222,23 @@ class PlaybackCommands:
         fresh = old.new_kiosk_connection(catalog_topic=topic)
         if fresh is None:
             return
-        # Resume normal intake during the dial. Any voiced packet on the old
-        # link disqualifies the new one. Never splice a question across links.
-        self.probe = None
+        # In silence, normal intake resumes and the first voiced packet
+        # disqualifies the speculative connection. If the next phrase is
+        # already buffered, keep it in this same probe until the dial ends.
+        # No part of a question may go to two connections.
+        owner = probe if holding else None
+        self.probe = owner
         sent, marker = old.voiced_blocks, turn.get('_listen_after_stop')
         def valid():
-            return (self.probe is None and probe.current(session)
+            return (self.probe is owner and probe.current(session)
                     and old.voiced_blocks == sent and turn.get('_listen_after_stop') is marker
                     and session.gateway.router.m31 is library
                     and session.gateway.settings.value.get('revision') == revision)
         adopted = await session.lifetime.replace_for_question(old, fresh, valid)
-        session.lifetime.counts['stop_renewed' if adopted else 'stop_retained'] += 1
+        if adopted and holding:
+            probe.provider = fresh
+        prefix = 'held_' if holding else 'stop_'
+        session.lifetime.counts[prefix + ('renewed' if adopted else 'retained')] += 1
 
     async def _handle_audio(self, session, probe, pcm, text, quiet):
         action = playback_command(text, session.current_wake_spec(), probe.job.get('text'), quiet=quiet)
@@ -253,6 +259,7 @@ class PlaybackCommands:
             if not await probe.continued_onset(listen_db):
                 await self._renew_after_stop(session, probe)
                 return
+            await self._renew_after_stop(session, probe, holding=True)
             if self.probe is probe and probe.current(session):
                 # A short onset is ordinary live speech. Count it toward the
                 # existing 240 ms check; a short noise must not arm a timeout.
@@ -268,6 +275,13 @@ class PlaybackCommands:
             return
         if not probe.provider or not probe.current(session) or self.probe is not probe:
             return
+        if action in ('wake', 'stop'):
+            # A separate question can start while the command ASR is still
+            # running. The just-cancelled provider may finalize its first words
+            # while the remainder is still arriving. Keep the original PCM.
+            await self._renew_after_stop(session, probe, holding=True)
+            if self.probe is not probe or not probe.current(session):
+                return
         # Separate phrases have an exact boundary. For a joint request, only
         # remove a prefix if local ASR independently recovers every word of the
         # question. A timeout, changed character or no silence keeps all audio.
