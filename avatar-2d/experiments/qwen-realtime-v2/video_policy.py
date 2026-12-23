@@ -1,0 +1,96 @@
+"""Select H.264 bitrate handling independently from the gateway and audio pipeline."""
+import os
+from pathlib import Path
+
+
+def reuse_nvenc(backend, encoder, *, peizong, xiaolin_only):
+    if backend != "wav2lip" or encoder != "h264_nvenc":
+        return False
+    if peizong:
+        return os.getenv("PEIZONG_NVENC_REUSE", "1") == "1"
+    return xiaolin_only and os.getenv("XIAOLIN_NVENC_REUSE", "1") == "1"
+
+
+def adaptive_nvenc(base, *, allow_network_trials=True):
+    """Reuse the open NVENC session for bitrate-only feedback on the T4."""
+    # Explicit presets, kb/s and kbit VBV. Unknown marker values preserve the original encoder.
+    profiles={b'network-idr':(1050,210),b'network-idr-1500':(1500,240),
+              b'network-idr-1800':(1800,288),b'network-idr-2200':(2200,352),
+              b'network-bounded':(1800,216)}
+    def network_trial():
+        if not allow_network_trials:return False
+        root=Path('/formal')
+        marker=root/'.validating'
+        try:
+            return (marker.is_file() and not marker.is_symlink()
+                    and (root/'verified.json').is_file() and not (root/'activated.json').exists()
+                    and profiles.get(marker.read_bytes(),False))
+        except OSError:
+            return False
+
+    class AdaptiveEncoder(base):
+        _network_trial=None
+
+        def _trial_frame(self,frame,force_keyframe):
+            # A keyframe request is a recovery signal, not a bandwidth estimate.
+            # Never suppress it. Back off only on repeated requests within one
+            # second and restore the full profile after two seconds of stability.
+            from fractions import Fraction
+            import av
+            ctx=self.codec
+            bounded=self._network_trial==(1800,216)
+            if ctx is None or (ctx.width,ctx.height)!=(frame.width,frame.height):
+                ctx=av.CodecContext.create('h264_nvenc','w')
+                ctx.width,ctx.height=frame.width,frame.height
+                ctx.framerate=Fraction(50)
+                ctx.time_base=Fraction(1,90000)
+                ctx.pix_fmt='yuv420p'
+                ctx.profile='Baseline'
+                ctx.gop_size=40 if bounded else 50
+                self._recover_frames=0
+                self._keyframe_window=0
+                self._fixed_rate=False
+                rate,buf=self._network_trial
+                ctx.bit_rate=rate*1000
+                ctx.options={'preset':'p4','tune':'ull','profile':'baseline','level':'4.2',
+                             'rc':'cbr','zerolatency':'1','bf':'0','delay':'0','rc-lookahead':'0',
+                             'forced-idr':'1','bufsize':f'{buf}k','maxrate':f'{rate}k'}
+                self.codec=ctx
+            elif bounded and not self._fixed_rate:
+                if force_keyframe:
+                    if self._keyframe_window:self._recover_frames=100
+                    self._keyframe_window=50
+                elif self._keyframe_window:self._keyframe_window-=1
+                desired=1650000 if self._recover_frames else 1800000
+                if self._recover_frames:self._recover_frames-=1
+                if ctx.bit_rate!=desired:
+                    try:ctx.bit_rate=desired
+                    except (AttributeError,ValueError,RuntimeError,OverflowError):
+                        self._fixed_rate=True
+            frame.pict_type=av.video.frame.PictureType.I if force_keyframe else av.video.frame.PictureType.NONE
+            data=b''.join(bytes(packet) for packet in ctx.encode(frame))
+            if data:yield from self._split_bitstream(data)
+
+        def _encode_frame(self,frame,force_keyframe):
+            # Opt in only on a fresh stream. Never carry the test codec into activation.
+            if self._network_trial is None:
+                self._network_trial=network_trial()
+            elif self._network_trial and network_trial()!=self._network_trial:
+                self._network_trial=False
+                self.codec=None
+                self.buffer_data=b''
+                self.buffer_pts=None
+                force_keyframe=True
+            if self._network_trial:
+                yield from self._trial_frame(frame,force_keyframe)
+                return
+            ctx=self.codec
+            if (ctx is not None and ctx.width==frame.width and ctx.height==frame.height
+                    and ctx.bit_rate and abs(self.target_bitrate-ctx.bit_rate)>ctx.bit_rate*.1):
+                try:
+                    ctx.bit_rate=self.target_bitrate
+                except (AttributeError,ValueError,RuntimeError,OverflowError):
+                    # The existing adapter will re-open an incompatible codec.
+                    pass
+            yield from super()._encode_frame(frame,force_keyframe)
+    return AdaptiveEncoder

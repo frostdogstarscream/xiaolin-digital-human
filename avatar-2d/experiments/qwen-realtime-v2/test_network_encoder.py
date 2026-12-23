@@ -1,19 +1,12 @@
 """No GPU, network, real session files or credentials."""
-import ast
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-# Load just this definition. Importing the gateway starts GPU dependencies and
-# installs the WebRTC codec, neither of which belongs in this mocked unit test.
-gw=ModuleType('isolated_network_encoder')
-gw.Path=Path
-source=Path(__file__).with_name('gateway50.py')
-fn=next(n for n in ast.parse(source.read_bytes()).body
-        if isinstance(n,ast.FunctionDef) and n.name=='adaptive_nvenc')
-exec(compile(ast.Module(body=[fn],type_ignores=[]),str(source),'exec'),vars(gw))
+import video_policy as gw
 
 
 class FakeBase:
@@ -126,3 +119,26 @@ class CandidateEncoderTests(TestCase):
             self.assertEqual(ctx.bit_rate,1650000)
             send()
             self.assertEqual(ctx.bit_rate,1800000)
+
+class RoleEncodingTests(TestCase):
+    def test_independent_switches_for_each_h264_kiosk(self):
+        with patch.dict(os.environ, {"XIAOLIN_NVENC_REUSE": "0", "PEIZONG_NVENC_REUSE": "1"}):
+            self.assertTrue(gw.reuse_nvenc("wav2lip","h264_nvenc",peizong=True,xiaolin_only=False))
+            self.assertFalse(gw.reuse_nvenc("wav2lip","h264_nvenc",peizong=False,xiaolin_only=True))
+            self.assertFalse(gw.reuse_nvenc("wav2lip","h264_nvenc",peizong=False,xiaolin_only=False))
+            self.assertFalse(gw.reuse_nvenc("wav2lip","libx264",peizong=True,xiaolin_only=False))
+            self.assertFalse(gw.reuse_nvenc("musetalk","h264_nvenc",peizong=True,xiaolin_only=False))
+        with patch.dict(os.environ, {"XIAOLIN_NVENC_REUSE": "1", "PEIZONG_NVENC_REUSE": "0"}):
+            self.assertFalse(gw.reuse_nvenc("wav2lip","h264_nvenc",peizong=True,xiaolin_only=False))
+            self.assertTrue(gw.reuse_nvenc("wav2lip","h264_nvenc",peizong=False,xiaolin_only=True))
+
+    def test_bitrate_updates_preserve_identity_and_do_not_open_network_experiments(self):
+        with patch.object(gw,'Path',side_effect=AssertionError("unrelated network trial")):
+            e = gw.adaptive_nvenc(FakeBase,allow_network_trials=False)()
+            e.codec = ctx = SimpleNamespace(width=1080,height=1920,bit_rate=8000000)
+            frame = SimpleNamespace(width=1080,height=1920)
+            for rate in (9719680,10724480,12000000,3500000,8000000):
+                e.target_bitrate=rate
+                self.assertEqual(list(e._encode_frame(frame,True)),[('original',True)])
+                self.assertIs(e.codec,ctx)
+                self.assertEqual(e.codec.bit_rate,rate)
