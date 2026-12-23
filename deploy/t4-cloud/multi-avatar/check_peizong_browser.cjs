@@ -169,36 +169,176 @@ async function exercise(browser, restricted){
   return counts;
 }
 
+// Exercise an offer that the server accepts, but the browser never applies.
+// There must be no queued or played media while a prepared renderer waits.
+async function abandonOffer(browser){
+  const rows=[];
+  for(let i=0;i<4;i++){
+    const page=await browser.newPage();
+    try{
+      await page.addInitScript(()=>{
+        localStorage.setItem('xiaolin_auto_mic','0');
+        RTCPeerConnection.prototype.setRemoteDescription=async function(answer){
+          if(answer.type!=='answer')throw Error('Invalid answer');
+          window.answerHeld=true;
+          await new Promise(()=>{});
+        };
+      });
+      await page.goto(origin+(i%2?'/?rtc_route=udp':'/'),{waitUntil:'domcontentloaded'});
+      await page.waitForFunction(()=>window.answerHeld,null,{timeout:30000});
+      if(i>=2)await wait(1600);
+      const h=await health();
+      assert.equal(h.session_present,true);
+      assert.equal(h.rtc_connected,false);
+      assert.equal(h.render_stats.video_frames,0);
+      assert.equal(h.render_stats.speech_frames,0);
+      assert.equal(h.audio_queue,0);
+      assert.equal(h.provider_connected,false);
+      if(i>=2)assert.ok(h.render_stats.render_warmup_ms>0);
+      rows.push({warmupMs:h.render_stats.render_warmup_ms||0,frames:h.render_stats.video_frames});
+    }finally{await page.close();}
+    await idle();
+  }
+  return {abandoned:rows};
+}
+
+// Measure first presentation on a new peer, without opening the microphone.
+async function firstVideo(browser){
+  const rows=[];
+  for(let i=0;i<6;i++){
+    const page=await browser.newPage({viewport:{width:1070,height:800},deviceScaleFactor:1.2});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.name));
+    try{
+      await page.addInitScript(()=>{
+        if(window!==window.top)return;
+        localStorage.setItem('xiaolin_auto_mic','0');
+        window.startupStats={requests:0};
+        navigator.mediaDevices.getUserMedia=async()=>{
+          startupStats.requests++;
+          throw Error('Microphone disabled for startup tests');
+        };
+        const stamp=()=>Math.round(performance.now());
+        const Peer=window.RTCPeerConnection;
+        window.RTCPeerConnection=class extends Peer{
+          constructor(config){
+            super(config);
+            startupStats.peer=stamp();
+            this.addEventListener('connectionstatechange',()=>{
+              if(this.connectionState==='connected')startupStats.connected??=stamp();
+            });
+          }
+        };
+        document.addEventListener('DOMContentLoaded',()=>{
+          const video=document.querySelector('#avatar');
+          video.requestVideoFrameCallback(()=>{
+            startupStats.frame=stamp();
+            startupStats.size=[video.videoWidth,video.videoHeight];
+          });
+        },{once:true});
+      });
+      const relay=i%2===1;
+      await page.goto(origin+(relay?'/?rtc_route=udp':'/'),{waitUntil:'domcontentloaded'});
+      await page.waitForFunction(()=>startupStats.frame && startupStats.connected && window.qwenDemo?.ready,
+                                 null,{timeout:40000});
+      await wait(2300);
+      const result=await page.evaluate(async()=>{
+        const s=await qwenDemo.pc.getStats();
+        const values=[...s.values()];
+        const v=values.find(x=>x.type==='inbound-rtp' && x.kind==='video');
+        const tr=values.find(x=>x.type==='transport' && x.selectedCandidatePairId);
+        const local=s.get(s.get(tr?.selectedCandidatePairId)?.localCandidateId);
+        const {peer,connected,frame,requests,size}=startupStats;
+        return {requests,size,activeMic:!!qwenDemo.mic,route:local?.candidateType,relay:local?.relayProtocol,
+          pageMs:frame,peerMs:frame-peer,connectedMs:frame-connected,decoded:v?.framesDecoded,
+          lost:v?.packetsLost,freezes:v?.freezeCount,dropped:v?.framesDropped};
+      });
+      if(relay)assert.equal(result.relay,'udp');
+      assert.deepEqual(errors,[]);
+      assert.deepEqual(result.size,[1080,1920]);
+      assert.equal(result.requests,0);
+      assert.equal(result.activeMic,false);
+      assert.ok(result.decoded>1 && result.connectedMs>=0);
+      const {render_stats:stats}=await health();
+      assert.ok(stats.video_frames>1);
+      result.warmupMs=stats.render_warmup_ms;
+      result.waitForTrackMs=stats.render_demand_wait_ms;
+      rows.push(result);
+    }finally{await page.close();}
+    await idle();
+  }
+  return {startup:rows};
+}
+
 async function main(){
   assert.match(release||'',/^[a-f0-9]{12}$/, 'Provide the expected lab release ID');
-  const [mode, folder] = process.argv.slice(3);
-  const restricted=mode==='--restricted';
-  assert.ok(!mode || restricted || (['--dialogue','--matrix'].includes(mode) && folder),
-    'Use --restricted, or --dialogue or --matrix with the verified synthetic fixture directory');
+  const [option, folder] = process.argv.slice(3);
+  const omitted=option==='--omitted-prefix';
+  const mode=omitted?'--phrases':option;
+  const restricted=mode==='--restricted', startup=mode==='--startup';
+  const abandon=mode==='--abandon';
+  assert.ok(!mode || restricted || startup || abandon || (['--dialogue','--matrix','--stops','--edge','--phrases','--soak'].includes(mode) && folder),
+    'Use --restricted, --startup, --abandon, or --dialogue, --stops, --edge, --phrases, --omitted-prefix, --soak or --matrix with the verified synthetic fixture directory');
   const initial=await health();
+  if(mode==='--soak')assert.ok(initial.idle_timeout_seconds>0 && initial.idle_timeout_seconds<=60,
+    'Extended checks require a candidate with an idle timer up to 60 s');
   assert.ok(!initial.session_present && !initial.provider_connected && !initial.rtc_connected);
   assert.equal(initial.knowledge_backend, 'peizong-qa-context');
   assert.equal(initial.settings.knowledge_enabled,true);
-  const dialogue=mode && !restricted && require('./peizong_voice_test.cjs').prepare(folder);
+  const dialogue=mode && !restricted && !startup && !abandon && require('./peizong_voice_test.cjs').prepare(folder,omitted);
   const browser=await chromium.launch({channel:'chrome',headless:true,
     args:['--mute-audio','--no-proxy-server','--autoplay-policy=no-user-gesture-required',
           '--use-fake-device-for-media-stream']});
   try{
     const matrix=mode==='--matrix';
     let result;
-    if(matrix){
+    if(startup){
+      result=await firstVideo(browser);
+    }else if(abandon){
+      result=await abandonOffer(browser);
+    }else if(matrix){
       result={};
       for(const route of ['busy','relay','again']){
         result[route]=await dialogue(browser,origin,route);
         await idle();
       }
     }else{
-      result=dialogue ? await dialogue(browser, origin) : await exercise(browser,restricted);
+      result=dialogue ? await dialogue(browser, origin, mode.slice(2)) : await exercise(browser,restricted);
     }
     const end=await idle();
     const opened=end.lifecycle.opened-(initial.lifecycle.opened||0);
-    assert.equal(opened,matrix ? 3 : dialogue ? 1 : 12);
+    assert.equal(opened,startup ? 6 : abandon ? 4 : matrix ? 3 : dialogue ? 1 : 12);
     assert.equal(end.lifecycle.closed-(initial.lifecycle.closed||0),opened);
+    if(startup || abandon){
+      for(const key of ['encoder_prepared','encoder_bound','encoder_open_fallback','ice_finished_on_close']){
+        result[key]=(end.lifecycle[key]||0)-(initial.lifecycle[key]||0);
+      }
+    }
+    if(abandon)assert.equal(result.ice_finished_on_close,opened);
+    if(mode==='--dialogue' || mode==='--stops' || mode==='--edge' || mode==='--phrases'){
+      result.lifecycle={};
+      for(const key of ['quiet_stops','voice_stops','stop_renewed','stop_retained','post_stop_inputs','stop_onsets_preserved','held_renewed','held_retained','command_followups','verified_followups']){
+        result.lifecycle[key]=(end.lifecycle[key]||0)-(initial.lifecycle[key]||0);
+      }
+    }
+    if(mode==='--phrases'){
+      assert.equal(result.lifecycle.command_followups,4);
+      assert.equal(result.lifecycle.quiet_stops+result.lifecycle.voice_stops,4);
+      assert.ok(result.lifecycle.held_renewed>0,'No held speech changed provider');
+      if(omitted){
+        assert.ok(result.omittedPrefix>0,'The omitted title variant did not occur');
+        assert.equal(result.lifecycle.held_renewed,4,'Incomplete topic handoff');
+      }
+    }
+    if(mode==='--edge'){
+      assert.equal(result.lifecycle.quiet_stops+result.lifecycle.voice_stops,3);
+      assert.ok(result.lifecycle.stop_onsets_preserved>0,'No utterance straddled the echo shield');
+    }
+    if(mode==='--stops'){
+      assert.equal(result.lifecycle.quiet_stops+result.lifecycle.voice_stops,3);
+      assert.equal(result.lifecycle.post_stop_inputs,3);
+      assert.ok(result.lifecycle.stop_renewed>0,'No catalog topic was renewed');
+    }
     if(mode==='--dialogue'){
       for(const [key,count] of [['command_followups',3],['verified_followups',1]]){
         assert.equal((end.lifecycle[key]||0)-(initial.lifecycle[key]||0),count,key);

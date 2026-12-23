@@ -21,7 +21,7 @@ const samples = {
   "joint": "d52dc2ec5edc1073145ff33f2b019f2f31859d92552f2079e0737945a7e134fe"
 };
 
-function prepare(folder){
+function prepare(folder,omitted=false){
   const clips={};
   for(const [key,hash] of Object.entries(samples)){
     const path=join(folder, key+'.pcm');
@@ -30,6 +30,12 @@ function prepare(folder){
     const pcm=readFileSync(path);
     assert.equal(createHash('sha256').update(pcm).digest('hex'),hash,'Unexpected test clip '+key);
     clips[key]=pcm.toString('base64');
+  }
+  if(omitted){
+    // Use the same verified PCM. Remove the opening polite particle at
+    // its low-energy boundary. Keep the rest and 130 ms of leading quiet.
+    const intro=Buffer.from(clips.intro,'base64');
+    clips.intro=Buffer.concat([Buffer.alloc(130*32),intro.subarray(320*32)]).toString('base64');
   }
   return (browser, origin, mode)=>exercise(browser,origin,clips,mode);
 }
@@ -98,17 +104,54 @@ async function exercise(browser,origin,clips,mode='dialogue'){
     });
     await wait(600);
     const before=await page.evaluate(videoStats);
+    const idleChecks=[];
+    async function checkStandby(ms){
+      // Leave the RTC peer and real microphone graph intact. No audio input
+      // or keep-alive speech during this interval.
+      const start=await page.evaluate(videoStats);
+      const index=await page.evaluate(()=>checks.length);
+      await wait(ms);
+      const standby=await page.evaluate(index=>{
+        const v=document.querySelector('#avatar');
+        const quiet=checks.slice(index).every(e=>e.type==='wake_state');
+        return quiet && qwenDemo.ready && qwenDemo.mic && qwenDemo.listening &&
+          !qwenDemo.provider && qwenDemo.wakeState==='waiting' &&
+          qwenDemo.pc.connectionState==='connected' && v.videoWidth===1080 && v.videoHeight===1920;
+      },index);
+      assert.ok(standby,'The display did not enter quiet standby on the same connection');
+      const end=await page.evaluate(videoStats);
+      assert.ok(end.decoded>start.decoded,'No video progress during standby');
+      idleChecks.push({seconds:Math.round((end.at-start.at)/1000),
+        decoded:end.decoded-start.decoded, freezes:end.freezes-start.freezes,
+        dropped:end.dropped-start.dropped,lost:end.lost-start.lost});
+    }
     if(mode==='busy')await checkBusy(browser,origin);
-    const results=[];
+    const results=[],postStop=[];
+    const edge=mode==='edge';
+    const mixed=mode==='dialogue'||mode==='stops'||mode==='phrases'||edge;
+    const clipDelays=[];
+    let omittedPrefix=0;
     async function expect(clip,kind,minimum=1,timeout=18000){
       await page.waitForFunction(({kind,minimum})=>checks.filter(e=>e.type===kind).length>=minimum ||
         checks.some(e=>['error','close','transcription_failed'].includes(e.type)),{kind,minimum},{timeout})
         .catch(()=>{throw Error(clip+' timed out waiting for '+kind);});
       assert.ok(await page.evaluate(()=>!checks.some(e=>['error','close','transcription_failed'].includes(e.type))),clip);
     }
-    async function speak(clip,command){
-      await wait(mode==='dialogue'?950:1000); // outside the previous reply's acoustic tail
-      await page.evaluate(base=>{checks.length=0;playClip(base);},clips[clip]);
+    async function speak(clip,command,delay){
+      if(delay===undefined){
+        await wait(mixed?950:1000); // outside the previous reply's acoustic tail
+        await page.evaluate(base=>{checks.length=0;playClip(base);},clips[clip]);
+      }else{
+        // Measured from the voice interrupt notification to starting the
+        // original test clip. The clip includes its own leading silence.
+        clipDelays.push(await page.evaluate(async ({base,delay})=>{
+          const ack=checks.findLast(e=>e.type==='interrupted').at;
+          await new Promise(done=>setTimeout(done, Math.max(0,ack+delay-performance.now())));
+          checks.length=0;
+          playClip(base);
+          return Math.round(performance.now()-ack);
+        },{base:clips[clip],delay}));
+      }
       await expect(clip,'playing');
       if(command){
         await wait(790);
@@ -122,7 +165,7 @@ async function exercise(browser,origin,clips,mode='dialogue'){
       if(clip==='bye'){
         await page.waitForFunction(()=>qwenDemo.wakeState==='waiting' && !qwenDemo.provider,null,{timeout:9000});
       }
-      await wait(mode==='dialogue'?350:520);
+      if(!edge || !stop)await wait(mixed?350:520);
       const result=await page.evaluate(()=>{
         const count=type=>checks.filter(e=>e.type===type).length;
         const question=checks.findLast(e=>e.type==='user_text')?.text||'';
@@ -132,9 +175,11 @@ async function exercise(browser,origin,clips,mode='dialogue'){
         return {spoken:count('playing'),ended:count('playback_done'),wakes:count('wake_detected'),
           questions:count('user_text'),interrupts:ack.map(x=>x.source),wake:qwenDemo.wakeState,
           heard:/听/.test(question) && /听|可以|清楚|能/.test(last),
+          omitted:/^详细介绍一下示例馆的主要成果[。？?，,！!]*$/.test(checks.find(e=>e.type==='user_text')?.text||''),
           hasTeamQuestion:/多少.{0,3}党员/.test(question),
           hasYearQuestion:/哪.{0,2}年/.test(question),
-          team:/(?:12|十二)(?:名|位|人|个)/.test(last),year:/2014|二[〇零一]一四/.test(last),
+          team:/(?:^|[^\d一二三四五六七八九十百千])(?:12|十二)(?:名|位|人|个)/.test(last),
+          year:/(?:^|\D)2014(?!\d)|二[〇零]一四/.test(last),
           ready:qwenDemo.ready && qwenDemo.listening && qwenDemo.pc?.connectionState==='connected' &&
             video.videoWidth===1080 && video.videoHeight===1920,
           failures:checks.some(e=>['error','close','transcription_failed'].includes(e.type))};
@@ -156,9 +201,27 @@ async function exercise(browser,origin,clips,mode='dialogue'){
         assert.ok(result.year,label+' incorrect year');
       }
       if(clip==='listen')assert.ok(result.heard,label);
+      if(clip==='intro' && result.omitted)omittedPrefix++;
       results.push(label);
     }
-    for(const clip of ['wake','year','team','listen'])await speak(clip);
+    for(let group=0; group<(mode==='soak'?3:1); group++){
+      for(const clip of ['wake','year','team','listen'])await speak(clip);
+      if(mode==='soak')await checkStandby(80000);
+    }
+    if(mode==='stops'||edge){
+      for(let i=0;i<3;i++){
+        await speak('intro','stop');
+        const index=await page.evaluate(()=>qwenDemo.latency.history.length);
+        await speak(edge && i===1?'year':'team',undefined,edge?[105,160,145][i]:undefined);
+        const ms=await page.evaluate(index=>qwenDemo.latency.history.slice(index)
+          .findLast(row=>row.source==='voice' && Number.isFinite(row.voice_to_remote_ms))?.voice_to_remote_ms,index);
+        assert.ok(ms>0,'Missing speech measurement after stop');
+        postStop.push(ms);
+      }
+    }
+    if(mode==='phrases'){
+      for(const command of ['ask','wakeask','ask','ask'])await speak('intro',command);
+    }
     if(mode==='dialogue'){
       await speak('intro','stop');
       await speak('team');
@@ -175,8 +238,10 @@ async function exercise(browser,origin,clips,mode='dialogue'){
       .filter(x=>x.source==='voice' && Number.isFinite(x.voice_to_remote_ms))
       .map(x=>({firstMs:x.voice_to_remote_ms,asrMs:x.tail_to_stop_ms,
         modelMs:x.stop_to_pcm_ms,renderMs:x.pcm_to_play_ms,browserMs:x.play_notice_to_sound_ms})));
-    if(mode==='dialogue')assert.ok(turns.length>=10,'Missing browser audio observations');
-    else assert.equal(turns.length,3,'Expected one observed response for each ordinary question');
+    if(mode==='stops'||edge)assert.ok(turns.length>=6,'Missing ordinary answers or follow-ups');
+    else if(mode==='phrases')assert.ok(turns.length>=7,'Missing interrupted answers or follow-ups');
+    else if(mode==='dialogue')assert.ok(turns.length>=10,'Missing browser audio observations');
+    else assert.equal(turns.length,mode==='soak'?9:3,'Expected one observed response for each ordinary question');
     if(mode==='relay'){
       assert.equal(after.type,'relay');
       assert.equal(after.relay,'udp');
@@ -185,10 +250,17 @@ async function exercise(browser,origin,clips,mode='dialogue'){
     const summary={remoteAudio:turns.length,route:after.type,protocol:after.protocol,
       relay:after.relay,fps:Math.round(diff('decoded')*10000/diff('at'))/10,
       freezes:diff('freezes'),freezeMs:diff('freezeMs'),framesDropped:diff('dropped'),
-      lost:diff('lost'),turns:mode==='dialogue'?undefined:turns};
+      lost:diff('lost'),turns:mixed?undefined:turns,
+      omittedPrefix:mode==='phrases'?omittedPrefix:undefined,
+      clipDelaysMs:edge?clipDelays:undefined,afterStopMs:postStop.length?postStop:undefined};
     assert.ok(Number.isFinite(summary.fps)&&summary.fps>0,'Video never decoded');
     assert.ok(Number.isFinite(summary.freezes)&&Number.isFinite(summary.framesDropped),'Missing video measurements');
     assert.deepEqual(errors,[]);
+    if(mode==='soak'){
+      summary.seconds=Math.round(diff('at')/1000);
+      summary.idleChecks=idleChecks;
+      assert.ok(summary.seconds>=300 && idleChecks.length===3);
+    }
     return {passed:results,...summary};
   }finally{await page.close();}
 }
