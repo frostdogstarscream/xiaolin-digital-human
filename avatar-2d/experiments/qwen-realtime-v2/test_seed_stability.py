@@ -129,6 +129,73 @@ class ProviderBoundaries(unittest.IsolatedAsyncioTestCase):
         self.assertIn('9999', blocked)
 
 
+    def test_clean_connection_only_copies_static_kiosk_settings(self):
+        self.p.rid='old'
+        self.p.transcript='previous'
+        self.p.config['instructions']='only the studio'
+        self.p.input_shielded = Mock()
+        with patch.dict(os.environ, PEIZONG_PREVIEW='1'):
+            fresh = self.p.new_kiosk_connection()
+        self.assertEqual(fresh.config, self.p.config)
+        self.assertIs(fresh.input_shielded, self.p.input_shielded)
+        self.assertIsNone(fresh.rid)
+        self.assertFalse(fresh.transcript)
+        self.assertIsNotNone(fresh.kiosk_replies)
+        self.p.duplex=True
+        self.assertIsNone(self.p.new_kiosk_connection())
+        self.p.duplex=False
+        self.p.config['tools']=[{}]
+        self.assertIsNone(self.p.new_kiosk_connection())
+
+    def replay(self):
+        self.p.append_pcm(b'\x00\x08' * 16000, history=True, command_prefixes=('打断','打断一下'))
+        self.assertFalse(self.push(ASR+'started',item_id='prefix',_frame_at=17.))
+
+    def test_replayed_prefix_only_does_not_stop_a_second_time(self):
+        self.replay()
+        self.assertFalse(self.push(ASR+'completed',item_id='prefix',text='打断。'))
+        self.assertFalse(self.push('response.output_audio.started', response_id='stale'))
+        self.assertFalse(self.push(ASR+'completed',item_id='prefix',text='打断。'))
+        self.assertIsNone(self.p.item)
+        self.assertEqual(self.push(ASR+'started',item_id='question')[0]['item_id'], 'question')
+        self.assertEqual(self.push(ASR+'completed', item_id='question', text='团队多少人？')[-1]['transcript'],
+                         '团队多少人？')
+        self.assertTrue(self.push('response.output_audio.started',response_id='answer'))
+        self.assertIsNone(self.p.command_replay)
+        self.assertTrue(self.push(ASR+'started',item_id='next'))
+        self.assertEqual(self.push(ASR+'completed',item_id='next',text='打断。')[-1]['transcript'], '打断。')
+
+    def test_unbroken_request_and_distinct_commands_are_not_filtered(self):
+        for phrase in ('打断一下，团队多少人？', '停止回复。', '打断一下', '打断这句话。'):
+            self.setUp()
+            self.replay()
+            if phrase == '打断一下':
+                # No pending audio of this replay, even with newer mic audio queued.
+                self.p.command_replay.remaining=0
+                self.p.append_pcm(b'\x00\x08' * 640)
+            events=self.push(ASR+'completed',item_id='prefix',text=phrase)
+            self.assertEqual([e['type'] for e in events],['input_audio_buffer.speech_started',
+                             'input_audio_buffer.speech_stopped', ASR+'completed'])
+            self.assertEqual(events[0]['_frame_at'],17.)
+            self.assertEqual(events[-1]['transcript'],phrase)
+
+    async def test_replay_failure_and_clear_do_not_mute_the_next_turn(self):
+        self.replay()
+        self.assertEqual([e['type'] for e in self.push(ASR+'failed',item_id='prefix')],
+                         ['input_audio_buffer.speech_started','seed.asr_failed'])
+        self.assertIsNone(self.p.command_replay)
+        self.p.append_pcm(b'\x00\x08' * 100, history=True, command_prefixes=('暂停',))
+        await self.p.send('input_audio_buffer.clear')
+        self.assertIsNone(self.p.command_replay)
+        self.assertTrue(self.push(ASR+'started',item_id='another'))
+
+    def test_early_model_output_releases_deferred_start(self):
+        self.replay()
+        self.assertEqual([e['type'] for e in self.push('response.output_audio.started',response_id='early')],
+                         ['input_audio_buffer.speech_started', 'response.created'])
+        self.assertIsNone(self.p.command_replay)
+
+
 class DialogueLiveness(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.s = NS(awake=True, provider=object(), turn=dict(id="a"), jobs={},

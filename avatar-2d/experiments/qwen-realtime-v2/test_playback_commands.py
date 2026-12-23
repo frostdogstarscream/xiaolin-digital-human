@@ -70,7 +70,7 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
     def make_session(self, enabled=True):
         with patch.object(gw.kiosk,'PEIZONG',enabled), patch.dict(gw.os.environ, PEIZONG_GUARDED_STOP='1'):
             self.s = s = gw.Session(self.gateway, NS(closed=False, send_json=AsyncMock()), 'test')
-        s.provider = NS(send=AsyncMock(), append_pcm=Mock())
+        s.provider = NS(send=AsyncMock(), append_pcm=Mock(), input_progress=Mock(return_value=(0,0,0)))
         s.turn = dict(id='first', source='voice')
         s.response = 'one'
         s.jobs['one'] = dict(id='one', turn=s.turn, text='介绍示例馆', audio_bytes=48000)
@@ -100,7 +100,8 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
             pcm = audio.readframes(audio.getnframes())
         self.assertEqual(pcm, sample(3000)*16 + sample(0)*21)
         # The 22nd silent packet arrived while local ASR was pending.
-        self.s.provider.append_pcm.assert_called_once_with(pcm+sample(0),history=True)
+        self.s.provider.append_pcm.assert_called_once_with(
+            pcm+sample(0),history=True, command_prefixes=('打断', '打断一下'))
         self.assertFalse(self.s.is_playback_shielded())
 
     async def test_noise_and_other_role_never_open_extra_asr(self):
@@ -184,3 +185,90 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
         self.s.ws.send_json.assert_not_awaited()
         self.s.provider.append_pcm.assert_not_called()
         self.assertTrue(self.s.playback_active)
+
+    async def test_provider_followup_watch_is_bound_to_undelivered_audio(self):
+        self.result.return_value = dict(text='打断一下，示例馆有多少展项？')
+        await self.feed(3000)
+        s = self.s
+        watch = s.turn_watch
+        t = watch.since
+        # A speaker can continue for much longer than an idle timeout.
+        for i in range(120):
+            s.provider.input_progress.return_value = (i,i,120-i)
+            self.assertIsNone(watch.inspect(s, t+i))
+        self.assertIsNone(watch.inspect(s,t+124.9))
+        self.assertEqual(watch.inspect(s,t+125), 'followup_timeout')
+        self.assertIsNone(watch.inspect(s,t+126))
+
+    async def test_followup_wait_cannot_sleep_a_new_turn_or_replacement_provider(self):
+        self.result.return_value = dict(text='打断一下，示例馆有多少展项？')
+        for change in ('turn', 'provider', 'epoch'):
+            self.make_session()
+            await self.feed(3000)
+            s = self.s
+            watch = s.turn_watch
+            if change == 'turn':
+                s.turn = s.turn.copy()
+            elif change == 'provider':
+                s.provider = object()
+            else:
+                s.wake_epoch += 1
+            self.assertIsNone(watch.inspect(s,watch.since+30))
+            self.assertIsNone(watch.followup)
+
+    async def joint(self, heard, standalone=True, connected=True):
+        self.make_session()
+        self.gateway.router = NS(m31=NS(standalone_question=Mock(return_value=standalone)))
+        self.old = self.s.provider
+        self.fresh = NS(append_pcm=Mock(), input_progress=Mock(return_value=(1, 0, 0)))
+        self.old.new_kiosk_connection = Mock(return_value=self.fresh)
+        async def replace(old, fresh, valid):
+            self.assertTrue(valid())
+            if connected:
+                self.s.provider = fresh
+                return True
+            return False
+        self.s.lifetime.replace_for_question = AsyncMock(side_effect=replace)
+        self.result.side_effect = [dict(text='打断一下，示例馆有多少展项？'), heard]
+        frames = [3200] * 30 + [0] * 4 + [2900] * 60 + [0] * 21
+        with patch.dict(gw.os.environ, PEIZONG_VERIFY_FOLLOWUP="1"):
+            for v in frames:
+                await self.s.audio(sample(v))
+            await self.s.stop_cmd_task
+        self.s.ws.send_json.assert_awaited_once_with(dict(type='interrupted', source='voice'))
+        self.s.provider.append_pcm.assert_called_once()
+        return b''.join(sample(v) for v in frames)
+
+    async def test_only_independently_verified_suffix_is_sent_as_a_question(self):
+        await self.joint(dict(text='示例馆有多少展项。'))
+        self.assertEqual(self.s.lifetime.counts['verified_followups'], 1)
+        self.assertIs(self.s.provider, self.fresh)
+        self.old.append_pcm.assert_not_called()
+        self.assertIs(self.s.turn_watch.followup[0], self.fresh)
+        sent = self.s.provider.append_pcm.call_args
+        self.assertEqual(sent.kwargs,dict(history=True))
+        self.assertTrue(sent.args[0].endswith(sample(2900)*60+sample(0)*21))
+        self.assertNotIn(sample(3200)*5,sent.args[0])
+        with wave.open(io.BytesIO(self.http.post.call_args.kwargs['data'])) as w:
+            self.assertEqual(w.readframes(w.getnframes()),sent.args[0])
+
+    async def test_uncertain_word_or_unavailable_asr_preserves_all_samples(self):
+        for result in (dict(text='大示例馆有多少展项？'), dict(text='有多少名党员？'), asyncio.TimeoutError()):
+            expected = await self.joint(result)
+            sent = self.s.provider.append_pcm.call_args
+            self.assertEqual(sent.args[0],expected)
+            self.assertEqual(sent.kwargs['command_prefixes'],('打断','打断一下'))
+            self.assertNotIn('verified_followups',self.s.lifetime.counts)
+
+    async def test_context_dependent_question_stays_intact_without_new_dial(self):
+        expected = await self.joint(dict(text='示例馆有多少展项？'), standalone=False)
+        self.assertIs(self.s.provider, self.old)
+        self.old.new_kiosk_connection.assert_not_called()
+        self.assertEqual(self.old.append_pcm.call_args.args[0], expected)
+        self.assertEqual(self.http.post.call_count, 1)
+
+    async def test_dial_unavailable_keeps_complete_input_on_original_link(self):
+        expected = await self.joint(dict(text='示例馆有多少展项？'), connected=False)
+        self.assertIs(self.s.provider, self.old)
+        self.assertEqual(self.old.append_pcm.call_args.args[0], expected)
+        self.fresh.append_pcm.assert_not_called()

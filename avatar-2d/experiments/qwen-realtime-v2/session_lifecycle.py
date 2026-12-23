@@ -112,6 +112,38 @@ class SessionLifetime:
         if provider and hasattr(provider, "close"):
             await self._step("provider_close", provider.close, 6)
 
+    def _retire(self, reader, provider):
+        task = asyncio.create_task(self._finish_provider(reader, provider))
+        self.retiring.add(task)
+        task.add_done_callback(self.retiring.discard)
+        return task
+
+    async def replace_for_question(self, old, fresh, valid, timeout=1.2):
+        """Connect before detaching. No speech goes to a speculative connection."""
+        s = self.session
+        dial = asyncio.create_task(fresh.connect())
+        adopted = False
+        try:
+            done, _ = await asyncio.wait([dial], timeout=timeout)
+            if not done or dial.cancelled() or dial.exception() is not None:
+                return False
+            if s.closed or s.provider is not old or not valid():
+                return False
+            # From this point to the caller enqueueing the question, do not
+            # yield. A stop, page close or new wake always sees a single owner.
+            reader = s.reader
+            s.provider = fresh
+            s.reader = asyncio.create_task(s.receive_provider(fresh))
+            s.inputs.clear()
+            s.model_connects += 1
+            adopted = True
+            self._retire(reader, old)
+            return True
+        finally:
+            if not adopted:
+                # Even cancellation during connect must dispose of a late socket.
+                self._retire(dial if not dial.done() else None, fresh)
+
     async def retire_provider(self):
         """Detach atomically. An interrupted sleep must still finish closing its own socket."""
         s = self.session
@@ -120,10 +152,7 @@ class SessionLifetime:
         if reader is asyncio.current_task():
             reader = None
         if reader or provider:
-            task = asyncio.create_task(self._finish_provider(reader, provider))
-            self.retiring.add(task)
-            task.add_done_callback(self.retiring.discard)
-            await asyncio.shield(task)
+            await asyncio.shield(self._retire(reader, provider))
 
     async def _cleanup(self, code, clear_queue):
         s = self.session

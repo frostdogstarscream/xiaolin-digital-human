@@ -78,6 +78,21 @@ _QUIET_STOPS = frozenset({
 })
 
 
+def acknowledged_prefix(text, wake_word):
+    """Keep only variants of the stop that local ASR already acted upon."""
+    parsed = parse_stop_command(text, wake_word)
+    if not parsed or parsed[0] != 'stop_and_ask':
+        return ()
+    source = wake_question(text, wake_word) or text
+    clean = _PUNCT_STRIP_RE.sub('', source)
+    rest = _PUNCT_STRIP_RE.sub('', parsed[1])
+    if not rest or not clean.endswith(rest):
+        return ()
+    prefix = clean[:-len(rest)]
+    return tuple(prefix[:i] for i in range(2, min(len(prefix), 12) + 1)
+                 if (match := _STOP_CMD_RE.fullmatch(prefix[:i])) and not match.group(1))
+
+
 def playback_command(text, wake_word, playing, *, quiet):
     """Return a decision, never forward a transcript as user text to the audio model."""
     clean = _PUNCT_STRIP_RE.sub('', text)

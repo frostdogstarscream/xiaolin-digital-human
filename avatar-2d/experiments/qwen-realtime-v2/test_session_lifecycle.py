@@ -311,3 +311,69 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         await gw.Gateway.monitor_session(s.gateway, s, None)
         s.sleep_voice.assert_not_awaited()
         await s.close()
+
+
+class ProviderHandoffTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.s = s = session()
+        self.old = s.provider = NS(close=AsyncMock())
+        self.original = s.reader = asyncio.create_task(asyncio.Event().wait())
+        self.new = NS(connect=AsyncMock(), close=AsyncMock())
+        s.receive_provider = AsyncMock(side_effect=self.read)
+        s.inputs = {'old':42}
+
+    async def read(self, owner):
+        await asyncio.Event().wait()
+
+    async def settle(self):
+        await asyncio.gather(*tuple(self.s.lifetime.retiring))
+
+    async def asyncTearDown(self):
+        await self.s.lifetime.retire_provider()
+        await self.settle()
+
+    async def test_switch_retires_the_previous_reader_and_preserves_rtc(self):
+        s = self.s
+        pc = s.pc = object()
+        self.assertTrue(await s.lifetime.replace_for_question(self.old,self.new,lambda: True))
+        await self.settle()
+        self.assertTrue(self.original.cancelled())
+        self.old.close.assert_awaited_once()
+        s.receive_provider.assert_awaited_once_with(self.new)
+        self.assertIs(s.provider,self.new)
+        self.assertIs(s.pc,pc)
+        self.assertFalse(s.inputs)
+        self.new.close.assert_not_awaited()
+
+    async def test_late_dial_closed_if_command_or_epoch_changed(self):
+        self.assertFalse(await self.s.lifetime.replace_for_question(self.old,self.new,lambda: False))
+        await self.settle()
+        self.new.close.assert_awaited_once()
+        self.assertIs(self.s.provider,self.old)
+        self.assertFalse(self.original.done())
+        self.assertTrue(self.s.inputs)
+
+    async def test_failed_or_slow_dial_keeps_existing_model(self):
+        for cause in (ConnectionError(), asyncio.Event().wait):
+            fresh = NS(connect=AsyncMock(side_effect=cause), close=AsyncMock())
+            self.assertFalse(await self.s.lifetime.replace_for_question(self.old,fresh,lambda: True,.025))
+            await self.settle()
+            fresh.close.assert_awaited_once()
+            self.assertIs(self.s.provider,self.old)
+            self.assertFalse(self.original.done())
+
+    async def test_disconnect_cancels_pending_handoff_without_leaking_sockets(self):
+        entered = asyncio.Event()
+        async def slow():
+            entered.set()
+            await asyncio.Event().wait()
+        self.new.connect.side_effect = slow
+        t = asyncio.create_task(self.s.lifetime.replace_for_question(self.old,self.new,lambda: True))
+        await entered.wait()
+        t.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await t
+        await self.settle()
+        self.new.close.assert_awaited_once()
+        self.old.close.assert_not_awaited()
+        self.s.receive_provider.assert_not_awaited()

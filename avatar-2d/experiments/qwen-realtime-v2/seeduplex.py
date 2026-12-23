@@ -11,7 +11,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from seed_events import KioskReplies, response_id
+from seed_events import KioskReplies, ReplayedCommand, response_id
 from provider import ArrivalProtocol, ProviderError, SEED_MODEL, SEED_VOICE, PEIZONG_SEED_VOICE, read_event, ws_connect
 
 ENDPOINT = 'wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue'
@@ -105,6 +105,7 @@ class SeedConnection:
         self.buffer = bytearray()
         self.track_input = os.getenv('PEIZONG_PREVIEW') == '1'
         self.kiosk_replies = KioskReplies() if self.track_input else None
+        self.command_replay = None
         self._close_task = None
         self.input_shielded = None
         self._last_in = self._last_out = self._last_tick = None
@@ -150,6 +151,21 @@ class SeedConnection:
                 raise
             raise ProviderError('Seeduplex connection failed (%s)' % getattr(exc, 'status_code', 'session')) from None
 
+    def new_kiosk_connection(self):
+        """Same verified model/voice and curated instructions, no past conversation."""
+        if not self.kiosk_replies or self.duplex or self.endpoint or self.config.get('tools'):
+            return None
+        fresh = SeedConnection(instructions=self.config['instructions'],
+                               voice=self.config['audio']['output']['voice'])
+        fresh.input_shielded = self.input_shielded
+        fresh.playing_reference = getattr(self, 'playing_reference', None)
+        fresh.endpoint_mode = 'seed_native'
+        return fresh
+
+    def input_progress(self):
+        # Do not count silent heartbeat packets as progress on a question.
+        return self._last_in, self._last_out, self._pending_end
+
     def input_stats(self, now):
         # Monotonic, per-turn counters only. No audio or transcript is persisted.
         def age(t):
@@ -192,6 +208,10 @@ class SeedConnection:
                     if self._last_tick is not None:
                         self._late_ms=max(self._late_ms,(tick-self._last_tick)*1000)
                     self._last_tick=tick
+                    if self.command_replay:
+                        self.command_replay.remaining -= len(block)
+                        if self.command_replay.remaining <= 0 and not self.command_replay.start:
+                            self.command_replay = None
                     if self._pending_end:
                         self._pending_end=max(0,self._pending_end-len(block))
                         if not self._pending_end:
@@ -218,6 +238,7 @@ class SeedConnection:
                 self.clock.marks['cleared_voiced_blocks'] = self.clock.marks.get('cleared_voiced_blocks',0)+voiced
                 self.clock.marks['cleared_ms'] = self.clock.marks.get('cleared_ms',0)+len(self.buffer)/32
             self._pending_end=0
+            self.command_replay=None
             self._last_in=self._last_out=self._sent_wait_ms=None
             self.buffer.clear()
         elif kind == 'response.cancel':
@@ -249,7 +270,7 @@ class SeedConnection:
         elif kind not in ('conversation.item.truncate', 'response.create'):
             raise ProviderError('Unsupported Seeduplex operation')
 
-    def append_pcm(self, block, history=False):
+    def append_pcm(self, block, history=False, *, command_prefixes=()):
         if len(self.buffer)+len(block)>32000*20:
             raise ProviderError('Seeduplex input backlog')
         # Keep two 20 ms blocks for scheduling jitter. Never discard queued
@@ -263,6 +284,8 @@ class SeedConnection:
         if self.track_input and not self.item and len(self.buffer)>=1280 and not any(block) and not any(self.buffer):
             return
         self._mark_input(block)
+        if command_prefixes and history and self.kiosk_replies and not self.duplex:
+            self.command_replay = ReplayedCommand(command_prefixes, self._pending_end)
         self.buffer.extend(block)
         if self.clock:
             self.clock.enqueue(len(block),len(self.buffer),history)
@@ -357,6 +380,10 @@ class SeedConnection:
                 guard.next_input(self.rid)
                 self.rid=None
                 self.tool_results.clear()
+                if self.command_replay:
+                    if self.command_replay.hold(self.item, meta):
+                        return
+                    self.command_replay = None
             if duplex:
                 reference=self.playing_reference()
                 if time.monotonic()<self.local_stop_until:
@@ -370,6 +397,10 @@ class SeedConnection:
             if not self.item or (e.get('item_id') and e['item_id']!=self.item):
                 return
             failed=self.item
+            if guard and self.command_replay:
+                if self.command_replay.start:
+                    self.pending.append(self.command_replay.start)
+                self.command_replay = None
             self.item=None
             if self.overlap is not None:
                 self.overlap=None
@@ -396,12 +427,27 @@ class SeedConnection:
                     emit('input_audio_buffer.speech_started',item_id=self.item,overlap=True)
             if k!=ASR+'completed':return
             if not self.item or (e.get('item_id') and e['item_id']!=self.item):return
+            if guard and self.command_replay and self.command_replay.start:
+                replay, self.command_replay = self.command_replay, None
+                if replay.duplicate(e.get('transcript') or e.get('text')):
+                    # This item is the prefix we just executed. The next ASR
+                    # start opens the actual question, with its own item id.
+                    self.item = None
+                    guard.muted = True
+                    return
+                self.pending.append(replay.start)
             emit('input_audio_buffer.speech_stopped', item_id=self.item)
             emit(k, item_id=self.item, transcript=e.get('transcript') or e.get('text',''))
             self.item=None
         elif k.startswith('response.'):
             if duplex and not self.route_response(e):return
             if guard and not guard.accept(e,self.rid):return
+            if (guard and self.command_replay and self.command_replay.start
+                    and k.startswith(('response.output_', 'response.function_call_'))):
+                # Never hold the UI behind a provider that started replying
+                # before emitting the final transcript.
+                self.pending.append(self.command_replay.start)
+                self.command_replay = None
             if k in ('response.done','response.canceled'):
                 if self.rid:
                     emit('response.done', response=dict(id=self.rid,
@@ -468,5 +514,6 @@ class SeedConnection:
                 if transport:transport.abort()
         self.buffer.clear()
         self.pending.clear()
+        self.command_replay = None
         self.tool_results.clear()
         self.transcript = ''

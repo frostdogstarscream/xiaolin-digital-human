@@ -17,6 +17,11 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(voice, PEIZONG_SEED_VOICE)
         self.assertEqual(SeedConnection(voice=voice).config['audio']['output']['voice'], voice)
 
+    def test_standalone_requires_the_complete_published_question(self):
+        self.assertTrue(self.lib.standalone_question('示例馆有多少展项？'))
+        for q in ('有多少名党员', '党员人数', '那哪些人是党员呢', '继续讲', '他刚才说的示例馆有多少展项'):
+            self.assertFalse(self.lib.standalone_question(q))
+
     def test_questions(self):
         self.assertGreaterEqual(len(self.lib.entries), 68)
         for row in self.lib.entries.values():

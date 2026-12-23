@@ -1,10 +1,33 @@
 """Ownership rules for Seeduplex kiosk replies, independent of VAD and rendering."""
 from collections import deque
+import re
 
 
 def response_id(event):
     value = event.get("response_id") or (event.get("response") or {}).get("id")
     return value if isinstance(value, str) and 0 < len(value) <= 256 else None
+
+
+class ReplayedCommand:
+    """One local stop plus a question, possibly split into two upstream ASR items.
+
+    Eligibility follows the voiced byte boundary of this specific replay.
+    New live microphone audio never extends it. Never suppress a later stop.
+    """
+    def __init__(self, prefixes, pending_bytes):
+        self.prefixes = prefixes
+        self.remaining = pending_bytes
+        self.start = None
+
+    def hold(self, item, meta):
+        if self.start or self.remaining <= 0:
+            return False
+        self.start = dict(type="input_audio_buffer.speech_started", item_id=item, **meta)
+        return True
+
+    def duplicate(self, transcript):
+        text = re.sub(r'[\s，。！？、,.!?:：]', '', str(transcript or ''))
+        return self.remaining > 0 and text in self.prefixes
 
 
 class KioskReplies:

@@ -630,7 +630,7 @@ class Session:
                         score=self._smart_turn if mode=='pipecat_v3' else None)
                 provider.endpoint_mode=mode
             self.provider=provider;self._last_instruction_sig=self._instruction_signature(self._instruction_payload('',avatar_id=aid))
-            self.reader=asyncio.create_task(self.receive_provider())
+            self.reader=asyncio.create_task(self.receive_provider(provider))
             self.model_connects+=1
             await self.emit('provider_ready',model=self.gateway.settings.value['model'],voice=session.get('voice') or target_voice)
     async def _smart_turn(self,pcm):
@@ -754,6 +754,7 @@ class Session:
         if source=='manual':
             self.wake_pending.clear()
             self.commands.probe=None
+            self.turn_watch.followup=None
         if source=='new_input' and not was_running and not had_active and not fay_running:
             self.cancel_guard_until=0.0
             self.idle.set()
@@ -1022,7 +1023,7 @@ class Session:
             if os.getenv('XIAOLIN_SEED_STOP')=='1':self.seed_stop_probe(raw)
             if self.provider.endpoint:self.provider.endpoint.feed(raw)
             return
-        if self.awake and self._is_speaking_window():
+        if self.awake and (self._is_speaking_window() or self.commands.holding_followup(self)):
             if not cfg.get('barge_in_enabled',False):
                 self.fay_voice.reset()
                 self.barge_in_streak_ms=0.0;self.barge_in_preroll.clear()
@@ -1262,8 +1263,11 @@ class Session:
         if self.turn is turn and self.gateway.router.current(turn):
             await self.emit('capability_result',turn_id=turn['id'],result=dict(coordinated=True,mcp=result,gesture=turn.get('gesture','idle')))
         return result
-    async def receive_provider(self):
-        provider=self.provider
+    async def receive_provider(self, provider=None):
+        if provider is None:
+            provider = self.provider
+        if not provider or self.provider is not provider:
+            return
         try:
             while True:
                 event=await provider.receive();kind=event.get('type');rid=event.get('response_id')
@@ -1596,6 +1600,7 @@ class Session:
             if self.current_avatar_id()=='xiaolin':
                 await interrupt_fay(self.gateway.http)
         self.fay_voice.reset()
+        self.turn_watch.followup=None
         await self.lifetime.retire_provider()
         if self.provider is None:
             await self.emit('provider_stopped',listening=self.wake_listening)
@@ -1852,7 +1857,8 @@ class Gateway:
             if kiosk.PEIZONG and (reason:=session.turn_watch.inspect(session,time.monotonic())):
                 self.lifecycle_counts[reason]+=1
                 await session.sleep_voice()
-                await session.emit('error',message='语音连接超时，请重新说“'+session.current_wake_word()+'”。')
+                message='追问未收到，请重新唤醒再提问。' if reason=='followup_timeout' else '语音连接超时，请重新说“'+session.current_wake_word()+'”。'
+                await session.emit('error',message=message)
                 return previous
             value=(session.id,session.p.motion or 'idle')
             if value!=previous:await session.emit('gesture_state',gesture=value[1]);previous=value

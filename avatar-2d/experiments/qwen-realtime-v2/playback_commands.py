@@ -4,12 +4,50 @@ The microphone remains shielded during playback. Only an explicit command may
 stop it. A second phrase can already be in flight when local ASR returns.
 """
 import asyncio
+import audioop
+import os
+import re
 import time
 
 import aiohttp
 
-from human_turn_helpers import parse_stop_command, playback_command
+from human_turn_helpers import acknowledged_prefix, parse_stop_command, playback_command
 from wake_gate import PcmTail, rms_from_db, wake_question, wav_bytes
+
+
+def suffix_candidate(pcm, text, spec):
+    """Try a quiet interval near the stop. The result MUST be confirmed by ASR."""
+    parsed = parse_stop_command(text, spec)
+    if not parsed or parsed[0] != 'stop_and_ask':
+        return None
+    whole, rest = (re.sub(r'[\s，。！？、,.!?:：]', '', part) for part in (text, parsed[1]))
+    if (not re.fullmatch(r'[\u4e00-\u9fff]+', whole)
+            or not whole.endswith(rest) or len(rest) < 4 or len(whole) == len(rest)):
+        return None
+    # A character count only suggests where to look. Skip continuous sound,
+    # leave at least 40 ms of pre-roll and never cut an ordinary utterance.
+    level = rms_from_db(-36)
+    rms = [audioop.rms(pcm[i:i+320], 2) for i in range(0, len(pcm), 320)]
+    speech = [i for i, v in enumerate(rms) if v >= level]
+    if not speech:
+        return None
+    a, b = speech[0], speech[-1]
+    expected = a + (b - a) * (len(whole) - len(rest)) / len(whole)
+    pauses = [i for i in range(a+20, b-20) if abs(i-expected) <= 15
+              and max(rms[i-1:i+2]) < level]
+    if not pauses:
+        return None
+    boundary = min(pauses, key=lambda i: abs(i-expected))
+    return bytes(80*32) + pcm[(boundary-4)*320:], rest
+
+
+async def recognize(http, pcm, timeout):
+    async with http.post('http://127.0.0.1:8780/transcribe', data=wav_bytes(pcm),
+                         headers={'X-Avatar-ASR':'1','Content-Type':'audio/wav'},
+                         timeout=aiohttp.ClientTimeout(total=timeout)) as response:
+        response.raise_for_status()
+        result = await response.json()
+    return str(result.get('text') or '').strip() if isinstance(result, dict) else ''
 
 
 class CommandProbe:
@@ -18,7 +56,7 @@ class CommandProbe:
         self.provider = session.provider
         self.epoch = session.wake_epoch
         self.interrupting = False
-        self.tail = PcmTail(3000)  # 2.5 s recognizer budget + 450 ms echo shield
+        self.tail = PcmTail(5000)  # ASR, optional 500 ms check and 1.2 s model handshake
         self.speech_bytes = 0
         self.speech = asyncio.Event()
 
@@ -53,6 +91,9 @@ class PlaybackCommands:
         self.guarded = guarded
         self.probe = None
 
+    def holding_followup(self, session):
+        return bool(self.probe and self.probe.interrupting and self.probe.current(session))
+
     def capture(self, session, raw, rms, db):
         cfg = session.gateway.settings.value
         threshold = cfg.get('barge_in_db_threshold', -24)
@@ -84,15 +125,10 @@ class PlaybackCommands:
             if not http or not probe.current(session):
                 return
             try:
-                async with http.post('http://127.0.0.1:8780/transcribe', data=wav_bytes(pcm),
-                                     headers={'X-Avatar-ASR':'1', 'Content-Type':'audio/wav'},
-                                     timeout=aiohttp.ClientTimeout(total=2.5)) as response:
-                    response.raise_for_status()
-                    result = await response.json()
+                text = await recognize(http, pcm, 2.5)
             except (asyncio.TimeoutError, aiohttp.ClientError, ValueError):
                 session.lifetime.counts['command_asr_errors'] += 1
                 return
-            text = str(result.get('text') or '').strip() if isinstance(result, dict) else ''
             if not text or not probe.current(session):
                 return
             if self.guarded:
@@ -102,6 +138,37 @@ class PlaybackCommands:
         finally:
             if self.probe is probe:
                 self.probe = None
+
+    async def _prepare_question(self, session, probe, pcm, text, spec):
+        # An interrupted duplex link can report a final transcript with
+        # hundreds of ms of this question still queued. Use a clean link
+        # only for an unambiguous, independently verified standalone question.
+        candidate = suffix_candidate(pcm, text, spec)
+        if not candidate:
+            return None
+        suffix, expected = candidate
+        library = getattr(getattr(session.gateway, 'router', None), 'm31', None)
+        standalone = getattr(library, 'standalone_question', None)
+        if not standalone or not standalone(expected):
+            return None
+        revision = session.gateway.settings.value.get('revision')
+        try:
+            heard = await recognize(session.gateway.http, suffix, .50)
+        except (asyncio.TimeoutError, aiohttp.ClientError, ValueError):
+            return None
+        def valid():
+            return (self.probe is probe and probe.current(session)
+                    and session.gateway.router.m31 is library
+                    and session.gateway.settings.value.get('revision') == revision)
+        if re.sub(r'[\s，。！？、,.!?:：]', '', heard) != expected or not valid():
+            return None
+        fresh = probe.provider.new_kiosk_connection()
+        if fresh is None:
+            return None
+        if not await session.lifetime.replace_for_question(probe.provider, fresh, valid):
+            return None
+        probe.provider = fresh
+        return suffix
 
     async def _handle_audio(self, session, probe, pcm, text, quiet):
         action = playback_command(text, session.current_wake_spec(), probe.job.get('text'), quiet=quiet)
@@ -119,12 +186,28 @@ class PlaybackCommands:
             return
         if not probe.provider or not probe.current(session) or self.probe is not probe:
             return
-        # For two phrases skip the spoken stop itself. For a continuous request
-        # use the complete original audio, never an ASR transcript or a guess
-        # at the boundary between words. No newer mic packet can overtake it.
-        followup = (pcm if action == 'question' else b'') + probe.tail.take()
+        # Separate phrases have an exact boundary. For a joint request, only
+        # remove a prefix if local ASR independently recovers every word of the
+        # question. A timeout, changed character or no silence keeps all audio.
+        original = pcm if action == 'question' else b''
+        spec = session.current_wake_spec()
+        prefixes = acknowledged_prefix(text, spec) if original else ()
+        if prefixes and os.getenv('PEIZONG_VERIFY_FOLLOWUP', '1') == '1':
+            suffix = await self._prepare_question(session, probe, pcm, text, spec)
+            if not probe.current(session) or self.probe is not probe:
+                return
+            if suffix is None:
+                counts['whole_followups'] += 1
+            else:
+                original, prefixes = suffix, ()
+                counts['verified_followups'] += 1
+        followup = original + probe.tail.take()
         session.last_playback_ended_at = 0.
-        probe.provider.append_pcm(followup, history=True)
+        if prefixes:
+            probe.provider.append_pcm(followup, history=True, command_prefixes=prefixes)
+        else:
+            probe.provider.append_pcm(followup, history=True)
+        session.turn_watch.awaiting_followup(session, time.monotonic())
         counts['command_followups'] += 1
 
     @staticmethod

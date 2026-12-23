@@ -59,9 +59,29 @@ class TurnWatch:
 
     def __init__(self):
         self.marker = self.since = None
+        self.followup = None
+
+    def awaiting_followup(self, session, now):
+        # A command cancelled the old turn. Until ASR starts a new one there
+        # is no active turn to protect with the normal dialogue watchdog.
+        self.followup = (session.provider, session.turn, session.wake_epoch)
+        self.marker, self.since = session.provider.input_progress(), now
 
     def inspect(self, session, now):
         turn = session.turn
+        if self.followup is not None:
+            provider, owner, epoch = self.followup
+            if (provider is session.provider and turn is owner and session.awake
+                    and epoch == session.wake_epoch and not session.user_speaking):
+                marker = provider.input_progress()
+                if marker != self.marker:
+                    self.marker, self.since = marker, now
+                elif now - self.since >= 6:
+                    self.followup = None
+                    return 'followup_timeout'
+                return None
+            self.followup = None
+            self.marker = None
         if not session.awake or not session.provider or not turn or turn.get('cancelled'):
             self.marker = None
             return None

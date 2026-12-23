@@ -37,6 +37,10 @@ class StudioLibrary:
             '未提及的内容就说示例馆资料里暂时没有，不猜测，不提供私人联系方式。不要逐条背诵或念出问题。\n'
             + '\n'.join(row['title'] + '？' + row['content'] for row in self.entries.values()) + '\n')
 
+    def standalone_question(self, text):
+        """Only complete, curated questions. A keyword hit may depend on prior context."""
+        return normalized(text) in self.entries
+
     def lookup(self, query):
         q = normalized(query)
         if not q or re.search('小霖|电话|地址簿|手机|联系|微信|住址|家庭|年龄|身份证|薪|工资|成本|报价|利润|密码|营收|预算|身高|生日|住哪|邮箱|几点|开放时间|邮编|预约', q):
