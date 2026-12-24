@@ -198,10 +198,13 @@ class ContinuationGuard(AdaptiveEndpoint):
     phrase. The short trial passes 80 ms and restores 40 ms on resumption.
     The model still owns turn boundaries. No forced commit or synthetic audio.
     """
-    def __init__(self, lookup=recognize, *, short=False, score=None):
+    def __init__(self, lookup=recognize, *, short=False, score=None, margin=False):
         super().__init__(lookup)
         self.short=short
         self.score=score
+        # A 1200 ms hesitation is flanked by the quiet edges of real words.
+        # Extend only an already confirmed hold, never the probe deadline.
+        self.hold_ms=1360 if margin is True and not short and score is None else 1240
 
     async def _score(self,pcm):
         start=time.monotonic()
@@ -298,7 +301,7 @@ class ContinuationGuard(AdaptiveEndpoint):
             self.decision=dict(endpoint_path='fallback' if verdict=='timeout' else verdict,
                                endpoint_timeout=verdict=='timeout',endpoint_asr_ms=cost,endpoint_input_ms=self.probe_ms,**stats)
             if verdict=='hold':self.holds+=1
-        if self.decision['endpoint_path']=='hold' and self.pause<1240:return b''
+        if self.decision['endpoint_path']=='hold' and self.pause<self.hold_ms:return b''
         if self.short and self.decision['endpoint_path']!='complete' and self.pause<600:return b''
         self.decision['endpoint_release_ms']=self.pause
         self.done=True

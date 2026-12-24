@@ -36,16 +36,22 @@ def matches_plan(attempt, slot):
         return False
     trace = attempt['variant'] in ('b4trace', 'b4both', 'b4diag')
     guard = attempt['variant'] in ('b4yield', 'b4both')
-    slice_tcp = attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause')
+    slice_tcp = attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin')
     tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed'}.get(attempt['variant'],'')
     observed = attempt.get('result',{}).get('transport',{}) or {}
     if slot.get('config') and slot['config']!=attempt['variant']:
         return False
     flags = {'slice_tcp':slice_tcp, 'small_tcp':attempt['variant']=='b4small',
-             'pause_guard':attempt['variant']=='b4pause'}
+             'pause_guard':attempt['variant'] in ('b4pause','b4margin'),
+             'pause_margin':attempt['variant']=='b4margin'}
     if any(slot.get(k) not in (None, '', 'na', str(int(v))) for k,v in flags.items()):
         return False
     stats = attempt.get('stats') or {}
+    if 'margin_switch' in stats or flags['pause_margin']:
+        if stats.get('margin_switch') is not flags['pause_margin']:
+            return False
+        if flags['pause_margin'] and not stats.get('voice',{}).get('lifecycle',{}).get('pause_margin_enabled'):
+            return False
     if 'pause_switch' in stats or flags['pause_guard']:
         if stats.get('pause_switch') is not flags['pause_guard']:
             return False

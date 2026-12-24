@@ -87,6 +87,13 @@ class VoiceSummary(unittest.TestCase):
             self.assertFalse(matches_plan(a, dict(slot, **{field:str(1-int(slot[field]))})))
         for item in (dict(pause_switch=False), dict(vad=300), dict(kiosk=False), dict(barge=True)):
             self.assertFalse(matches_plan(dict(a, stats=dict(stats, **item)), slot))
+        guarded = dict(slot, config="b4margin", pause_margin="1")
+        b = dict(a, variant="b4margin", stats=dict(stats, margin_switch=True))
+        self.assertFalse(matches_plan(b, guarded))
+        b["stats"]["voice"] = dict(lifecycle=dict(pause_margin_enabled=1))
+        self.assertTrue(matches_plan(b, guarded))
+        self.assertFalse(matches_plan(b, slot))
+        self.assertFalse(matches_plan(b, dict(guarded, pause_margin="0")))
 
 
 if __name__ == "__main__":

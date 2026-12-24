@@ -680,8 +680,12 @@ class Session(VoiceInteraction):
                 if self.endpoint:self.endpoint.reset()
                 self.endpoint=None
                 if not native:
+                    margin=(trial and not short and self.stability_trial()
+                            and self.voice_policy.streaming_pause_guard
+                            and os.getenv('AVATAR_VOICE_MARGIN')=='1')
                     self.endpoint=ContinuationGuard(self._check_continuation,short=short,
-                        score=self._smart_turn if mode=='pipecat_v3' else None)
+                        score=self._smart_turn if mode=='pipecat_v3' else None,margin=margin)
+                    if margin:self.lifetime.counts['pause_margin_enabled']+=1
                 provider.endpoint_mode=mode
             self.provider=provider;self._last_instruction_sig=self._instruction_signature(self._instruction_payload('',avatar_id=aid))
             if self.stability_trial() and getattr(provider,'preconnected',False):

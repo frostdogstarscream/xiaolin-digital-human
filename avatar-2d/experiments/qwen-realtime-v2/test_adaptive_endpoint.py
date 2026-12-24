@@ -5,6 +5,50 @@ from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, classify, cla
 
 
 class EndpointTests(unittest.IsolatedAsyncioTestCase):
+    async def test_confirmed_hesitation_margin_does_not_move_ordinary_release(self):
+        for margin, verdict, limit in [(False, 'hold', 1240), (True, 'hold', 1360),
+                                       (True, 'normal', 520), (True, 'fallback', 520)]:
+            async def lookup(_):
+                return verdict
+            guard = ContinuationGuard(lookup, margin=margin)
+            speech = b'\0\x08' * 1600
+            for _ in range(4):
+                self.assertEqual(guard.feed(speech, True), speech)
+            sent = bytearray()
+            for ms in range(20, limit+1, 20):
+                sent.extend(guard.feed(bytes(640), True))
+                await asyncio.sleep(0)
+                if 140 <= ms < limit:
+                    self.assertEqual(len(sent), 140*32)
+            self.assertEqual(sent, bytes(limit*32))
+            info = guard.stopped()
+            self.assertEqual(info['endpoint_release_ms'], limit)
+            self.assertEqual(info['endpoint_holds'], int(verdict=='hold'))
+            self.assertFalse(guard.held or guard.tail)
+        for options in (dict(short=True),dict(score=lookup)):
+            self.assertEqual(ContinuationGuard(margin=True, **options).hold_ms, 1240)
+
+    async def test_protected_resumption_preserves_real_onset_across_all_packet_sizes(self):
+        async def dangling(_):
+            return 'hold'
+        for width in (20,40,80,100):
+            for delay in (800,1000,1200,1240,1280,1340):
+                guard = ContinuationGuard(dangling, margin=True)
+                first = b'\0\x08' * 6400
+                quiet = b''.join(bytes([i+1,0])*320 for i in range(delay//20))
+                tail = b'\x08\x01' * 1600 + b'\x21\x09' * 1600
+                raw = first + quiet + tail
+                sent = bytearray()
+                for start in range(0, len(raw), width*32):
+                    packet = raw[start:start+width*32]
+                    sent.extend(guard.feed(packet, True))
+                    await asyncio.sleep(0)
+                self.assertEqual(sent, first+quiet[:140*32]+quiet[-80*32:]+tail,(width,delay))
+                report = guard.stopped()
+                self.assertEqual((report['endpoint_holds'],report['endpoint_resumes']), (1,1))
+                guard.reset()
+                self.assertEqual(guard.feed(bytes(640),False),bytes(640))
+
     async def test_smart_turn_requires_both_signals_and_preserves_full_pcm(self):
         for verdict,prob,release in [('complete',.99,320),('complete',.2,600),('hold',.99,1240),
                 ('normal',.99,600),('complete',None,600),('complete',float('nan'),600)]:

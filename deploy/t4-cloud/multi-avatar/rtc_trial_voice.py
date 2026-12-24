@@ -13,7 +13,7 @@ VOICE_COUNTS = frozenset("""
     pause_probe_timeout pause_probe_empty pause_probe_unknown
     wake_probe_started wake_probe_empty wake_probe_miss wake_probe_match
     wake_probe_late wake_probe_error wake_probe_retry wake_probe_retry_hit
-    pause_protected pause_released pause_deferred pause_joined
+    pause_protected pause_released pause_deferred pause_joined pause_margin_enabled
 """.split())
 VOICE_FIELDS = frozenset("""
     vad_ms loop_lag_ms stop_queue_ms created_arrival_ms created_queue_ms
