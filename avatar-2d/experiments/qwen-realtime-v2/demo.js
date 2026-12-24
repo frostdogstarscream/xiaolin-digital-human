@@ -1252,7 +1252,7 @@ function controlConnect(){
       if($('#settings-message'))$('#settings-message').textContent='已保存，下一轮使用新配置';
     }else if(event.type==='fay_synced'){
       applyFaySummary(event.fay);
-    }else if(event.type==='coordinating'){demo.coordinating=true;demo.thinking=true;updateControls();state('能力调用中');}
+    }else if(event.type==='coordinating'){demo.coordinating=true;demo.thinking=true;updateControls();state(event.public_search?'正在联网核实…':'能力调用中');}
     else if(event.type==='capability_result'){demo.lastCapability=event.result;}
     else if(event.type==='gesture'||event.type==='gesture_state'){
       const labels=GESTURE_LABELS;

@@ -27,7 +27,7 @@ def sources(*, peizong):
     }
     for name in ("engine50.py", "render50.py", "lip_stability.py", "render_profiles.py", "render_assets.py"):
         files[PRESENTER + name] = cloud + "multi-avatar/" + PRESENTER + name
-    for name in GATEWAY + (("peizong_library.py",) if peizong else ()):
+    for name in GATEWAY + (("peizong_library.py", "peizong_search.py") if peizong else ()):
         files[QWEN + name] = app + QWEN + name
     return files
 

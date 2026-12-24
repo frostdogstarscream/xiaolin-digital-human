@@ -55,8 +55,13 @@ async def gate(request,handler):
 
 
 def validate_settings(data):
-    if PEIZONG and (not isinstance(data,dict) or set(data)!={'model'}):
-        raise web.HTTPForbidden(text='范总展厅仅允许管理员切换实时模型')
+    if PEIZONG:
+        if not isinstance(data,dict) or not data or set(data)-{'model','search_mode'}:
+            raise web.HTTPForbidden(text='范总展厅仅允许设置模型和联网模式')
+        if ('model' in data and not model_allowed(data['model'])) or (
+                'search_mode' in data and data['search_mode'] not in ('smart','force','off')):
+            raise web.HTTPBadRequest(text='不支持的模型或联网模式')
+        return
     if (not isinstance(data,dict) or not data or set(data)-EDITABLE
             or ('model' in data and not model_allowed(data['model']))):
         raise web.HTTPBadRequest(text='此配置未开放')

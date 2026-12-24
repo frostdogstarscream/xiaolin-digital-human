@@ -336,7 +336,10 @@ class Session(VoiceInteraction):
         if self.provider and self.lookups.get('memory') is False and turn['avatar_id']==self.current_avatar_id():
             await self.refresh_instruction()
     def active_tools(self,avatar_id=None):
-        if kiosk.PEIZONG:return []
+        if kiosk.PEIZONG:
+            import peizong_search
+            if self.validation or peizong_search.mode(self.gateway.settings.value)=='off':return []
+            return [peizong_search.TOOL]
         if self.validation or not self.gateway.settings.active():return []
         aid=avatar_id or self.current_avatar_id()
         tools=[coordinator_tool_for(aid,self.available_lookups(aid))]
@@ -356,7 +359,8 @@ class Session(VoiceInteraction):
     def current_instruction(self,extra='',avatar_id=None):
         if self.validation:return '你是合成语音测试助手，请直接用一句简短中文回答，最多十五个字。'
         if kiosk.PEIZONG:
-            return self.gateway.router.m31.instructions + extra
+            import peizong_search
+            return self.gateway.router.m31.instructions + peizong_search.instructions(self.gateway.settings.value) + extra
         aid=avatar_id or self.current_avatar_id()
         env_fn=getattr(self.gateway,'env_context',None)
         env_ctx=env_fn() if callable(env_fn) else ''
@@ -1292,7 +1296,14 @@ class Session(VoiceInteraction):
                         if job['turn'].get('trace'):job['turn']['trace'].mark('tool_args')
                         turn=job['turn'];fn_name=event.get('name');args=json.loads(event.get('arguments') or '{}')
                         if not self.gateway.router.current(turn):continue
-                        if fn_name=='coordinate_turn':
+                        if kiosk.PEIZONG:
+                            import peizong_search
+                            if fn_name!='public_search' or not self.active_tools() or turn.get('loops'):
+                                raise RuntimeError('未开放此工具')
+                            if 'search_task' not in turn:
+                                turn['search_task']=self.background_task(peizong_search.search(self,turn))
+                            job['calls'].append(dict(call_id=event['call_id'],task=turn['search_task'],direct=True))
+                        elif fn_name=='coordinate_turn':
                             if 'coordination_task' not in turn:turn['coordination_task']=self.background_task(self.coordinate_call(turn,args))
                             job['calls'].append(dict(call_id=event['call_id'],task=turn['coordination_task'],direct=False))
                         elif any(t.get('alias')==fn_name for t in self.gateway.mcp_catalog) or str(fn_name).startswith('mcp__'):
@@ -1799,8 +1810,8 @@ class Gateway:
         # Called under settings_lock. Keep the display and the current model intact
         # until the new provider acknowledges both the model and its scoped voice.
         kiosk.validate_settings(patch)
-        model=patch['model']
-        if model==self.settings.value['model']:
+        model=patch.get('model',self.settings.value['model'])
+        if all(self.settings.value.get(k)==v for k,v in patch.items()):
             return self.settings.public()
         self._require_peizong_standby()
         cfg=self.settings.validate(patch)
@@ -1810,8 +1821,11 @@ class Gateway:
         try:
             if model==SEED_MODEL and not seed_available():
                 raise ProviderError('Seeduplex unavailable')
-            probe=binding.create(instructions=self.router.m31.instructions,
-                             coordinated=self.settings.active(),tools=[],
+            import peizong_search
+            probe=binding.create(
+                             instructions=self.router.m31.instructions+peizong_search.instructions(cfg),
+                             coordinated=self.settings.active(),
+                             tools=[] if peizong_search.mode(cfg)=='off' else [peizong_search.TOOL],
                              vad_threshold=cfg['vad_threshold'],vad_silence_ms=cfg['vad_silence_ms'])
             try:
                 await asyncio.wait_for(binding.connect(probe,preflight=True),15)

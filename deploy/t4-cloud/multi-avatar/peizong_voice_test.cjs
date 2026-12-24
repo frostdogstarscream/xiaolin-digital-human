@@ -101,7 +101,9 @@ async function videoStats(){
   const remote=stats.get(pair?.remoteCandidateId);
   const a=values.find(x=>x.type==='inbound-rtp' && x.kind==='audio');
   return {at:performance.now(),peerAddress:remote?.address,
-    presented:probe.presentation,peerPort:remote?.port,remoteType:remote?.candidateType,
+    presented:probe.presentation,submitted:probe.submitted,
+    nack:v?.nackCount,pli:v?.pliCount,keys:v?.keyFramesDecoded,
+    peerPort:remote?.port,remoteType:remote?.candidateType,
     width:v?.frameWidth,height:v?.frameHeight,audioLost:a?.packetsLost,concealed:a?.concealedSamples,
     audioBytes:a?.bytesReceived,videoBytes:v?.bytesReceived,
     type:local?.candidateType,protocol:local?.protocol,
@@ -149,7 +151,10 @@ async function exercise(browser,origin,clips,mode='dialogue'){
       window.probe={presentation:0,maxGap:0,over120:0,wakeMs:[],residualMs:[],wakeChecks:0};
       const display=document.querySelector('#avatar');
       let lastFrame=null;
-      function presented(now){
+      // One callback can cover multiple submissions to the browser compositor.
+      // Preserve the old callback rate for comparison with previous runs.
+      function presented(now,meta){
+        probe.submitted=meta.presentedFrames;
         if(lastFrame!=null){
           probe.maxGap=Math.max(probe.maxGap,Math.round(now-lastFrame));
           if(now-lastFrame>120)probe.over120++;
@@ -418,6 +423,8 @@ async function exercise(browser,origin,clips,mode='dialogue'){
     const metrics=await page.evaluate(()=>window.probe);
     const summary={lengths,reconnectMs,probe:metrics,samePeer:Boolean(before.peerAddress)&&before.peerAddress===after.peerAddress,
       presentedFps:Math.round(diff('presented')*10000/diff('at'))/10,
+      submittedFps:Math.round(diff('submitted')*10000/diff('at'))/10,
+      nack:diff('nack'),pli:diff('pli'),keys:diff('keys'),
       input:await page.evaluate(()=>tailStats),shortInputs,
       remoteAudio:turns.length,meteredPlays,meteredVoice,timingGaps,
       route:after.type,protocol:after.protocol,peerPort:after.peerPort,remoteType:after.remoteType,

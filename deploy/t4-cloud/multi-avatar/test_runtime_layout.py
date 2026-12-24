@@ -95,7 +95,7 @@ class LayoutTests(unittest.TestCase):
         baseline = build_package.HERE / "baselines/peizong-1e0b9ee8e5b2.sha256"
         original = {line.split("  ", 1)[1] for line in baseline.read_text().splitlines()}
         extra = {"avatar-2d/experiments/qwen-realtime-v2/" + name for name in (
-            "session_lifecycle.py", "capture_session.js", "video_policy.py",
+            "session_lifecycle.py", "peizong_search.py", "capture_session.js", "video_policy.py",
             "role_profiles.py", "seed_events.py", "playback_commands.py", "voice_engine.py", "voice_input.py", "voice_policy.py", "realtime_models.py", "render_backend.py", "kiosk_page.py",
         )}
         extra.add("avatar-2d/experiments/presenter-v2-1080/engine_baseline.py")

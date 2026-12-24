@@ -39,6 +39,7 @@ DEFAULT=dict(revision=1,avatar_id='xiaolin',dialogue_mode='qwen_realtime',lipsyn
              knowledge_enabled=True,memory_enabled=True,gestures_enabled=True,
              vad_silence_ms=900,vad_threshold=0.65,barge_in_enabled=False,wake_silence_ms=900,idle_timeout_seconds=30,
              listen_db_threshold=-40,barge_in_db_threshold=-24,mic_agc_enabled=False,wake_word=WAKE_WORD)
+if AVATARS==('peizong',):DEFAULT['search_mode']='smart'
 FIELDS=set(DEFAULT)-{'revision'}
 BOOL_FIELDS=frozenset({'coordinator_enabled','mcp_enabled','knowledge_enabled','memory_enabled','gestures_enabled','barge_in_enabled','mic_agc_enabled'})
 
@@ -77,6 +78,8 @@ class Settings:
         data=dict(data)
         for key in FIELDS:data.setdefault(key,self.value[key])
         if set(data)!=FIELDS:raise ValueError('设置字段不完整或包含未知字段')
+        if 'search_mode' in data and data['search_mode'] not in ('off','smart','force'):
+            raise ValueError('未知的联网模式')
         if data['avatar_id'] not in AVATARS:raise ValueError('Unsupported avatar id')
         if data['avatar_id']=='peizong':data['lipsync_backend']='wav2lip'
         voice_for(data['avatar_id'], data['model'])
