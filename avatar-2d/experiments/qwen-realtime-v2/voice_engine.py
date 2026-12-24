@@ -90,6 +90,10 @@ class VoiceInteraction:
         self.wake_buffer.configure(cfg.get('wake_silence_ms', 900), *thresholds)
         self.stop_cmd_buffer.configure(420, *thresholds)
 
+    async def send_voice_input(self,provider,pcm,*,history=False):
+        from realtime_models import channel_for
+        await channel_for(provider).append(pcm,history=history)
+
     def current_wake_word(self):
         return primary_wake_word(self.current_wake_spec())
 

@@ -129,9 +129,6 @@ class Session(LegacyBindings, VoiceInteraction):
         from peizong_library import direct_question
         return direct_question(catalog,text,playing)
 
-    async def send_voice_input(self,provider,pcm,*,history=False):
-        await channel_for(provider).append(pcm,history=history)
-
     def can_track_followup(self):
         return bool(getattr(self.provider,'kiosk_replies',None))
 
