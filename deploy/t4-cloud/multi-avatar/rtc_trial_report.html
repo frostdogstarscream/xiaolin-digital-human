@@ -92,14 +92,16 @@ if(records.some(r=>r.row.wake_status)){
 const fmt=x=>x==null||x===''?'—':x;
 const sampleLabels={
  turns:['浏览器首声分段','turn 问答','firstMs 首声','asrMs 判停','modelMs 模型','renderMs 渲染','browserMs 浏览器'],
- voice:['服务端请求','server_index 序号','requests 请求阶段','pcm_arrival_ms 首段语音','playback 播放','stop_to_play_ms 判停至播放','browser 浏览器上报','tail_to_reply_ms 末声至回答'],
+ voice:['服务端请求','server_index 序号','requests 请求阶段','pcm_arrival_ms 首段语音','playback 播放','stop_to_play_ms 判停至播放','browser 浏览器上报','tail_to_reply_ms 末声至回答',
+ 'endpoint_path 判定','endpoint_holds 保护次数','endpoint_resumes 续说次数','endpoint_release_ms 放行点','endpoint_probe_start_ms 探测起点',
+ 'endpoint_expired 到期次数','endpoint_late_resumes 放行后续说','endpoint_probe_peak_ms 最慢探测','endpoint_hold_peak_ms 最慢保护判断'],
  wake:['唤醒计量','sample 次序','firstMs 首次声音','secondMs 第二次','doneMs 播放结束','checkedMs 检查时刻','countAtCheck 有效次数'],
  interrupt:['打断与追问','interruption 次序','start_to_notice_ms 开始至通知','residual_ms 通知后残声','follow_delay_ms 追问间隔','follow_first_ms 追问首声'],
  idle:['待机区间','interval 次序','seconds 秒','decoded 解码帧','freezes 冻结次数','dropped 丢帧','lost 视频丢包'],
  events:['线路切换','attempt 尝试','tier 级别','probe 探测','selected 选中','ms 开始','frameMs 首帧','failureMs 故障','closedMs 关闭']
 };
 const flags={reconnected_via_tcp:'重连仍走 TCP 中继',injection_close_probe_incomplete:'故障注入后关闭记录不完整',
- truncated_input:'问句识别不完整',route_review:'线路未确认',missing_turn:'有效问答数不足',
+ truncated_input:'问句识别不完整',split_input:'单次提问被拆成多轮',route_review:'线路未确认',missing_turn:'有效问答数不足',
  config_mismatch:'实际参数与计划不符',release_check:'会话释放检查未通过',
  first_input_split:'首问被拆成两轮',interrupt_wait_timeout:'打断后等待超时',short_followup:'追问偏短',
  joint_play_timeout:'连续提问未收到播放通知',wake_after_190s_timeout:'190 秒后唤醒超时',incomplete:'脚本中途退出'};
@@ -132,7 +134,9 @@ function renderEvents(rec){
  if(check?.reason)$('voicePanel').open=true;
 }
 Object.assign(modes,{long:'长问题',dialogue:'连续交谈',basic:'普通三问'});
-if(records.some(r=>r.row.config==='b4start')){
+if(records.some(r=>r.row.config==='b4early')){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.7 语义探测与长停顿';
+}else if(records.some(r=>r.row.config==='b4start')){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.6 中继起步对照';
 }else if(records.some(r=>r.row.config==='b4margin')){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.5 长停顿与普通问答对照';

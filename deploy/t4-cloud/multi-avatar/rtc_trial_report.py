@@ -35,7 +35,9 @@ def export(root, dest):
         'interrupt': 'interruption start_to_notice_ms residual_ms follow_delay_ms follow_first_ms',
         'idle': 'interval seconds decoded freezes dropped lost',
         'events': 'attempt selected tier probe ms frameMs failureMs closedMs',
-        'voice': 'server_index requests pcm_arrival_ms playback stop_to_play_ms browser tail_to_reply_ms',
+        'voice': ('server_index requests pcm_arrival_ms playback stop_to_play_ms browser tail_to_reply_ms '
+                  'endpoint_path endpoint_holds endpoint_resumes endpoint_release_ms endpoint_probe_start_ms '
+                  'endpoint_expired endpoint_late_resumes endpoint_probe_peak_ms endpoint_hold_peak_ms'),
         'wake': 'sample playMs firstMs secondMs doneMs checkedMs countAtCheck',
     }.items():
         if (root/f'avatar-engine-rtc-{kind}.csv').is_file():

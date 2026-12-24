@@ -684,8 +684,10 @@ class Session(VoiceInteraction):
                             and self.voice_policy.streaming_pause_guard
                             and os.getenv('AVATAR_VOICE_MARGIN')=='1')
                     self.endpoint=ContinuationGuard(self._check_continuation,short=short,
-                        score=self._smart_turn if mode=='pipecat_v3' else None,margin=margin)
-                    if margin:self.lifetime.counts['pause_margin_enabled']+=1
+                        score=self._smart_turn if mode=='pipecat_v3' else None,margin=margin,
+                        early=margin and os.getenv('AVATAR_VOICE_EARLY')=='1')
+                    if self.endpoint.hold_ms==1360:self.lifetime.counts['pause_margin_enabled']+=1
+                    if self.endpoint.early:self.lifetime.counts['pause_early_enabled']+=1
                 provider.endpoint_mode=mode
             self.provider=provider;self._last_instruction_sig=self._instruction_signature(self._instruction_payload('',avatar_id=aid))
             if self.stability_trial() and getattr(provider,'preconnected',False):
@@ -740,7 +742,7 @@ class Session(VoiceInteraction):
         # transcripts to the dialogue log or use them as final user input.
         async with self.gateway.http.post('http://127.0.0.1:8780/transcribe',data=wav_bytes(pcm),
                 headers={'X-Avatar-ASR':'1','Content-Type':'audio/wav','X-Avatar-Endpoint':'1'},
-                timeout=aiohttp.ClientTimeout(total=.36)) as reply:
+                timeout=aiohttp.ClientTimeout(total=getattr(self.endpoint,'probe_timeout',.36))) as reply:
             reply.raise_for_status()
             text=(await reply.json()).get('text','')
             if getattr(self.endpoint,'short',False):

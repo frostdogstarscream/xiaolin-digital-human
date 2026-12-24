@@ -101,6 +101,14 @@ class VoiceSummary(unittest.TestCase):
         self.assertTrue(matches_plan(b, guarded))
         self.assertFalse(matches_plan(b, slot))
         self.assertFalse(matches_plan(b, dict(guarded, pause_margin="0")))
+        early = dict(guarded,config="b4early",pause_early="1")
+        c = dict(b,variant="b4early",stats=dict(b["stats"],early_switch=True))
+        self.assertFalse(matches_plan(c, early))
+        c["stats"]["voice"] = dict(lifecycle=dict(pause_margin_enabled=1,pause_early_enabled=1))
+        self.assertTrue(matches_plan(c, early))
+        self.assertFalse(matches_plan(c, dict(early, pause_early="0")))
+        self.assertFalse(matches_plan(dict(c,stats=dict(c["stats"], early_switch=False)),early))
+        self.assertFalse(matches_plan(dict(b,stats=dict(c["stats"], early_switch=False)),guarded))
 
 
 if __name__ == "__main__":

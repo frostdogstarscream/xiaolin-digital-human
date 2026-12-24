@@ -8,7 +8,8 @@ from voice_trial_package import GW, PROJECT, digest, manifest
 
 B43 = "24c9dfd369c0e4a943fa90050a68c3ced4e68bb08e7138c62d55c870a29a00fe"
 PATCHES = {"small": ("rtc_transport.py",), "margin": ("adaptive_endpoint.py", "gateway50.py"),
-           "relay-start": ("rtc_transport.py", "video_policy.py")}
+           "relay-start": ("rtc_transport.py", "video_policy.py"),
+           "early": ("adaptive_endpoint.py", "gateway50.py")}
 
 
 def package(base, target, variant):

@@ -13,7 +13,7 @@ VOICE_COUNTS = frozenset("""
     pause_probe_timeout pause_probe_empty pause_probe_unknown
     wake_probe_started wake_probe_empty wake_probe_miss wake_probe_match
     wake_probe_late wake_probe_error wake_probe_retry wake_probe_retry_hit
-    pause_protected pause_released pause_deferred pause_joined pause_margin_enabled
+    pause_protected pause_released pause_deferred pause_joined pause_margin_enabled pause_early_enabled
 """.split())
 VOICE_FIELDS = frozenset("""
     vad_ms loop_lag_ms stop_queue_ms created_arrival_ms created_queue_ms
@@ -22,6 +22,8 @@ VOICE_FIELDS = frozenset("""
     tail_to_reply_ms mic_packet_ms mic_interval_p95_ms mic_interval_max_ms
     endpoint_asr_ms endpoint_input_ms endpoint_release_ms endpoint_holds
     endpoint_resumes endpoint_silence_ms first_chunk_ms tool_args_at_ms
+    endpoint_probes endpoint_expired endpoint_cancelled endpoint_late_resumes
+    endpoint_probe_start_ms endpoint_probe_peak_ms endpoint_hold_peak_ms
     audio_clock_ms clock_delta_ms stop_to_pcm_ms resume_at_ms
     input_wait_ms lookahead_ms infer_batch_ms compose_push_ms rtc_queue_ms
 """.split())

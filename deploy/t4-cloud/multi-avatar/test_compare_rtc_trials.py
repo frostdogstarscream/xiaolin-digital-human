@@ -79,6 +79,21 @@ class MatchedTrials(unittest.TestCase):
         def compare():
             return summarize(self.runs,self.turns,'A','B',['1'],model='flash',switch='pause')
         self.assertEqual(compare()['results']['A']['n'],12)
+        for r in self.runs:
+            r['early_enabled']=str(r['arm']=='B')
+            if r['arm']=='B':
+                r['config']='b4early'
+        early = lambda: summarize(self.runs,self.turns,'A','B',['1'],model='flash',switch='early')
+        self.assertEqual(early()['results']['B']['n'],12)
+        with self.assertRaises(ValueError):
+            compare()
+        self.runs[1]['early_enabled']='False'
+        with self.assertRaises(ValueError):
+            early()
+        for r in self.runs:
+            r.pop('early_enabled')
+            if r['arm']=='B':
+                r['config']='b4margin'
         for i,k in [(0,'margin_enabled'),(1,'pause_enabled'),(2,'margin_enabled'),(3,'peer_stable')]:
             old=self.runs[i].pop(k)
             with self.assertRaises(ValueError):

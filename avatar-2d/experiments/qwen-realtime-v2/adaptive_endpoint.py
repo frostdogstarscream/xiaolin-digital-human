@@ -102,6 +102,7 @@ class SeedEndpoint:
 
 class AdaptiveEndpoint:
     """One per test session. The model owns the normal 600 ms boundary."""
+    probe_timeout = .36
     def __init__(self, lookup=recognize):
         self.lookup = lookup
         self.task = None
@@ -120,7 +121,7 @@ class AdaptiveEndpoint:
     async def _probe(self, pcm):
         start = time.monotonic()
         try:
-            verdict = await asyncio.wait_for(self.lookup(pcm),.36)
+            verdict = await asyncio.wait_for(self.lookup(pcm),self.probe_timeout)
         except asyncio.TimeoutError:
             verdict = 'timeout'
         except Exception:
@@ -198,13 +199,17 @@ class ContinuationGuard(AdaptiveEndpoint):
     phrase. The short trial passes 80 ms and restores 40 ms on resumption.
     The model still owns turn boundaries. No forced commit or synthetic audio.
     """
-    def __init__(self, lookup=recognize, *, short=False, score=None, margin=False):
+    def __init__(self, lookup=recognize, *, short=False, score=None, margin=False, early=False):
         super().__init__(lookup)
         self.short=short
         self.score=score
         # A 1200 ms hesitation is flanked by the quiet edges of real words.
         # Extend only an already confirmed hold, never the probe deadline.
         self.hold_ms=1360 if margin is True and not short and score is None else 1240
+        # Start only the private ASR copy earlier. Keep the 140 ms raw prefix
+        # and 520 ms release unchanged. Native VAD still owns the final stop.
+        self.early = early is True and self.hold_ms==1360
+        self.probe_timeout = .43 if self.early else .36
 
     async def _score(self,pcm):
         start=time.monotonic()
@@ -228,12 +233,23 @@ class ContinuationGuard(AdaptiveEndpoint):
         self._cancel_score()
         super().reset()
         self.resumed_bytes=0
+        self.probes=self.expired=self.late_resumes=self.cancelled=0
+        self.probe_peak=self.confirmed_peak=0
 
     def stopped(self):
         # A delayed server stop can refer to the *previous* clause. Keep
         # only the new onset in the private ASR copy, never replay PCM.
         carry=self.tail[-self.resumed_bytes:] if self.resumed_bytes and not self.done and not self.pause else b''
+        # Resumption clears the last decision. Preserve only counters for
+        # diagnosing an earlier clause of this utterance before reset().
+        diagnostics={}
+        if self.hold_ms==1360:
+            diagnostics=dict(endpoint_probes=self.probes,endpoint_expired=self.expired,
+                    endpoint_cancelled=self.cancelled,endpoint_late_resumes=self.late_resumes,
+                    endpoint_probe_start_ms=80 if self.early else 160,
+                    endpoint_probe_peak_ms=self.probe_peak,endpoint_hold_peak_ms=self.confirmed_peak)
         result=super().stopped()
+        result.update(diagnostics)
         if carry:
             self.tail.extend(carry)
             self.voice=sum(20 for i in range(0,len(carry),640) if audioop.rms(carry[i:i+640],2)>=200)
@@ -255,10 +271,14 @@ class ContinuationGuard(AdaptiveEndpoint):
             self._cancel_score()
             self.voice+=20
             if self.task:
+                if not self.task.done() and not self.done:
+                    self.cancelled+=1
                 self.task.cancel()
                 self.task=None
             if self.held or self.done:
                 self.resume_count+=1
+                if self.done:
+                    self.late_resumes+=1
                 self.resumed_bytes=len(raw)
             packet=bytes(self.held[-(40 if self.short else 80)*32:])+raw
             self.held.clear()
@@ -272,13 +292,16 @@ class ContinuationGuard(AdaptiveEndpoint):
             del self.tail[:-32*160]
         if self.done or not speaking or self.voice<240:return raw
         self.pause+=20
-        if self.pause<=(80 if self.short else 140):return raw
+        passthrough=80 if self.short else 140
+        if self.pause < (80 if self.early else passthrough+20):return raw
         if self.task is None:
+            self.probes+=1
             probe=bytes(self.tail[-32*2400:])
             self.probe_ms=len(probe)//32
             self.task=asyncio.create_task(self._probe(probe))
             if self.score:
                 self.score_task=asyncio.create_task(self._score(bytes(self.tail)))
+        if self.pause<=passthrough:return raw
         self.held.extend(raw)
         stats={}
         if self.score_task and self.score_task.done() and not self.score_task.cancelled():
@@ -296,6 +319,10 @@ class ContinuationGuard(AdaptiveEndpoint):
                 verdict,cost=self.task.result()
             else:
                 self.task.cancel()
+            if cost is None or verdict=='timeout':self.expired+=1
+            if cost is not None:
+                self.probe_peak=max(self.probe_peak,cost)
+                if verdict=='hold':self.confirmed_peak=max(self.confirmed_peak,cost)
             if self.score and not stats:stats=dict(smart_unavailable=True)
             if verdict=='complete' and not confident:verdict='normal'
             self.decision=dict(endpoint_path='fallback' if verdict=='timeout' else verdict,
