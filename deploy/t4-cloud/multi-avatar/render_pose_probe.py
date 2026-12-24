@@ -7,7 +7,7 @@ import sys
 YEAR = 'e225caad1e191c604f15eeee6508c549d7dcf116ee9466e8859c1fbb7c624fba'
 
 
-def run(pcm):
+def run(pcm, *, observe=None, moving=False):
     if sha256(pcm).hexdigest() != YEAR:
         raise ValueError('Expected the pinned synthetic input')
     root = Path('/formal')
@@ -39,10 +39,17 @@ def run(pcm):
             values = p._lip_filter.step_envelopes(weights, [True]*4)
             kwargs = dict(sw=weights, settle_alphas=values)
             alphas = p._lip_filter.compose_alphas(values)
-        for prediction, alpha in zip(p._infer([token]*4, segment, **kwargs), alphas):
-            image = p._compose(token, prediction, alpha)
+        tokens = ([('idle',(i*4+j) % len(assets.clips['idle'][1])) for j in range(4)]
+                  if moving else [token]*4)
+        for step, (frame_token, prediction, alpha) in enumerate(zip(tokens,p._infer(tokens,segment,**kwargs),alphas)):
+            image = p._compose(frame_token, prediction, alpha)
             if image.shape != (1920,1080,3) or image.dtype != np.uint8:
                 raise ValueError('Unexpected D image geometry')
+            if observe is not None:
+                name,index=frame_token
+                rect=(assets.smooth_boxes[name][index] if assets.smooth_boxes is not None
+                      else renderer.get_student_box256(assets.clips[name][1][index],image.shape))
+                observe(i*4+step, image, rect)
             patch = prediction[138:227,57:199]
             frames.update(image.tobytes())
             lips.update(patch.tobytes())
