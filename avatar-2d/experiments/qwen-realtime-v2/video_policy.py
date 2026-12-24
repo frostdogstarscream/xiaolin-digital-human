@@ -126,7 +126,7 @@ class VideoPreparation:
             self.pending.cancel()
         self.pending = None
 
-    async def bind(self, video):
+    async def bind(self, video, *, wrap=None):
         """Use only aiortc's existing, empty H.264 slot before sender.send()."""
         if self.pending is None:
             return
@@ -142,8 +142,9 @@ class VideoPreparation:
             if getattr(sender, "_RTCRtpSender__started", None) is not False:
                 return
             try:
-                self.bound = weakref.ref(self.encoder)
-                setattr(sender, self.SLOT, self.encoder)
+                encoder = self.encoder if wrap is None else wrap(self.encoder)
+                self.bound = weakref.ref(encoder)
+                setattr(sender, self.SLOT, encoder)
             except (AttributeError, TypeError):
                 self.bound = None
                 return

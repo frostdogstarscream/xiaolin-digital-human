@@ -41,7 +41,8 @@ def distribution(values, *, signed=False):
                 low=values[0], high=values[-1])
 
 
-SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin')}
+SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
+            'relay-start': ('b4slice', 'b4start')}
 
 
 def verify_switch(row, switch, enabled):
@@ -52,7 +53,19 @@ def verify_switch(row, switch, enabled):
             or row.get('buffer_policy') or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
         raise ValueError('Unverified runtime switch '+row['run'])
-    if switch=='pause':
+    if switch=='relay-start':
+        if (row['mode'] not in ('calibrated','relay_tcp') or row.get('initial_frames')!='50'
+                or int(row.get('initial_bytes') or 0)<=0 or row.get('margin_enabled')!='False'
+                or (row.get('relay_start') or '')!=('5m' if enabled else '')):
+            raise ValueError('Unverified relay initial window '+row['run'])
+        if enabled:
+            count=int(row.get('start_frames') or -1)
+            if not (1<=count<50 and row.get('start_exit')=='1'
+                    or count==50 and row.get('start_exit')=='2'):
+                raise ValueError('No matching encoder startup evidence '+row['run'])
+        elif row.get('start_frames') or row.get('start_exit'):
+            raise ValueError('Unexpected hint on control '+row['run'])
+    elif switch=='pause':
         if row['mode']!='ordinary' or row.get('margin_enabled')!=str(enabled):
             raise ValueError('Unknown pause mode '+row['run'])
     elif switch=='small':

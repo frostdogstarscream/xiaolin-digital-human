@@ -47,6 +47,27 @@ class MatchedTrials(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare('small')
 
+    def test_relay_start_only_credits_measured_target_and_release(self):
+        turns=self.switch_rows()
+        for r in self.runs:
+            on=r['arm']=='B'
+            r.update(config='b4start' if on else 'b4slice',small_enabled='False',small_spread='0',
+                     relay_start='5m' if on else '',margin_enabled='False',initial_frames='50',
+                     initial_bytes='718934',start_frames='19' if on else '',start_exit='1' if on else '')
+        def compare():
+            return summarize(self.runs,turns,'A','B',['1'],model='flash',mode='calibrated',switch='relay-start')
+        self.assertEqual(compare()['results']['B']['n'],6)
+        self.runs[2].update(start_frames='50',start_exit='2')
+        self.assertEqual(compare()['results']['B']['n'],6)
+        for i,k,v in [(1,'start_frames','0'),(1,'start_exit','3'),(2,'start_frames','51'),
+                      (3,'start_frames','42'),(0,'relay_start','5m'),(0,'initial_bytes','0'),
+                      (1,'initial_frames','49'),(2,'start_exit','1'),(0,'margin_enabled','True')]:
+            saved=self.runs[i][k]
+            self.runs[i][k]=v
+            with self.assertRaises(ValueError):
+                compare()
+            self.runs[i][k]=saved
+
     def test_pause_switch_requires_ordinary_and_both_controls(self):
         self.switch_rows()
         for r in self.runs:

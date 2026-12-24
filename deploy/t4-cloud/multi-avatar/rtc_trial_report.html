@@ -85,6 +85,7 @@ if(records.some(r=>r.row.wake_status)){
  fields.nack_rtt_guard_ms='重复重传等待上限 ms';
  for(const [k,t] of Object.entries({tcp_sliced_frames:'TCP 分批帧数',tcp_small_frames:'TCP 小帧候选数',
      tcp_small_spread:'TCP 小帧实际分批数',feedback_gap_ms:'距上次反馈 ms',
+     initial_video_bytes:'前 50 帧累计 RTP 字节',relay_start_frames:'起步目标累计帧数',relay_target_bps:'编码目标 bps',
      playout_target_ms:'成对缓冲目标 ms',playout_held:'暂停升档'}))
    if(records.some(r=>r.media.some(w=>w[k]!=null)))fields[k]=t;
 }
@@ -131,7 +132,9 @@ function renderEvents(rec){
  if(check?.reason)$('voicePanel').open=true;
 }
 Object.assign(modes,{long:'长问题',dialogue:'连续交谈',basic:'普通三问'});
-if(records.some(r=>r.row.config==='b4margin')){
+if(records.some(r=>r.row.config==='b4start')){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.6 中继起步对照';
+}else if(records.some(r=>r.row.config==='b4margin')){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.5 长停顿与普通问答对照';
 }else if(records.some(r=>r.checks)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4 语音与恢复专项';
@@ -157,6 +160,8 @@ function show(i){
  $('cards').replaceChildren();
  const cards=[['提交 FPS',r.submit_fps],['回调 FPS',r.callback_fps],['冻结 ms',r.freeze_ms],['视频丢包',r.video_lost],['音频丢包',r.audio_lost],['音画 P95 ms',r.av_p95],['异常窗口',rec.media.filter(w=>w.why).length]];
  if(r.small_frames!=null&&r.small_frames!=='')cards.push(['小帧分批 / 候选',fmt(r.small_spread)+' / '+r.small_frames]);
+ if(+r.initial_frames===50)cards.push(['前 50 帧 RTP kB',Math.round(r.initial_bytes/1000)]);
+ if(r.start_frames)cards.push(['起步帧数',r.start_frames]);
  for(const [name,val] of cards){
   const card=add('cards','div',name);const b=document.createElement('b');b.textContent=rec.media.length?fmt(val):'—';card.append(b)
  }

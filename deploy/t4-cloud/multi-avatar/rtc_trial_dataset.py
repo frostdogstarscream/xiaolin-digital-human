@@ -36,14 +36,14 @@ def matches_plan(attempt, slot):
         return False
     trace = attempt['variant'] in ('b4trace', 'b4both', 'b4diag')
     guard = attempt['variant'] in ('b4yield', 'b4both')
-    slice_tcp = attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin')
+    slice_tcp = attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start')
     tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed'}.get(attempt['variant'],'')
     observed = attempt.get('result',{}).get('transport',{}) or {}
     if slot.get('config') and slot['config']!=attempt['variant']:
         return False
     flags = {'slice_tcp':slice_tcp, 'small_tcp':attempt['variant']=='b4small',
              'pause_guard':attempt['variant'] in ('b4pause','b4margin'),
-             'pause_margin':attempt['variant']=='b4margin'}
+             'pause_margin':attempt['variant']=='b4margin', 'relay_start':attempt['variant']=='b4start'}
     if any(slot.get(k) not in (None, '', 'na', str(int(v))) for k,v in flags.items()):
         return False
     stats = attempt.get('stats') or {}
@@ -59,6 +59,7 @@ def matches_plan(attempt, slot):
                                      or stats.get('barge',False) not in (None,False)):
             return False
     if attempt.get('result') and (
+            observed.get('relay_start','')!=('5m' if flags['relay_start'] else '') or
             slice_tcp!=bool(observed.get('slice_tcp')) or tcp_buffer!=observed.get('tcp_buffer','') or
             (attempt['variant']=='b4small')!=bool(observed.get('small_tcp')) or
             (attempt['variant'].startswith(('b3','b4')) and observed.get('trial')!='b3')):
@@ -190,6 +191,9 @@ def fields_for(attempt,slot,partial,media,interface):
         slice_enabled=transport.get('slice_tcp'),small_enabled=transport.get('small_tcp',False) if transport else None,
         pause_enabled=stats.get('pause_switch'),margin_enabled=stats.get('margin_switch'),
         pause_vad=stats.get('vad'),pause_kiosk=stats.get('kiosk'),pause_barge=stats.get('barge'),
+        relay_start=transport.get('relay_start'),initial_frames=peak('initial_video_frames'),
+        initial_bytes=peak('initial_video_bytes'),start_frames=peak('relay_start_frames'),
+        start_exit=peak('relay_start_exit'),
         final_windows=total('tx_final'),feedback_peak=peak('feedback_gap_ms'),
         tx_video_bytes=total('tx_video_bytes'),tx_rtx_bytes=total('tx_rtx_bytes'),tx_audio_bytes=total('tx_audio_bytes'),
         audio_interval=peak('tx_audio_interval_ms'),video_interval=peak('tx_video_interval_ms'),

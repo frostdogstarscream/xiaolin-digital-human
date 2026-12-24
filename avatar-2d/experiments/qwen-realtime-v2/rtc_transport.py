@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import time
+import weakref
 
 from video_policy import configure_history, public_bundle_offer
 
@@ -24,6 +25,7 @@ class TransportPolicy:
     slice_tcp: bool = False
     tcp_buffer: str = ''
     small_tcp: bool = False
+    relay_start: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -37,6 +39,10 @@ class TransportPolicy:
         buffer = env.get('AVATAR_RTC_BUFFER','') if trial=='b3' else ''
         if buffer not in ('','1','fixed'):
             raise ValueError('Unknown TCP playout trial')
+        start = env.get('AVATAR_RTC_RELAY_START','') if trial=='b3' else ''
+        if start and (start!='5m' or env.get('AVATAR_RTC_SLICE')!='1' or buffer
+                      or any(env.get(k)=='1' for k in ('AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
+            raise ValueError('Incompatible relay startup trial')
         return cls(bundle_host=bundle_host, early_render=studio,
                    pacing=smooth or env.get('XIAOLIN_RTP_PACING')=='1',
                    probe=env.get('XIAOLIN_RTP_PROBE')=='1',
@@ -47,6 +53,7 @@ class TransportPolicy:
                    small_tcp=(trial=='b3' and env.get('AVATAR_RTC_SLICE')=='1'
                               and env.get('AVATAR_RTC_SMALL')=='1'),
                    tcp_buffer='hold' if buffer=='1' else buffer,
+                   relay_start=bool(start),
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -62,6 +69,7 @@ class TransportPolicy:
                     smooth=self.smooth, trial=self.trial,
                     **({'slice_tcp': True} if self.slice_tcp else {}),
                     **({'small_tcp': True} if self.small_tcp else {}),
+                    **({'relay_start': '5m'} if self.relay_start else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
                     **({'yield_repeats': True} if self.yield_repeats else {}),
                     **({'trace_sends': True} if self.trace_sends else {}))
@@ -93,6 +101,62 @@ def direct_gather_budget(sender, enabled):
                 conn.get_component_candidates = original
 
 
+def relay_only_offer(sdp):
+    """Check the unfiltered offer. Relay type alone does not identify TURN/TCP."""
+    candidates = [line.split() for line in sdp.splitlines() if line.startswith('a=candidate:')]
+    return bool(candidates) and all(len(row)>=8 and row[6:8]==['typ','relay'] for row in candidates)
+
+
+class RelayEncoder:
+    """One isolated, budgeted relay. All changes run on the sender event loop."""
+
+    def __init__(self, encoder):
+        self.inner = encoder
+        self.original = encoder.target_bitrate
+        self.frames = self.reason = 0
+
+    def begin(self):
+        if not self.reason and self.inner.target_bitrate == self.original:
+            self.inner.target_bitrate = 5_000_000
+        else:
+            self.reason = 1
+
+    @classmethod
+    def wrap(cls, encoder):
+        if getattr(encoder, 'target_bitrate', None)!=8_000_000:
+            return encoder
+        return cls(encoder)
+
+    @property
+    def target_bitrate(self):
+        return self.inner.target_bitrate
+
+    @target_bitrate.setter
+    def target_bitrate(self, value):
+        # aiortc passes native REMB here, including a value equal to the hint.
+        # Never restore over valid feedback, even when the estimate is lower.
+        self.inner.target_bitrate = value
+        if not self.reason:
+            self.reason = 1
+
+    def encode(self, *args, **kwargs):
+        return self.inner.encode(*args, **kwargs)
+
+    def pack(self, *args, **kwargs):
+        return self.inner.pack(*args, **kwargs)
+
+    def release(self, reason):
+        if not self.reason:
+            self.inner.target_bitrate = self.original
+            self.reason = reason
+
+    def sent(self):
+        if not self.reason:
+            self.frames += 1
+            if self.frames >= 50:
+                self.release(2)
+
+
 async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     from aiortc import RTCSessionDescription, RTCRtpSender
     policy = policy or TransportPolicy()
@@ -105,16 +169,20 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     video.setCodecPreferences(sorted(codecs,key=lambda c:c.name not in ('H264','rtx')))
     direct = (policy.trial == 'b3' and getattr(pc, '_xiaolin_cloud', False)
               and ' typ relay' not in sdp)
+    startup = policy.relay_start and relay_only_offer(sdp)
     filtered = public_bundle_offer(sdp, policy.bundle_host, direct_trial=direct)
     short_gather = direct and filtered != sdp
     sdp = filtered
     await pc.setRemoteDescription(RTCSessionDescription(type='offer',sdp=sdp))
     if preparation is not None:
-        await preparation.bind(video)
+        if startup:
+            await preparation.bind(video, wrap=RelayEncoder.wrap)
+        else:
+            await preparation.bind(video)
     if policy.pacing or policy.probe or getattr(player,'trace_sender',False):
         VideoPacer.install(pc, video.sender, enabled=policy.pacing, smooth=policy.smooth,
                            coalesce=policy.trial in ('stable','b3'), fine=policy.trial=='b3',
-                           slice_tcp=policy.slice_tcp, small_tcp=policy.small_tcp,
+                           slice_tcp=policy.slice_tcp, small_tcp=policy.small_tcp, startup=startup,
                            trace_sends=policy.trace_sends, yield_repeats=policy.yield_repeats)
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
@@ -182,6 +250,8 @@ class VideoPacer:
         self.yield_repeats = False
         self.slice_tcp = self.slicing = False
         self.small_tcp = self.small_frame = False
+        self.startup = None
+        self.initial_frames = self.initial_bytes = 0
         self.tcp_until = 0.
         self.repeat_delay = self.feedback_until = 0.
         self.packet_count = 0
@@ -196,6 +266,9 @@ class VideoPacer:
 
     def detach(self, pc):
         """Undo just this probe's overrides, preserving any subsequent owner's hooks."""
+        if self.startup and (encoder := self.startup()) is not None:
+            encoder.release(3)
+        self.startup = None
         for owner, name, existed, original, installed in reversed(self._hooks):
             if vars(owner).get(name) is installed:
                 if existed:
@@ -208,7 +281,7 @@ class VideoPacer:
 
     @classmethod
     def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False,
-                yield_repeats=False, slice_tcp=False, small_tcp=False):
+                yield_repeats=False, slice_tcp=False, small_tcp=False, startup=False):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -218,6 +291,10 @@ class VideoPacer:
         pacer.fine = fine
         pacer.slice_tcp = slice_tcp and pacer.smooth and fine
         pacer.small_tcp = small_tcp and pacer.slice_tcp
+        if startup and pacer.slice_tcp:
+            encoder = getattr(sender, '_RTCRtpSender__encoder', None)
+            if isinstance(encoder, RelayEncoder):
+                pacer.startup = weakref.ref(encoder)
         pacer.yield_repeats = yield_repeats and coalesce
         if trace_sends:
             streams = {'video': sender._ssrc, 'rtx': getattr(sender, '_rtx_ssrc', None)}
@@ -237,6 +314,8 @@ class VideoPacer:
         async def encode_and_count(codec):
             frame = await encode(codec)
             pacer.packet_count = len(frame.payloads) if frame else 0
+            if frame and pacer.startup and (active := pacer.startup()) is not None:
+                active.sent()
             return frame
         pacer._hook(sender, "_next_encoded_frame", encode_and_count)
         history = getattr(sender, '_RTCRtpSender__rtp_history', None)
@@ -292,8 +371,13 @@ class VideoPacer:
             pacer._hook(sender, "_retransmit", observe_nack)
         pacer._hook(transport, "_send_rtp", pacer)
         pc.video_pacer = pacer
+        if pacer.startup:
+            encoder.begin()
 
     def observe_path(self, row):
+        if (self.startup and row.get('route_id') in (1,2)
+                and (encoder := self.startup()) is not None):
+            encoder.release(3)
         if self.slice_tcp:
             self.tcp_until = self.clock() + 1.8 if row.get('route_id') == 3 else 0.
         if not self.yield_repeats:
@@ -329,6 +413,12 @@ class VideoPacer:
             row['tcp_sliced_frames'] = self.sliced
             row['tcp_small_frames'] = self.small_candidates
             row['tcp_small_spread'] = self.small_spread
+            row['initial_video_frames'] = min(50, self.initial_frames)
+            row['initial_video_bytes'] = self.initial_bytes
+            if self.startup and (encoder := self.startup()) is not None:
+                row['relay_start_frames'] = encoder.frames
+                row['relay_start_exit'] = encoder.reason
+                row['relay_target_bps'] = encoder.target_bitrate
         if self.tx:
             for name, counters in self.tx.values():
                 counters.snapshot(row, name)
@@ -340,6 +430,8 @@ class VideoPacer:
         if len(packet)>=12 and not 192<=packet[1]<=223 and packet[8:12]==self.ssrc:
             stamp = packet[4:8]
             if self.timestamp != stamp:
+                if self.slice_tcp and self.initial_frames<=50:
+                    self.initial_frames += 1
                 self.timestamp, self.start, self.size, self.waited = stamp, self.clock(), 0, 0.
                 if self.last_frame is not None:
                     self.frame_gap = max(self.frame_gap, self.start-self.last_frame)
@@ -399,6 +491,8 @@ class VideoPacer:
             self.burst += len(packet)
             self.peak_burst = max(self.peak_burst,self.burst)
             self.size += len(packet)
+            if self.slice_tcp and self.initial_frames<=50:
+                self.initial_bytes += len(packet)
             self.peak = max(self.peak,self.size)
         if (not self.tx or len(packet) < 12 or packet[0] >> 6 != 2
                 or 192 <= packet[1] <= 223 or packet[8:12] not in self.tx):
