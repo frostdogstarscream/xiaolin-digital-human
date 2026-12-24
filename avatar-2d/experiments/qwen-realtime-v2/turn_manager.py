@@ -175,7 +175,7 @@ class TurnWatch:
             phase = "playback" if job.get('audio_bytes') else "reply"
             marker = (turn['id'], phase, job.get('id'), job.get('audio_bytes'),
                       job.get('exact_played_ms'), job.get('ended_at'), turn.get('loops'),
-                      len(job.get('text', '')), session.p.asr.queue.qsize())
+                      len(job.get('text', '')), session.voice_queue_depth())
         if marker != self.marker:
             self.marker, self.since = marker, now
         elif now - self.since >= 20:

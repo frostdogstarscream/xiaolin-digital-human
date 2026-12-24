@@ -1,4 +1,5 @@
 import asyncio
+import os
 import tempfile
 import threading
 import time
@@ -75,7 +76,7 @@ class NativeSenderTests(unittest.IsolatedAsyncioTestCase):
         spec=importlib.util.spec_from_file_location('installer',root/'tools/install_automatic_gestures.py')
         installer=importlib.util.module_from_spec(spec)
         spec.loader.exec_module(installer)
-        path=installer.FAY/'core/fay_core.py'
+        path=Path(os.environ.get('AVATAR_TEST_FAY_ROOT') or installer.FAY)/'core/fay_core.py'
         if not path.is_file():
             self.skipTest('Optional native Fay checkout unavailable')
         source=installer.transform_audio_end(path.read_text(encoding='utf-8-sig'))

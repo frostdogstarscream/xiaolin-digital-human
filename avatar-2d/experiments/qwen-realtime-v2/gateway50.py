@@ -1,7 +1,6 @@
 """Dual-engine 50fps multi-avatar realtime gateway: Mode A (Qwen Realtime) <-> Mode B (Fay/Cognitive) with zero-drop WebRTC avatar switching."""
 import asyncio,audioop,base64,hashlib,json,logging,os,re,signal,sys,time,uuid
 from pathlib import Path
-import threading
 import weakref
 import numpy as np
 from aiohttp import web,WSMsgType
@@ -44,9 +43,9 @@ import aiohttp
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parent/'presenter-v2-1080'))
 sys.path.insert(0,str(HERE.parent/'presenter-50fps'))
-import engine50 as engine
+from media_session import MediaSession
+from livetalking_media import LegacyBindings, LiveMedia, RUNTIME_ROOT
 from render_backend import RenderLoader
-from server.webrtc import HumanPlayer
 from video_encoder import configure
 configure()
 sys.path.insert(0,os.environ.get('XIAOLIN_DEPLOYMENT',''))
@@ -60,14 +59,14 @@ except ImportError:
     cloud_runtime=None
 from server import rtc_manager
 from rtc_transport import TransportPolicy, negotiate_media, selected_video_codec
-sys.path.insert(0,str(engine.ROOT/'service'))
+sys.path.insert(0,str(RUNTIME_ROOT/'service'))
 from rtc_compat import prepare_local_offer
 from gesture_planner import ActionController
 
 PORT=int(os.environ.get('QWEN_DEMO_PORT','8771'))
 ORIGIN=os.environ.get('QWEN_DEMO_ORIGIN',f'http://127.0.0.1:{PORT}')
 ALLOWED={ORIGIN,f'http://127.0.0.1:{PORT}',f'http://localhost:{PORT}'}
-OUT=engine.ROOT/'outputs/qwen-realtime-v2';OUT.mkdir(parents=True,exist_ok=True)
+OUT=RUNTIME_ROOT/'outputs/qwen-realtime-v2';OUT.mkdir(parents=True,exist_ok=True)
 SHORT_WELCOME='我在。'
 WMO_LABELS={0:'晴',1:'晴间多云',2:'多云',3:'阴',45:'雾',48:'雾凇',51:'小雨',53:'小雨',55:'中雨',61:'小雨',63:'中雨',65:'大雨',71:'小雪',73:'中雪',75:'大雪',80:'阵雨',81:'阵雨',82:'暴雨',95:'雷阵雨'}
 
@@ -86,64 +85,10 @@ def render_timing(job,event):
     return {name:round((end-start)*1000,3) for name,start,end in zip(names,times,times[1:])}
 
 
-class XiaolinPlayer(HumanPlayer):
-    def prepare_render(self):
-        # The pinned player owns and joins the same thread that later sends
-        # the media. CUDA initialization is thread-specific on the T4.
-        presenter = getattr(self, '_HumanPlayer__container', None)
-        if (not kiosk.PEIZONG or os.getenv('PEIZONG_EARLY_RENDER', '1') != '1'
-                or getattr(self, '_HumanPlayer__thread', False) is not None
-                or getattr(getattr(presenter, 'opt', None), 'avatar_id', None) != 'peizong'):
-            return
-        self._first_request = presenter.media_demand = threading.Event()
-        super()._start(self.video)
-
-    def _start(self, track):
-        super()._start(track)
-        if request := getattr(self, '_first_request', None):
-            self._first_request = None
-            request.set()
-
-    def get_buffer_size(self):
-        if kiosk.PEIZONG:
-            # Both tracks carry exactly one 20 ms unit per rendered frame.
-            # A stalled audio consumer must not block the producer in put().
-            return max(self.audio._queue.qsize(), self.video._queue.qsize())
-        return super().get_buffer_size()
-
-    def _stop(self, track):
-        # The pinned player's synchronous join would otherwise run inside
-        # aiortc on the event loop. SessionLifetime joins off the loop.
-        thread = getattr(self, '_HumanPlayer__thread', None)
-        if kiosk.PEIZONG and thread and thread.is_alive():
-            started = self._HumanPlayer__started
-            started.discard(track)
-            if not started:
-                self._HumanPlayer__thread_quit.set()
-            return
-        super()._stop(track)
-
-    def notify(self,eventpoint):
-        if eventpoint and eventpoint.get('status')=='start':
-            eventpoint['_track_at']=time.monotonic()
-        super().notify(eventpoint)
-
-    def push_video(self,frame):
-        # The H.264 encoder consumes YUV420P. Convert once in the renderer
-        # and transfer ownership of that array without a BGR frame copy.
-        import cv2
-        from av import VideoFrame
-        yuv=cv2.cvtColor(frame,cv2.COLOR_BGR2YUV_I420)
-        make_frame=getattr(VideoFrame,'from_numpy_buffer',VideoFrame.from_ndarray)
-        self.video._queue.put((make_frame(yuv,format='yuv420p'),None))
-        if getattr(self,'media_probe',None):
-            self.media_probe.pushed(time.monotonic())
-
-
-class Session(VoiceInteraction):
+class Session(LegacyBindings, VoiceInteraction):
     def __init__(self,gateway,ws,user):
         self.gateway=gateway;self.ws=ws;self.id=uuid.uuid4().hex;self.provider=None;self.reader=None
-        self.p=None;self.player=None;self.pc=None;self.lock=asyncio.Lock();self.idle=asyncio.Event();self.idle.set()
+        self.media: MediaSession | None=None;self.pc=None;self.lock=asyncio.Lock();self.idle=asyncio.Event();self.idle.set()
         self.response=None;self.blocked=turn_manager.RecentIds();self.jobs={};self.connect_lock=asyncio.Lock();self.closed=False
         cfg=gateway.settings.value
         self.validation=False;self.dlog=getattr(gateway,'dlog',None)
@@ -201,8 +146,11 @@ class Session(VoiceInteraction):
         return self.voice_queue_depth()>0 and not self._live_qwen()
 
     def voice_queue_depth(self):
-        queue=getattr(getattr(self.p,'asr',None),'queue',None)
-        return queue.qsize() if queue else 0
+        return self.media.queue_depth() if self.media else 0
+
+    @property
+    def playback_generation(self):
+        return self.media.generation
 
     def suspend_actions(self):
         self.actions.closed=True
@@ -237,10 +185,8 @@ class Session(VoiceInteraction):
         return (self.voice_settings.get('wake_word')
                 or avatar_profile(self.current_avatar_id())['default_wake_word'])
     def _can_request_motion(self):
-        if not self.p:return False
-        if getattr(self.p,'motion',None):return False
-        tr=getattr(self.p,'transitions',None)
-        return not (tr and (getattr(tr,'pending',None) or getattr(tr,'phase','idle')!='idle'))
+        return self.media is not None and self.media.can_request_motion()
+
     def duplex_active(self):
         return isinstance(getattr(self,'provider',None),SeedConnection) and self.provider.duplex
 
@@ -410,10 +356,10 @@ class Session(VoiceInteraction):
             # The socket and the monitor share a single cleanup task.
             return
     def _owns_playback(self,job):
-        return (not self.closed and self.p is not None and self.response==job['id']
+        return (not self.closed and self.media is not None and self.response==job['id']
                 and self.jobs.get(job['id']) is job and self.turn is job['turn']
                 and not job.get('cancelled') and not job['turn'].get('cancelled')
-                and self.p.generation==job['generation'])
+                and self.media.generation==job['generation'])
 
     def _schedule_playback(self,event):
         job=self.jobs.get(event.get('id'))
@@ -422,7 +368,7 @@ class Session(VoiceInteraction):
         clock=job.get('playback_clock')
         if clock is None:
             clock=job['playback_clock']=turn_manager.PlaybackClock()
-        if not clock.advance(job,event,getattr(self.p,'chunk',320) or 320):
+        if not clock.advance(job,event,self.media.chunk):
             return
         if event.get('status')=='start':
             self.playback_active=True
@@ -467,17 +413,17 @@ class Session(VoiceInteraction):
                     opt.check_alignment=True
                     if Path('/formal/.validating').read_bytes()==b'control':
                         opt.r=10
-                self.p,self.release_render=renderer.presenter(opt,callback,aid)
-                if (getattr(self,'acceptance',False) and renderer.backend=='dit-v2'
-                        and getattr(self.gateway.transport, 'trial', '') in ('headstart','combo','stable','b3')):
-                    self.p.asr.advance_idle=True
-                player=XiaolinPlayer if (kiosk.PEIZONG or AVATARS==('xiaolin',)) and self.gateway.settings.value['lipsync_backend']=='wav2lip' else HumanPlayer
-                self.player=player(self.p);self.pc=rtc_manager.RTCPeerConnection()
-                if kiosk.PEIZONG and getattr(self,'performance',None):
-                    self.player.trace_sender=getattr(self,'acceptance',False)
-                    self.player.media_probe=self.performance.start(validation=self.player.trace_sender)
+                self.media=LiveMedia.open(
+                    renderer,opt,callback,aid,
+                    optimized=(kiosk.PEIZONG or AVATARS==('xiaolin',))
+                              and self.gateway.settings.value['lipsync_backend']=='wav2lip',
+                    advance_idle=(getattr(self,'acceptance',False) and renderer.backend=='dit-v2'
+                                  and getattr(self.gateway.transport,'trial','') in ('headstart','combo','stable','b3')),
+                    monitor=getattr(self,'performance',None) if kiosk.PEIZONG else None,
+                    validation=getattr(self,'acceptance',False))
+                self.pc=rtc_manager.RTCPeerConnection()
                 data,_=prepare_local_offer(data)
-                await self.lifetime.negotiate(negotiate_media(self.pc,self.player,data['sdp'],self.video_preparation,policy=getattr(self.gateway,'transport',None)))
+                await self.lifetime.negotiate(negotiate_media(self.pc,self.media.tracks,data['sdp'],self.video_preparation,policy=getattr(self.gateway,'transport',None)))
                 if self.closed or self.gateway.owner is not self:
                     raise web.HTTPConflict(text="Session expired")
                 self.video_codec=selected_video_codec(self.pc.localDescription.sdp)
@@ -577,7 +523,7 @@ class Session(VoiceInteraction):
                 job['turn']['mid_gesture_done']=True
                 mid_g='explain-emphasize' if (job['turn'].get('avatar_id')=='peizong' and job['turn'].get('gesture')!='explain-emphasize') else 'explain-open-palms'
                 try:
-                    self.p.request_motion(mid_g)
+                    self.media.request_motion(mid_g)
                     await self.emit('gesture',gesture=mid_g)
                 except Exception:pass
         if event.get('end') and self._owns_playback(job):
@@ -748,16 +694,15 @@ class Session(VoiceInteraction):
             return classify(text)
     def clear_local(self,allow_idle=False):
         idle_only=(allow_idle and self.timing_mode=='fast' and AVATARS==('xiaolin',)
-                   and self.p and not self.response and not self.playback_active and not self.turn
-                   and not getattr(self.p,'motion',None) and not getattr(self.p,'pending_audio',None)
-                   and not self.jobs and hasattr(self.p,'asr') and self.p.asr.queue.empty())
+                   and self.media and not self.response and not self.playback_active and not self.turn
+                   and not self.jobs and self.media.idle())
         self.end_trace("interrupted")
         if self.playback_active:self.last_playback_ended_at=time.monotonic()
         self.playback_active=False;self.user_speaking=False
         self._reset_barge()
         self.stop_cmd_buffer.reset()
         if self.response:self.blocked.add(self.response)
-        if self.p and not idle_only:self.p.flush_talk()
+        if self.media and not idle_only:self.media.cancel()
         if self.turn and not self.turn.get('completed'):self.turn['cancelled']=True
         self.actions.cancel()
         self.response=None
@@ -833,7 +778,7 @@ class Session(VoiceInteraction):
         response_id='welcome_'+uuid.uuid4().hex
         self.response=response_id
         self.idle.clear();self.playback_active=True
-        job=dict(id=response_id,generation=self.p.generation,created_at=time.monotonic(),pending=b'',rate_state=None,
+        job=dict(id=response_id,generation=self.media.generation,created_at=time.monotonic(),pending=b'',rate_state=None,
             started=False,audio_bytes=0,delta_count=0,enqueued_ms=0.0,last_progress_ms=-999.0,text=phrase,turn=turn,calls=[])
         turn_manager.remember_job(self.jobs,job)
         try:
@@ -887,18 +832,18 @@ class Session(VoiceInteraction):
         if not self._can_request_motion() or (time.monotonic()-self._last_nod_at)<10.0:return
         self._last_nod_at=time.monotonic()
         try:
-            self.p.request_motion('acknowledge-nod')
+            self.media.request_motion('acknowledge-nod')
             await self.emit('gesture',gesture='acknowledge-nod')
         except Exception:pass
     def _enqueue_filler_pcm(self,pcm):
-        if not self.p or not pcm:return
+        if not self.media or not pcm:return
         filler_id='filler_'+uuid.uuid4().hex
-        gen=self.p.generation
+        gen=self.media.generation
         step=3200
         for off in range(0,len(pcm),step):
             chunk=pcm[off:off+step]
             wave=np.frombuffer(chunk,dtype='<i2').astype(np.float32)/32768
-            self.p.enqueue_stream(wave,{'id':filler_id,'generation':gen,'action':'idle'},start=(off==0),end=(off+step>=len(pcm)),generation=gen)
+            self.media.enqueue(wave,{'id':filler_id,'generation':gen,'action':'idle'},start=(off==0),end=(off+step>=len(pcm)),generation=gen)
     async def _schedule_thinking_filler(self,turn,delay=1.0):
         # This path doesn't own a playback callback or echo shield.
         if kiosk.ENABLED:return
@@ -1019,7 +964,7 @@ class Session(VoiceInteraction):
         return min(ready,key=lambda phrase:len(cache[aid,phrase]),default=SHORT_WELCOME)
 
     def enqueue(self,job,raw,end=False):
-        if job.get('cancelled') or job['generation']!=self.p.generation:return
+        if job.get('cancelled') or job['generation']!=self.media.generation:return
         wave=np.frombuffer(raw,dtype='<i2').astype(np.float32)/32768
         turn=job['turn'];context=self.actions.context(turn['epoch'])
         enqueued_ms=job.setdefault('enqueued_ms',0.0)
@@ -1028,14 +973,14 @@ class Session(VoiceInteraction):
             'action':turn['gesture'] if not turn.get('motion_enqueued') else 'idle'}
         job['queued_samples']=job.get('queued_samples',0)+len(wave)
         if not job['started']:job['first_enqueue_at']=time.monotonic()
-        self.p.enqueue_stream(wave,metadata,start=not job['started'],end=end,generation=job['generation'])
+        self.media.enqueue(wave,metadata,start=not job['started'],end=end,generation=job['generation'])
         job['enqueued_ms']=enqueued_ms+(len(raw)/32.0)
         if not job['started'] and turn['gesture']!='idle':turn['motion_enqueued']=True
         job['started']=True
     def report_audio_cap(self,job):
         self.dlog.log_event('audio_cap','单轮语音超长已温和截断收尾',level='warn',
             session_id=self.id,turn_id=job['turn']['id'],mode='qwen_realtime',
-            audio_bytes=job['audio_bytes'],queue_frames=self.p.asr.queue.qsize())
+            audio_bytes=job['audio_bytes'],queue_frames=self.voice_queue_depth())
 
     def first_voice_chunk(self,job,raw):
         if ((job['turn'].get('model')=='qwen-audio-3.1-realtime-plus' or
@@ -1241,7 +1186,7 @@ class Session(VoiceInteraction):
                         except Exception:pass
                     self.idle.clear();self.response=cand_id
                     if not self.turn:self.begin_turn(source='voice')
-                    job=dict(id=self.response,item_id=None,generation=self.p.generation,created_at=created_at,
+                    job=dict(id=self.response,item_id=None,generation=self.media.generation,created_at=created_at,
                         pending=b'',rate_state=None,started=False,audio_bytes=0,delta_count=0,enqueued_ms=0.0,last_progress_ms=-999.0,
                         raw_text='',text='',turn=self.turn,calls=[],audio_capped=False)
                     turn_manager.remember_job(self.jobs,job)
@@ -1263,7 +1208,7 @@ class Session(VoiceInteraction):
                             self.background_task(self.continue_tools(job,provider));continue
                         elif rstatus=='completed' and not job['calls'] and (job.get('tool_tag_leaked') or has_leaked_tool_tag(job.get('raw_text',''))) and not job['text'].strip() and job['turn'].get('leak_retries',0)<1:
                             job['turn']['leak_retries']=1
-                            if self.p:self.p.flush_talk()
+                            if self.media:self.media.cancel()
                             self.dlog.log_event('tool_tag_leak_recovered','拦截模型伪工具标签并自动重答',level='warn',
                                 session_id=self.id,turn_id=job['turn']['id'],mode='qwen_realtime',
                                 model=self.gateway.settings.value.get('model',''),raw_text=job.get('raw_text','')[:120])
@@ -1340,14 +1285,14 @@ class Session(VoiceInteraction):
                         cleaned=strip_control_tags(job['raw_text'])
                         if has_leaked_tool_tag(job['raw_text']) and not cleaned.strip():
                             job['tool_tag_leaked']=True;job['pending']=b'';job['audio_bytes']=0
-                            if self.p:self.p.flush_talk()
+                            if self.media:self.media.cancel()
                             continue
                         if cleaned and len(cleaned)>=12 and not job['turn'].get('auto_gesture_done') and job['turn'].get('gesture','idle')=='idle' and self.gateway.settings.enabled('gestures') and self._can_request_motion():
                             auto_g=infer_gesture_from_text(cleaned,avatar_id=job['turn'].get('avatar_id','xiaolin'))
                             if auto_g!='idle':
                                 job['turn']['auto_gesture_done']=True;job['turn']['gesture']=auto_g
                                 try:
-                                    self.p.request_motion(auto_g)
+                                    self.media.request_motion(auto_g)
                                     await self.emit('gesture',gesture=auto_g)
                                 except Exception:pass
                         emit_delta=cleaned[len(job['text']):]
@@ -1360,7 +1305,7 @@ class Session(VoiceInteraction):
                         job['text']=strip_control_tags(raw_tr).strip()
                         if has_leaked_tool_tag(raw_tr) and not job['text']:
                             job['tool_tag_leaked']=True;job['pending']=b'';job['audio_bytes']=0
-                            if self.p:self.p.flush_talk()
+                            if self.media:self.media.cancel()
                             continue
                         if job['turn'] and not job['turn'].get('welcome_only'):
                             self.dlog.update_turn(job['turn']['id'],assistant_text=job['text'])
@@ -1424,7 +1369,7 @@ class Session(VoiceInteraction):
         if self.provider is None:
             await self.emit('provider_stopped',listening=self.wake_listening)
     async def close(self,code=1000):
-        await self.lifetime.close(code,engine.base.clear_queue)
+        await self.lifetime.close(code)
 
 
 class Gateway:
@@ -1684,20 +1629,20 @@ class Gateway:
             self.lifecycle_counts[reason]+=1
             await self.release_session(session)
             return None
-        if session.p:
+        if session.media:
             if kiosk.PEIZONG and (reason:=session.turn_watch.inspect(session,time.monotonic())):
                 self.lifecycle_counts[reason]+=1
                 await session.sleep_voice()
                 message='追问未收到，请重新唤醒再提问。' if reason=='followup_timeout' else '语音连接超时，请重新说“'+session.current_wake_word()+'”。'
                 await session.emit('error',message=message)
                 return previous
-            value=(session.id,session.p.motion or 'idle')
+            value=(session.id,session.media.motion or 'idle')
             if value!=previous:await session.emit('gesture_state',gesture=value[1]);previous=value
             idle_limit=self.settings.value.get('idle_timeout_seconds',TIMEOUT_SECONDS)
             if (session.should_sleep(time.monotonic(),idle_limit)
-                    and not session.p.asr.queue.qsize() and not session.p.motion):
+                    and not session.voice_queue_depth() and not session.media.motion):
                 await session.sleep_voice()
-            elif session.provider and not session.awake and not session.user_speaking and session.idle.is_set() and not session.p.asr.queue.qsize():
+            elif session.provider and not session.awake and not session.user_speaking and session.idle.is_set() and not session.voice_queue_depth():
                 last_active=max(session.last_input_at or 0.0,session.last_playback_ended_at or 0.0,session.created_at)
                 if time.monotonic()-last_active>=150.0:
                     await session.stop_provider()
@@ -1759,9 +1704,9 @@ class Gateway:
             reply_trace_ms=1000,seeduplex_available=seed_available(),
             rtc_connected=bool(session and session.pc and session.pc.connectionState=='connected'),
             mic_bytes=session.mic_bytes if session else 0,
-            render_stats=session.p.stats if session and session.p else {},
-            audio_queue=session.p.asr.queue.qsize() if session and session.p else 0,
-            render_error=session.p.error if session and session.p else None,
+            render_stats=session.media.stats if session and session.media else {},
+            audio_queue=session.voice_queue_depth() if session and session.media else 0,
+            render_error=session.media.error if session and session.media else None,
             rtc_state=session.pc.connectionState if session and session.pc else 'absent',
             ice_state=session.pc.iceConnectionState if session and session.pc else 'absent',
             wake_word=primary_wake_word(self.settings.value.get('wake_word') or avatar_profile(aid)['default_wake_word']),
@@ -1771,7 +1716,7 @@ class Gateway:
             model_connects=session.model_connects if session else 0,
             wake_checks=session.wake_checks if session else 0,
             wake_detections=session.wake_detections if session else 0,
-            active_action=session.p.motion if session and session.p and session.p.motion else 'idle',
+            active_action=session.media.motion if session and session.media and session.media.motion else 'idle',
             persona_name=self.active_persona_name(aid),
             mcp_tool_count=len(self.mcp_catalog),
             fay_core_running=bool(self.fay_core_running),
@@ -1941,8 +1886,8 @@ class Gateway:
                         await owner.sleep_voice()
                     else:
                         await owner.stop_provider()
-                    if owner.p and hasattr(owner.p,'switch_assets') and hasattr(self.assets,'bundle'):
-                        owner.p.switch_assets(self.assets.bundle(aid))
+                    if owner.media:
+                        owner.media.switch_assets(self.assets,aid)
                     await owner.emit('avatar_changed',avatar_id=aid,voice=cur_voice,settings=self.settings.public(),fay=summary,avatars=catalog)
                     await owner.emit('settings_changed',settings=self.settings.public(),fay=summary,avatar_id=aid,voice=cur_voice,avatars=catalog)
                 elif mode_changed or model_changed:

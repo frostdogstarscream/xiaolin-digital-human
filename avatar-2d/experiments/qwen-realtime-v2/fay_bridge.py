@@ -684,7 +684,7 @@ class FayTurnRunner:
         session.idle.clear()
         job = {
             'id': response_id,
-            'generation': session.p.generation,
+            'generation': session.playback_generation if hasattr(type(session), 'playback_generation') else session.p.generation,
             'created_at': time.monotonic(),
             'pending': b'',
             'rate_state': None,
@@ -847,7 +847,7 @@ class FayTurnRunner:
         session.idle.clear()
         job = {
             'id': response_id,
-            'generation': session.p.generation,
+            'generation': session.playback_generation if hasattr(type(session), 'playback_generation') else session.p.generation,
             'created_at': time.monotonic(),
             'pending': b'',
             'rate_state': None,

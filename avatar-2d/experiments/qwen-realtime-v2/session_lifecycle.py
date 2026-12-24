@@ -32,9 +32,9 @@ class MediaWatch:
             if now - self.since >= timeout:
                 return "rtc_" + state + "_timeout"
             return None
-        if getattr(session.p, "error", None):
+        if session.media and session.media.error:
             return "render_failed"
-        frames = getattr(session.p, "stats", {}).get("video_frames")
+        frames = session.media.stats.get("video_frames") if session.media else None
         if isinstance(frames, int):
             if self.frames != frames:
                 self.frames, self.last_video = frames, now
@@ -81,10 +81,10 @@ class SessionLifetime:
         finally:
             self.negotiating = None
 
-    async def close(self, code, clear_queue):
+    async def close(self, code):
         if self.closing is None:
             self.session.closed = True
-            self.closing = asyncio.create_task(self._cleanup(self.session, code, clear_queue))
+            self.closing = asyncio.create_task(self._cleanup(self.session, code))
         await asyncio.shield(self.closing)
 
     def _late_result(self, task):
@@ -162,7 +162,7 @@ class SessionLifetime:
         if reader or provider:
             await asyncio.shield(self._retire(reader, provider))
 
-    async def _cleanup(self, s, code, clear_queue):
+    async def _cleanup(self, s, code):
         if getattr(s, "video_preparation", None):
             s.video_preparation.discard()
         if getattr(s, "performance", None):
@@ -188,7 +188,7 @@ class SessionLifetime:
             _, pending = await asyncio.wait(tasks, timeout=2)
             if pending:
                 self.counts["background_timeouts"] += len(pending)
-        stopped = not s.player or await self._step("player_stop", lambda: self._stop_player(clear_queue), 9)
+        stopped = not s.media or await self._step("player_stop", lambda: self._stop_player(s.media), 9)
         # A browser may submit its offer while still gathering ICE. In aioice
         # 0.12 an unfinished check then waits for more candidates even after
         # its socket closes. End trickle on this *retiring* peer only, so
@@ -201,13 +201,13 @@ class SessionLifetime:
         # Once the sender has stopped and the render thread has exited, no
         # producer can refill the queues or touch the per-session caches.
         if stopped and closed and (not s.pc or getattr(s.pc, "connectionState", None) == "closed"):
-            await self._step("media_release", lambda: self._release_media(s, clear_queue), 1)
+            await self._step("media_release", lambda: self._release_media(s), 1)
         if not s.ws.closed:
             await self._step("socket_close", lambda: s.ws.close(code=code), 3)
         self.counts["closed"] += 1
 
     @staticmethod
-    async def _release_media(s, clear_queue):
+    async def _release_media(s):
         if s.pc:
             pacer = getattr(s.pc, "video_pacer", None)
             if pacer:
@@ -226,28 +226,9 @@ class SessionLifetime:
                 history = getattr(sender, "_RTCRtpSender__rtp_history", None)
                 if isinstance(history, dict):
                     history.clear()
-        if s.player:
-            thread = getattr(s.player, "_HumanPlayer__thread", None)
-            if thread and thread.is_alive():
-                return
-            for track in (s.player.audio, s.player.video):
-                clear_queue(track._queue)
-        if callable(release := getattr(s.p, "release_session_buffers", None)):
-            release()
-        if callable(release_render := getattr(s, "release_render", None)):
-            release_render()
+        if s.media and not s.media.release():
+            s.lifetime.counts["media_release_deferred"] += 1
 
-    async def _stop_player(self, clear_queue):
-        player = self.session.player
-        # LiveTalking exposes no async shutdown API. Keep the pinned adapter
-        # in one place and let its normal track stop run on peer.close().
-        quit_event = getattr(player, "_HumanPlayer__thread_quit", None)
-        if quit_event:
-            quit_event.set()
-        for track in (player.audio, player.video):
-            clear_queue(track._queue)
-        thread = getattr(player, "_HumanPlayer__thread", None)
-        if thread:
-            await asyncio.to_thread(thread.join, 8)
-            if thread.is_alive():
-                self.counts["render_join_timeouts"] += 1
+    async def _stop_player(self, media):
+        if not await media.stop():
+            self.counts["render_join_timeouts"] += 1

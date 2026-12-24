@@ -48,6 +48,46 @@ async def playback_trace():
 
 
 class LegacyTrace(unittest.IsolatedAsyncioTestCase):
+    async def test_adapter_owns_generation_and_buffers(self):
+        from media_session import MediaSession
+        from livetalking_media import LiveMedia
+        presenter = SimpleNamespace(generation=8, enqueue_stream=Mock(),
+                                    release_session_buffers=Mock(), request_motion=Mock(),
+                                    asr=SimpleNamespace(queue=asyncio.Queue()))
+        presenter.flush_talk = lambda: setattr(presenter, 'generation', 9)
+        done = Mock()
+        media = LiveMedia(presenter, done)
+        self.assertIsInstance(media, MediaSession)
+        self.assertTrue(media.idle())
+        self.assertTrue(media.can_request_motion())
+        media.request_motion("nod")
+        presenter.request_motion.assert_called_once_with("nod")
+        presenter.transitions = SimpleNamespace(phase="moving")
+        self.assertFalse(media.can_request_motion())
+        media.cancel()
+        self.assertFalse(media.enqueue([], {}, start=True, end=True, generation=8))
+        self.assertTrue(media.enqueue([], {}, start=True, end=True, generation=9))
+        self.assertTrue(await media.stop())
+        self.assertFalse(media.enqueue([], {}, start=True, end=True, generation=9))
+        presenter.enqueue_stream.assert_called_once()
+        self.assertTrue(media.release())
+        self.assertTrue(media.release())
+        presenter.release_session_buffers.assert_called_once()
+        done.assert_called_once()
+
+    async def test_failure_before_first_consumer_still_releases_lease(self):
+        from livetalking_media import LiveMedia
+        from unittest.mock import patch
+        done = Mock()
+        presenter = SimpleNamespace(release_session_buffers=Mock())
+        renderer = SimpleNamespace(presenter=lambda *_: (presenter, done))
+        with patch('livetalking_media.HumanPlayer', side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                LiveMedia.open(renderer, object(), None, "studio-amber",
+                               optimized=False, advance_idle=False)
+        presenter.release_session_buffers.assert_called_once()
+        done.assert_called_once()
+
     async def test_redacted_order_and_samples(self):
         self.assertEqual(await playback_trace(), [
             ("pcm", 320, "nod", True, False, 1),

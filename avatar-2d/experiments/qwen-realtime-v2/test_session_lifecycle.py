@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import web
 import gateway50 as gw
+import livetalking_media as live
 
 
 def session():
@@ -84,8 +85,8 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         s = session()
         pc = NS(close=AsyncMock(), connectionState="closed")
         with patch.object(gw.rtc_manager, 'RTCPeerConnection', return_value=pc), \
-             patch.object(gw, 'XiaolinPlayer', return_value=None), \
-             patch.object(gw, 'HumanPlayer', return_value=None), \
+             patch.object(live, 'XiaolinPlayer', return_value=None), \
+             patch.object(live, 'HumanPlayer', return_value=None), \
              patch.object(gw, 'negotiate_media', side_effect=ValueError("bad SDP")):
             with self.assertRaises(web.HTTPBadRequest):
                 await s.offer({"type":"offer", "sdp":"v=0"})
@@ -102,8 +103,8 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
             started.set()
             await asyncio.sleep(1)
         with patch.object(gw.rtc_manager, 'RTCPeerConnection', return_value=pc), \
-             patch.object(gw, 'XiaolinPlayer', return_value=None), \
-             patch.object(gw, 'HumanPlayer', return_value=None), \
+             patch.object(live, 'XiaolinPlayer', return_value=None), \
+             patch.object(live, 'HumanPlayer', return_value=None), \
              patch.object(gw, 'negotiate_media', side_effect=negotiate):
             offer = asyncio.create_task(s.offer({"type":"offer", "sdp":"v=0"}))
             await asyncio.wait_for(started.wait(), .4)
@@ -216,7 +217,7 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
             quit_event.wait(3)
         presenter = NS(render=render, opt=NS(avatar_id='peizong'))
         with patch.object(gw.kiosk, 'PEIZONG', True), patch.dict(gw.os.environ, PEIZONG_EARLY_RENDER='1'):
-            player = gw.XiaolinPlayer(presenter)
+            player = live.XiaolinPlayer(presenter)
             try:
                 player.prepare_render()
                 demand = presenter.media_demand
@@ -243,7 +244,7 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         s.p = NS(render=lambda stop: stop.wait(4), flush_talk=Mock(), opt=NS(avatar_id='peizong'),
                  release_session_buffers=Mock())
         with patch.object(gw.kiosk, 'PEIZONG', True), patch.dict(gw.os.environ, PEIZONG_EARLY_RENDER='1'):
-            s.player = gw.XiaolinPlayer(s.p)
+            s.player = live.XiaolinPlayer(s.p)
             s.player.prepare_render()
             worker = s.player._HumanPlayer__thread
             await asyncio.wait_for(s.close(), 1.5)
@@ -257,7 +258,7 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         for enabled, flag, avatar in [(False,'1','peizong'), (True,'0','peizong'), (True,'1','xiaolin')]:
             with patch.object(gw.kiosk, 'PEIZONG', enabled), patch.dict(gw.os.environ, PEIZONG_EARLY_RENDER=flag):
                 p = NS(opt=NS(avatar_id=avatar), render=Mock())
-                player = gw.XiaolinPlayer(p)
+                player = live.XiaolinPlayer(p)
                 player.prepare_render()
                 self.assertFalse(hasattr(p, 'media_demand'))
                 self.assertIsNone(player._HumanPlayer__thread)
@@ -265,7 +266,7 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_paired_buffers_and_last_track_shutdown(self):
         import threading
         with patch.object(gw.kiosk, 'PEIZONG', True):
-            player = gw.XiaolinPlayer(NS())
+            player = live.XiaolinPlayer(NS())
             for _ in range(4):
                 player.audio._queue.put((None, None))
             player.video._queue.put((None, None))
@@ -290,7 +291,7 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_closed_peer_releases_late_frames_and_retransmits_once(self):
         s = session()
         s.stop_listening = AsyncMock()
-        s.player = gw.XiaolinPlayer(NS())
+        s.player = live.XiaolinPlayer(NS())
         s.p = NS(release_session_buffers=Mock())
         senders = [NS(_RTCRtpSender__rtp_history={8: bytes(1190)}) for _ in range(2)]
         pacer = NS(detach=Mock())
@@ -327,7 +328,7 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_worker_that_has_not_exited_keeps_its_render_buffers(self):
         s = session()
         s.stop_listening = AsyncMock()
-        s.player = gw.XiaolinPlayer(NS())
+        s.player = live.XiaolinPlayer(NS())
         s.p = NS(release_session_buffers=Mock())
         s.player._HumanPlayer__thread = Mock(is_alive=Mock(return_value=True))
         await s.close()

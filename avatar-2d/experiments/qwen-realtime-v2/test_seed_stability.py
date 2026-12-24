@@ -330,7 +330,7 @@ class ProviderBoundaries(unittest.IsolatedAsyncioTestCase):
 class DialogueLiveness(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.s = NS(awake=True, provider=object(), turn=dict(id="a"), jobs={},
-                    p=NS(asr=NS(queue=asyncio.Queue())), response=None, idle=asyncio.Event(),
+                    voice_queue_depth=asyncio.Queue().qsize, response=None, idle=asyncio.Event(),
                     user_speaking=True, last_voice_at=None)
         self.watch = turn_manager.TurnWatch()
 

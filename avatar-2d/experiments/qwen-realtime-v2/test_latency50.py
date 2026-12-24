@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import gateway50 as gw
+import livetalking_media as live
 from capabilities import Settings
 from fay_bridge import FayVoiceBuffer
 from wake_gate import PcmTail, WakeBuffer
@@ -84,7 +85,7 @@ class AudioTests(unittest.TestCase):
         frame=np.zeros((1920,1080,3),np.uint8)
         frame[:960,:,2]=255
         frame.flags.writeable=False
-        gw.XiaolinPlayer.push_video(player,frame)
+        live.XiaolinPlayer.push_video(player,frame)
         video,_=player.video._queue.get_nowait()
         self.assertEqual((video.width,video.height,video.format.name),(1080,1920,'yuv420p'))
         converted=video.to_ndarray(format='bgr24')

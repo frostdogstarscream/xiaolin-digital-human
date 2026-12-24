@@ -61,7 +61,9 @@ def install(root):
         raise RuntimeError('Not a disposable copy')
     s=path.read_text(encoding='utf8')
     presenter = 'self.p,self.release_render=renderer.presenter(opt,callback,aid)'
-    if presenter not in s:
+    if 'self.media=LiveMedia.open(' in s:
+        presenter = 'self.media=LiveMedia.open('
+    elif presenter not in s:
         presenter = 'self.p=self.gateway.engine.Presenter(opt,self.gateway.assets,callback)'
     for old,new in (
         ("    origin=request.headers.get('Origin')",
