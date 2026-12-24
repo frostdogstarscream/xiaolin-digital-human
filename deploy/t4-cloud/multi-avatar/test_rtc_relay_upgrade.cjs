@@ -81,3 +81,32 @@ test('unexpected trial and origin refused before navigation', async () => {
   await exerciseRelay(p,'stay');
   await assert.rejects(p.goto('https://127.0.0.1:6444/'),/Unapproved/);
 });
+
+test('deadline injection only stalls the disposable direct peer on the validation origin',async()=>{
+  const w=harness('deadline');
+  for(const tier of [1,2]){
+    const p=new w.RTCPeerConnection(tier,false);
+    await assert.rejects(p.setLocalDescription(),{name:'OperationError'});
+    p.close();
+  }
+  const tcp=new w.RTCPeerConnection(3,false);
+  await tcp.setLocalDescription();
+  assert.equal(tcp.calls,1);
+  const direct=new w.RTCPeerConnection(1,true);
+  let settled=false;
+  void direct.setLocalDescription().then(()=>settled=true);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(settled,false);
+  assert.equal(direct.calls,0);
+  assert.equal(w.trialEvents.at(-1).stalled,true);
+  direct.close();
+  const relay=new w.RTCPeerConnection(2,true);
+  await relay.setLocalDescription();
+  assert.equal(relay.calls,1);
+  relay.close();
+  const media=new w.RTCPeerConnection(1,false);
+  await media.setLocalDescription();
+  assert.equal(media.calls,1);
+  assert.equal(w.trialEvents.filter(x=>x.stalled).length,1);
+  assert.equal(harness('deadline','https://127.0.0.1:6444').trialEvents,undefined);
+});

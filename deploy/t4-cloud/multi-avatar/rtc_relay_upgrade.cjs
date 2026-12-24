@@ -2,7 +2,7 @@
 // Browser-only fault injection for the isolated validation page. Do not
 // substitute a selected candidate or touch any other peer on the computer.
 async function exerciseRelay(page, scenario) {
-  if (!['stay','recover','rollback','direct'].includes(scenario)) throw Error('Unknown fallback case');
+  if (!['stay','recover','rollback','direct','deadline'].includes(scenario)) throw Error('Unknown fallback case');
   await page.addInitScript(install, scenario);
   const navigate = page.goto.bind(page);
   page.goto = async (url, ...args) => {
@@ -65,6 +65,12 @@ function install(scenario) {
         // only. The UDP relay probe still contacts the real TURN service.
         this.setConfiguration({...policy, iceServers:[]});
         e.noStun = this.getConfiguration().iceServers.length === 0;
+        if (scenario === 'deadline') {
+          // A disposable direct peer only. Both packages receive the same
+          // incomplete signaling step. Media PCs and TURN allocations run normally.
+          e.stalled = true;
+          return new Promise(() => {});
+        }
       }
       this.addEventListener('icecandidate', ({candidate:c}) => {
         if (c?.protocol === 'udp' && c.type === 'srflx') e.reflexiveMs ??= now();

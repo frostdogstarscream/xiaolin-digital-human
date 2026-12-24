@@ -9,7 +9,7 @@ from pathlib import Path
 from rtc_trial_dataset import collect, matches_plan, write_tables
 
 
-def validate_artifacts(source, slots, attempts):
+def validate_artifacts(source, slots, attempts, *, separate_archives=False):
     """A partial result is legitimate. A missing slot or different question script isn't."""
     if not slots or len(slots) != len(attempts) or len({p['slot'] for p in slots}) != len(slots):
         raise ValueError('Need one unique slot for every attempt, including failures')
@@ -19,8 +19,15 @@ def validate_artifacts(source, slots, attempts):
     expected['build'] = (source / 'B.id').read_text(encoding='ascii').strip()
     if any('voice_file' in p or p.get('config')=='b4grace' for p in slots):
         expected['voice_file'] = hashlib.sha256((source/'sealed/rtc_trial_voice.py').read_bytes()).hexdigest()
+    expected_a = expected
+    if separate_archives:
+        expected_a = dict(expected, sha256=hashlib.sha256((source/'A.zip').read_bytes()).hexdigest(),
+                          build=(source/'A.id').read_text(encoding='ascii').strip())
+        if any(p.get('arm') not in ('A','B') for p in slots):
+            raise ValueError('Missing archive assignment')
     for p, w in zip(slots, attempts):
-        if (p['status'] != 'locked' or any(p.get(k) != v for k, v in expected.items())
+        target_archive = expected_a if p.get('arm') == 'A' else expected
+        if (p['status'] != 'locked' or any(p.get(k) != v for k, v in target_archive.items())
                 or w.get('voice_probe') != expected.get('voice_file')
                 or any(w.get(key) != p[target] for key, target in (
                     ('variant', 'config'), ('mode', 'mode'), ('build', 'build'),
@@ -86,9 +93,9 @@ def add_checks(tables, slots, attempts):
     return tables
 
 
-def audit(source, slots, interface):
+def audit(source, slots, interface, *, separate_archives=False):
     attempts = [json.loads(line) for line in (source/'ab.jsonl').read_bytes().splitlines()]
-    validate_artifacts(source, slots, attempts)
+    validate_artifacts(source, slots, attempts, separate_archives=separate_archives)
     return add_checks(collect(source, slots, interface), slots, attempts)
 
 

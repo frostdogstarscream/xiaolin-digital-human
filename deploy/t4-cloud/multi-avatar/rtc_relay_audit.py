@@ -5,6 +5,14 @@ import json
 from pathlib import Path
 
 from rtc_voice_experiment import audit
+from rtc_trial_patch import B416
+
+DEADLINE_CASES = {
+    'blocked': ('b4upgrade', 'relay_tcp', 'tcp'),
+    'bounded': ('b4upgrade', 'relay', 'udp'),
+}
+DEADLINE_SHA = 'de588cff5ef7724527d44b6c3439f5fa44add511c3eb13924aa01db622d56bfd'
+
 
 CASES = {
     'stay': ('b4slice', 'relay_tcp', 'tcp'),
@@ -24,6 +32,10 @@ def ordered(*values):
 
 def inspect_trace(events, case):
     """Accept only the registered path. Unknown details are never exported."""
+    fault = case in DEADLINE_CASES
+    blocked = case == 'blocked'
+    if fault:
+        case = 'stay' if blocked else 'recover'
     if case not in CASES:
         raise ValueError('Unknown test case')
     issues = []
@@ -31,6 +43,9 @@ def inspect_trace(events, case):
     fields = dict(media_attempts=0, direct_probes=0, relay_probes=0, votes=0,
                   first_tcp_ms=None, decision_ms=None, recovery_ms=None, wait_ms=None,
                   spacing_ms=None, max_probe_ms=None, final_route=None)
+    if fault:
+        fields.update(pending_ms=None, timeout_min_ms=None, timeout_max_ms=None)
+
     def finish():
         return {**fields, 'issues': '|'.join(dict.fromkeys(issues))}
 
@@ -41,6 +56,8 @@ def inspect_trace(events, case):
         issues.append('missing_or_invalid')
         return finish()
 
+    if any(e.get('stalled',False) is not (fault and e['probe'] and e['tier']==1) for e in events):
+        issues.append('stall_injection')
     attempts = [e for e in events if not e['probe']]
     expected = dict(stay=[1, 2, 3], recover=[1, 2, 3, 2],
                     rollback=[1, 2, 3, 2, 3], direct=[1, 2, 3, 1])[case]
@@ -95,6 +112,21 @@ def inspect_trace(events, case):
     probes = [e for e in events if e['probe']]
     fields['direct_probes'] = sum(e['tier'] == 1 for e in probes)
     fields['relay_probes'] = sum(e['tier'] == 2 for e in probes)
+    if blocked:
+        # The pre-fix controller cannot start a second check once the
+        # description promise sticks. Record its age without inventing an end.
+        if len(probes)!=1 or probes[0]['tier']!=1:
+            issues.append('unexpected_probe_count')
+            return finish()
+        probe=probes[0]
+        if (not ordered(first,probe['ms'],end) or end-probe['ms'] < 30_000 or
+                probe.get('waiting') is not True or probe.get('noStun') is not True or
+                any(k in probe for k in ('closedMs','injected','selected','readyMs','frameMs',
+                                         'offerMs','reflexiveMs','allocatedMs'))):
+            issues.append('stall_not_observed')
+        else:
+            fields['pending_ms']=end-probe['ms']
+        return finish()
     # The 85 s sample must contain two decisions at least 30 s apart.
     required = [1,1] if case in ('stay','direct') else [1,2,1,2]
     if [e['tier'] for e in probes] != required:
@@ -120,6 +152,11 @@ def inspect_trace(events, case):
         else:
             issues.append('absent_vote')
     times = [e['ms'] for e in probes if e['tier'] == 1]
+    if fault:
+        ages=[e['closedMs']-e['ms'] for e in probes if e['tier']==1]
+        fields.update(timeout_min_ms=min(ages),timeout_max_ms=max(ages))
+        if not 2200 <= min(ages) <= max(ages) <= 3200:
+            issues.append('deadline')
     fields['max_probe_ms'] = max(durations)
     fields['spacing_ms'] = times[1]-times[0]
     # Timestamps below are at setLocalDescription after createOffer, not
@@ -129,18 +166,27 @@ def inspect_trace(events, case):
     return finish()
 
 
-def verify(source, slots):
+def verify(source, slots, *, deadline=False):
     """Pin the injected harness independently of the existing voice scripts."""
-    if any(p.get('case') not in CASES for p in slots):
+    cases = DEADLINE_CASES if deadline else CASES
+    if any(p.get('case') not in cases for p in slots):
         raise ValueError('Unknown route trial')
-    tables = audit(source, slots, 'WLAN')
+    if deadline:
+        for p in slots:
+            if (p['arm'], p['sha256']) != (('A', B416) if p['case']=='blocked' else ('B', DEADLINE_SHA)):
+                raise ValueError('Wrong deadline parent or candidate')
+        tables = audit(source, slots, 'WLAN', separate_archives=True)
+    else:
+        tables = audit(source, slots, 'WLAN')
     digest = hashlib.sha256((source/'sealed/rtc_relay_upgrade.cjs').read_bytes()).hexdigest()
     port = hashlib.sha256((source/'port.cjs').read_bytes()).hexdigest()
     records = [json.loads(x) for x in (source/'ab.jsonl').read_bytes().splitlines()]
     rows = []
     for w, p, run in zip(records, slots, tables['runs'], strict=True):
         case = p['case']
-        if ((w['variant'], w['mode']) != CASES[case][:2] or w.get('case') != case or
+        if deadline and w.get('injection')!='deadline':
+            raise ValueError('Missing common deadline injection')
+        if ((w['variant'], w['mode']) != cases[case][:2] or w.get('case') != case or
                 w.get('relay_probe') != digest or p.get('relay_probe') != digest or
                 w.get('harness') != port or p.get('harness') != port):
             raise ValueError('Unregistered transition or injection script')
