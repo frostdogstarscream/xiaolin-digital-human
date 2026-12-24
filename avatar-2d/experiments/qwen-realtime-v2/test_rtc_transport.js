@@ -23,6 +23,65 @@ test('TCP hints respect measured queueing, idle pairs and route changes',()=>{
   }
 });
 
+function queuedPair(mode='align'){
+  const pc={},tracks=['audio','video'].map(kind=>({track:{kind},jitterBufferTarget:null}));
+  for(const r of tracks)bindReceiver(pc,r,60,true,mode);
+  function sample(extra={},idle=true){
+    const row={route_id:3,rtt_ms:226,window_ms:1000,framesDecoded:50,
+      audio_buffer_ms:507,video_buffer_ms:209,...extra};
+    observeBuffer(pc,row,idle,true);
+    return row;
+  }
+  return {tracks,sample};
+}
+
+test('queued audio trial requires sustained high TCP RTT and two measured streams',()=>{
+  for(const extra of [{route_id:1},{route_id:2},{rtt_ms:179},{audio_buffer_ms:319},
+    {audio_buffer_ms:340,video_buffer_ms:241},{video_buffer_ms:261},{audio_buffer_ms:Infinity},
+    {audio_buffer_ms:undefined},{video_buffer_ms:-1},{video_buffer_ms:NaN}]){
+    const {sample}=queuedPair();
+    sample(extra);
+    assert.equal(sample(extra).playout_eligible,0);
+    assert.notEqual(sample(extra).playout_target_ms,240);
+  }
+  for(const mode of ['','hold','fixed']){
+    const {sample}=queuedPair(mode);
+    sample();
+    assert.equal(sample().playout_align,undefined);
+    assert.notEqual(sample().playout_target_ms,240);
+  }
+});
+
+test('paired hint uses idle only and releases on a route change or sustained relief',()=>{
+  const {sample,tracks}=queuedPair();
+  assert.equal(sample().playout_target_ms,60);
+  assert.equal(sample({window_ms:3000}).playout_target_ms,undefined);
+  assert.equal(sample().playout_eligible,0);
+  assert.equal(sample({},false).playout_target_ms,60);
+  assert.equal(sample().playout_target_ms,240);
+  assert.deepEqual(tracks.map(t=>t.jitterBufferTarget),[240,240]);
+  assert.equal(sample({route_id:2},false).playout_target_ms,240);
+  assert.equal(sample({route_id:2}).playout_target_ms,60);
+  assert.equal(sample().playout_eligible,0);
+  assert.equal(sample().playout_target_ms,240);
+  const relief={audio_buffer_ms:100,rtt_ms:40};
+  assert.equal(sample(relief).playout_target_ms,240);
+  assert.equal(sample(relief).playout_target_ms,60);
+  assert.deepEqual(tracks.map(t=>t.jitterBufferTarget),[60,60]);
+});
+
+test('failed paired hint rolls back, external receiver override wins',()=>{
+  for(const manual of [false,true]){
+    const {sample,tracks}=queuedPair();
+    sample();
+    if(manual)tracks[0].jitterBufferTarget=80;
+    else Object.defineProperty(tracks[1],'jitterBufferTarget',{get(){return 60},set(v){if(v===240)throw Error('refused')}});
+    assert.equal(sample().playout_target_ms,undefined);
+    assert.equal(sample().playout_align,undefined);
+    assert.deepEqual(tracks.map(t=>t.jitterBufferTarget),[manual?80:60,60]);
+  }
+});
+
 test('sustained jitter raises both targets only at idle and restores after six quiet windows',()=>{
   const pc={}, tracks=['audio','video'].map(kind=>({track:{kind},jitterBufferTarget:null}));
   for(const r of tracks)bindReceiver(pc,r,60,true);

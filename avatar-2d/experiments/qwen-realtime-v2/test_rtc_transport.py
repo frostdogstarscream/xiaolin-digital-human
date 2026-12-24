@@ -22,6 +22,17 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(policy()['tcp_buffer'],'hold')
             env['AVATAR_RTC_BUFFER']='fixed'
             self.assertEqual(policy()['tcp_buffer'],'fixed')
+            env['AVATAR_RTC_BUFFER']='align'
+            with self.assertRaises(ValueError):
+                policy()
+            env['AVATAR_RTC_SLICE']='1'
+            self.assertEqual(policy()['tcp_buffer'],'align')
+            for key,value in (('AVATAR_RTC_SMALL','1'),('AVATAR_RTC_TX_TRACE','1'),
+                              ('AVATAR_RTC_YIELD','1'),('AVATAR_RTC_RELAY_START','5m')):
+                env[key]=value
+                with self.assertRaises(ValueError):
+                    policy()
+                del env[key]
             env['AVATAR_RTC_BUFFER']='invalid'
             with self.assertRaises(ValueError):
                 policy()

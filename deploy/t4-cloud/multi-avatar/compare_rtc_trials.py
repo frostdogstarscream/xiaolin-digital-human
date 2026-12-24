@@ -43,7 +43,7 @@ def distribution(values, *, signed=False):
 
 SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'early': ('b4slice','b4early'), 'probe': ('b4margin','b4early'),
-            'relay-start': ('b4slice', 'b4start')}
+            'relay-start': ('b4slice', 'b4start'), 'align': ('b4slice','b4align')}
 
 
 def verify_switch(row, switch, enabled):
@@ -51,10 +51,25 @@ def verify_switch(row, switch, enabled):
     if (row.get('config') != SWITCHES[switch][int(enabled)] or row.get('slice_enabled')!='True'
             or row.get('small_enabled')!=str(switch=='small' and enabled)
             or row.get('pause_enabled')!=str(switch=='probe' or switch in ('pause','early') and enabled)
-            or row.get('buffer_policy') or row.get('pause_vad')!='600'
+            or (row.get('buffer_policy') or '')!=('align' if switch=='align' and enabled else '')
+            or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
         raise ValueError('Unverified runtime switch '+row['run'])
-    if switch=='relay-start':
+    if switch=='align':
+        if (row['mode'] not in ('calibrated','relay_tcp') or row.get('relay_start')
+                or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'):
+            raise ValueError('Mixed buffer trial '+row['run'])
+        if enabled:
+            samples=int(row.get('align_samples') or -1)
+            eligible=int(row.get('align_eligible') or -1)
+            active=int(row.get('align_active') or -1)
+            if (not 0<=eligible<=samples or not 0<=active<=samples or samples<=0
+                    or row['mode']=='calibrated' and not (active and eligible)
+                    or active and not eligible):
+                raise ValueError('Missing paired buffer evidence '+row['run'])
+        elif (row.get('align_samples') or row.get('align_eligible') or row.get('align_active')!='0'):
+            raise ValueError('Unexpected paired buffer on control '+row['run'])
+    elif switch=='relay-start':
         if (row['mode'] not in ('calibrated','relay_tcp') or row.get('initial_frames')!='50'
                 or int(row.get('initial_bytes') or 0)<=0 or row.get('margin_enabled')!='False'
                 or (row.get('relay_start') or '')!=('5m' if enabled else '')):

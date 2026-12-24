@@ -36,8 +36,11 @@ def matches_plan(attempt, slot):
         return False
     trace = attempt['variant'] in ('b4trace', 'b4both', 'b4diag')
     guard = attempt['variant'] in ('b4yield', 'b4both')
-    slice_tcp = attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early')
-    tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed'}.get(attempt['variant'],'')
+    slice_tcp = attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
+    tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed','b4align':'align'}.get(attempt['variant'],'')
+    if tcp_buffer=='align' or slot.get('tcp_buffer')=='align':
+        if slot.get('tcp_buffer')!=tcp_buffer:
+            return False
     observed = attempt.get('result',{}).get('transport',{}) or {}
     if slot.get('config') and slot['config']!=attempt['variant']:
         return False
@@ -193,6 +196,8 @@ def fields_for(attempt,slot,partial,media,interface):
         history=result.get('history'),pacing=transport.get('pacing'),playout=transport.get('playout_ms'),
         tx_trace=int(bool(transport.get('trace_sends'))) if result else None,
         sliced=total('tcp_sliced_frames'),buffer_policy=transport.get('tcp_buffer'),held=total('playout_held'),
+        align_samples=total('playout_align'),align_eligible=total('playout_eligible'),
+        align_active=sum(w.get('playout_target_ms')==240 for w in media) if media else None,
         small_frames=total('tcp_small_frames'),small_spread=total('tcp_small_spread'),
         slice_enabled=transport.get('slice_tcp'),small_enabled=transport.get('small_tcp',False) if transport else None,
         pause_enabled=stats.get('pause_switch'),margin_enabled=stats.get('margin_switch'),

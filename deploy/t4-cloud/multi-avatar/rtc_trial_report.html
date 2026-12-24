@@ -86,7 +86,8 @@ if(records.some(r=>r.row.wake_status)){
  for(const [k,t] of Object.entries({tcp_sliced_frames:'TCP 分批帧数',tcp_small_frames:'TCP 小帧候选数',
      tcp_small_spread:'TCP 小帧实际分批数',feedback_gap_ms:'距上次反馈 ms',
      initial_video_bytes:'前 50 帧累计 RTP 字节',relay_start_frames:'起步目标累计帧数',relay_target_bps:'编码目标 bps',
-     playout_target_ms:'成对缓冲目标 ms',playout_held:'暂停升档'}))
+     playout_target_ms:'成对缓冲目标 ms',playout_held:'暂停升档',
+     playout_align:'成对缓冲实验',playout_eligible:'符合升档条件'}))
    if(records.some(r=>r.media.some(w=>w[k]!=null)))fields[k]=t;
 }
 const fmt=x=>x==null||x===''?'—':x;
@@ -104,7 +105,7 @@ const flags={reconnected_via_tcp:'重连仍走 TCP 中继',injection_close_probe
  truncated_input:'问句识别不完整',split_input:'单次提问被拆成多轮',route_review:'线路未确认',missing_turn:'有效问答数不足',
  config_mismatch:'实际参数与计划不符',release_check:'会话释放检查未通过',
  internal_error:'模型返回 InternalError',guard_stop:'保护检查中止试验',script_exit:'脚本异常退出',
- timing_gaps:'部分轮次缺少计时',trace_review:'需要核对试验记录',
+ timing_gaps:'部分轮次缺少计时',trace_review:'需要核对试验记录',connection_lost:'连接中断，缺少原场终态',
  first_input_split:'首问被拆成两轮',interrupt_wait_timeout:'打断后等待超时',short_followup:'追问偏短',
  joint_play_timeout:'连续提问未收到播放通知',wake_after_190s_timeout:'190 秒后唤醒超时',incomplete:'脚本中途退出'};
 function renderEvents(rec){

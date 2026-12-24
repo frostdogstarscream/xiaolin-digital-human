@@ -37,8 +37,11 @@ class TransportPolicy:
                 raise ValueError('Unknown media trial')
         smooth = trial in ('smooth','combo','stable','b3')
         buffer = env.get('AVATAR_RTC_BUFFER','') if trial=='b3' else ''
-        if buffer not in ('','1','fixed'):
+        if buffer not in ('','1','fixed','align'):
             raise ValueError('Unknown TCP playout trial')
+        if buffer=='align' and (env.get('AVATAR_RTC_SLICE')!='1' or
+                any(env.get(k)=='1' for k in ('AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
+            raise ValueError('Isolate the TCP queue trial')
         start = env.get('AVATAR_RTC_RELAY_START','') if trial=='b3' else ''
         if start and (start!='5m' or env.get('AVATAR_RTC_SLICE')!='1' or buffer
                       or any(env.get(k)=='1' for k in ('AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):

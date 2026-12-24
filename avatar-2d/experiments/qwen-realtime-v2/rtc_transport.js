@@ -172,7 +172,7 @@ function bindReceiver(pc, receiver, target,adaptive=false,tcpBuffer=''){
   pair[kind]=receiver;
   if(!pair.video || !pair.audio)return;
   pair.active=false;
-  pair.high=pair.quiet=0;
+  pair.high=pair.quiet=pair.relief=pair.slowTcp=0;
   if(setPair(pair,target)){
     pair.target=target;
     pair.active=adaptive===true && target===60;
@@ -196,7 +196,7 @@ function observeBuffer(pc,row,quiet,graded=false){
   const pair=pairs.get(pc);
   if(!pair?.active||!row)return;
   if(row.window_ms<500||row.window_ms>1800||!(row.framesDecoded>0)){
-    pair.high=pair.quiet=0;
+    pair.high=pair.quiet=pair.relief=pair.slowTcp=0;
     return;
   }
   const impaired=row.freezeCount>0 || row.video_lost>0 || row.audio_lost>0 ||
@@ -215,6 +215,27 @@ function observeBuffer(pc,row,quiet,graded=false){
       next=pair.target;
       row.playout_held=1;
     }
+  }
+  if(pair.tcpBuffer==='align'){
+    // Jitter-buffer delays are per-stream averages, not a measured lip sync
+    // offset. Never shift only one track, or add a floor above queued audio.
+    const tcp=row.route_id===3, a=row.audio_buffer_ms, v=row.video_buffer_ms;
+    const measured=Number.isFinite(a)&&Number.isFinite(v)&&a>=0&&v>=0;
+    pair.slowTcp=tcp&&row.rtt_ms>=180&&measured?pair.slowTcp+1:0;
+    const allowed=pair.slowTcp>=2 && a>=320 && v<=260 && a-v>=100;
+    pair.relief=tcp&&measured&&a>=260&&v<a&&row.rtt_ms>=140?0:pair.relief+1;
+    row.playout_align=1;
+    row.playout_eligible=+allowed;
+    if(allowed)next=240;
+    else if(pair.target===240){
+      next=tcp&&pair.relief<2?240:(tcp&&pair.high>=2?120:60);
+    }
+    try{
+      if([pair.audio,pair.video].some(r=>r.jitterBufferTarget!==pair.target)){
+        pair.active=false;
+        return;
+      }
+    }catch{pair.active=false;return;}
   }
   if(quiet && next!==pair.target){
     try{

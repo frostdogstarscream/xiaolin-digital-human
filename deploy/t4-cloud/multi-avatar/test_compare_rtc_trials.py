@@ -68,6 +68,26 @@ class MatchedTrials(unittest.TestCase):
                 compare()
             self.runs[i][k]=saved
 
+    def test_paired_buffer_requires_measured_use_in_the_shaped_link(self):
+        turns=self.switch_rows()
+        for r in self.runs:
+            on=r['arm']=='B'
+            r.update(config='b4align' if on else 'b4slice',small_enabled='False',small_spread='0',
+                     buffer_policy='align' if on else '',margin_enabled='False',
+                     align_samples='27' if on else '',align_eligible='3' if on else '',
+                     align_active='6' if on else '0')
+        def compare():
+            return summarize(self.runs,turns,'A','B',['1'],model='flash',mode='calibrated',switch='align')
+        compare()
+        for arm,key,value in [(0,'align_active','1'),(1,'align_active','0'),(1,'align_eligible','0'),
+                              (1,'align_samples','4'),(1,'buffer_policy','fixed'),(2,'relay_start','5m')]:
+            row=self.runs[arm]
+            prev=row.get(key,'')
+            row[key]=value
+            with self.assertRaises(ValueError):
+                compare()
+            row[key]=prev
+
     def test_pause_switch_requires_ordinary_and_both_controls(self):
         self.switch_rows()
         for r in self.runs:
