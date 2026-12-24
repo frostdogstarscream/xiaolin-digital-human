@@ -91,12 +91,21 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
         if not summary['seconds']:
             raise ValueError('Missing measurement duration')
         summary['concealed_per_second'] = round(summary['concealed']/summary['seconds'],2)
+        # A completed question can coincide with a stalled picture or missing
+        # audio packets. Keep the individual windows visible alongside medians.
+        summary['media_incidents'] = [
+            dict(run=r['run'],submit_fps=float(r['submit_fps']),freezes=int(r['freezes']),
+                 freeze_ms=int(r['freeze_ms']),video_lost=int(r['video_lost']),
+                 audio_lost=int(r['audio_lost']),dropped=int(r['dropped']))
+            for r in windows if any(int(r[k]) for k in
+                ('freezes','freeze_ms','video_lost','audio_lost','dropped'))]
         results[arm] = summary
     if any(results[reference][field][q] <= 0 for field in ('firstMs','renderMs') for q in ('median','p95')):
         raise ValueError('Non-positive reference duration')
     change = {field:{which:round((results[candidate][field][which]/results[reference][field][which]-1)*100,2)
                      for which in ('median','p95')} for field in ('firstMs','renderMs')}
     return dict(model=model,mode=mode,results=results,percent=change,
+                media_review=bool(results[candidate]['media_incidents']),
                 latency_review=any(x>5 for row in change.values() for x in row.values()))
 
 

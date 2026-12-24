@@ -44,6 +44,23 @@ class MatchedTrials(unittest.TestCase):
         self.assertEqual(s['results']['B']['concealed_per_second'],5)
         self.assertEqual(s['results']['B']['firstMs']['p95'],4100)
 
+    def test_media_incidents_are_visible_even_with_fast_complete_answers(self):
+        self.runs[0].update(video_lost='2')
+        self.runs[1].update(submit_fps='17.7',freezes='22',freeze_ms='20037')
+        self.runs[2].update(audio_lost='1')
+        report=summarize(self.runs,self.turns,'A','B',['1'])
+        self.assertFalse(report['latency_review'])
+        self.assertTrue(report['media_review'])
+        incidents=report['results']['B']['media_incidents']
+        self.assertEqual([row['run'] for row in incidents],['1','2'])
+        self.assertEqual(incidents[0]['submit_fps'],17.7)
+        self.assertEqual(incidents[1]['audio_lost'],1)
+        self.assertEqual(len(report['results']['A']['media_incidents']),1)
+
+    def test_control_incident_does_not_mark_clean_candidate(self):
+        self.runs[0].update(dropped='1')
+        self.assertFalse(summarize(self.runs,self.turns,'A','B',['1'])['media_review'])
+
     def test_incomplete_block_counts_wake_failures_and_keeps_slow_sibling(self):
         self.runs[1]['status']='wake_error'
         self.turns[17]['firstMs']='3900'
