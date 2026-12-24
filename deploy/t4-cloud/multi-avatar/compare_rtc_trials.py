@@ -48,6 +48,7 @@ SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'early': ('b4slice','b4early'), 'probe': ('b4margin','b4early'),
             'grace': ('b4early','b4grace'),
             'pressure': ('b4slice','b4slice'),
+            'receiver': ('b4slice','b4slice'),
             'relay-start': ('b4slice', 'b4start'), 'align': ('b4slice','b4align')}
 
 
@@ -89,6 +90,19 @@ def verify_switch(row, switch, enabled):
             raise ValueError('Missing or inconsistent repair counters '+row['run'])
     elif row.get('repair_meter'):
         raise ValueError('Unexpected repair instrumentation '+row['run'])
+    elif switch=='receiver':
+        period=50 if enabled else 1000
+        n=int(row.get('nic_intervals') or 0)
+        valid=int(row.get('nic_valid') or 0)
+        if (row.get('nic_verdict')!='measured' or row['mode']!='ordinary' or row.get('relay_start')
+                or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'
+                or row.get('nic_period')!=str(period)
+                or not 0.8*period<=float(row.get('nic_median') or 0)<=1.2*period
+                or n*period<10000 or not 0.9*n<=valid<=n
+                or not 0<.9*int(row.get('nic_page_ms') or 0)<=int(row.get('nic_run_ms') or 0)):
+            raise ValueError('Missing receiver timing '+row['run'])
+    elif row.get('nic_verdict'):
+        raise ValueError('Unexpected receiver timing '+row['run'])
     elif switch=='align':
         if (row['mode'] not in ('calibrated','relay_tcp') or row.get('relay_start')
                 or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'):

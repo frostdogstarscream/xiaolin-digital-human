@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from compare_rtc_trials import verify_switch
 
 from rtc_fast_nic import DeviceSampler
 from rtc_receiver_join import browser,export,increments,inspect_gaps
@@ -29,6 +30,19 @@ def frames():
 
 
 class ReceiverTest(unittest.TestCase):
+    def test_period_requires_measurement(self):
+        for enabled,period in [(False,1000),(True,50)]:
+            n=30000//period
+            r=dict(run='example',mode='ordinary',config='b4slice',slice_enabled='True',small_enabled='False',
+                   pause_enabled='False',pause_vad='600',pause_barge='False',pause_kiosk='True',
+                   margin_enabled='False',early_enabled='False',nic_period=str(period),nic_verdict='measured',
+                   nic_median=str(period),nic_intervals=str(n),nic_valid=str(n),nic_page_ms='30010',nic_run_ms='30000')
+            verify_switch(r,'receiver',enabled)
+            for fault in (dict(nic_period='200'),dict(nic_verdict='missing'),dict(nic_valid='0'),
+                          dict(nic_median='90'),dict(nic_page_ms='40000'),dict(nic_median='nan')):
+                with self.assertRaises(ValueError):
+                    verify_switch({**r,**fault},'receiver',enabled)
+
     def test_whole_samples(self):
         for n,meaning in ((0,'no_arrivals'),(1,'low_arrivals'),(30,'traffic_observed')):
             summary,rows,spans=inspect_gaps(frames(),device(during=n),clock(),50)
@@ -95,7 +109,7 @@ class ReceiverTest(unittest.TestCase):
     def test_export_requires_matching_slot_and_interval(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t)
-            (p/'runs.csv').write_text('slot,run,frames\nZ01,foo,2\n')
+            (p/'avatar-engine-rtc-runs.csv').write_text('slot,run,frames\nZ01,foo,2\n')
             (p/'sampler.csv').write_text('slot,period_ms\nZ01,50\n')
             with gzip.open(p/'frames.jsonl.gz','wt') as f:
                 for row in frames():

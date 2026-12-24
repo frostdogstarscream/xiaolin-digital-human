@@ -7,6 +7,7 @@ import argparse
 import bisect
 import csv
 import gzip
+import hashlib
 import json
 import statistics
 from pathlib import Path
@@ -99,7 +100,7 @@ def inspect_gaps(frames,record,timing,interval):
             continue
         event=dict(frame=row['frame'],presentation_ms=t,present_gap_ms=dt,receive_gap_ms=dg,
                    skipped=row['frame']-old['frame']-1,decoder_ms=row.get('decode_ms'),
-                   scheduler_overlap_ms=max((max(0,min(t,y)-max(old['presentation_ms'],x))
+                   scheduler_overlap_ms=max((max(0,min(t,y)-max(old['presentation_ms'],x+50))
                                              for x,y in clock['delays']),default=0),
                    evidence='no_long_receive_interval')
         events.append(event)
@@ -126,16 +127,53 @@ def inspect_gaps(frames,record,timing,interval):
         else:
             event['evidence']='traffic_observed'
     summary=dict(interval_ms=interval,valid=len(spans),samples=len(record['samples']),
+                 measured_ms=sum(s['dt_ms'] for s in spans),page_ms=clock['elapsed']-3,
                  median_interval_ms=statistics.median(s['dt_ms'] for s in spans) if spans else None,
                  scheduler_delays=len(clock['delays']),gaps=len(events),
                  **{k:clock[k] for k in ('drift_ms','decoder','efficient','decode_us')})
     return summary,events,spans
 
 
+def audit_receiver(source,slots):
+    """Validate identity, sampling config, and actual recorded cadence for each trial."""
+    from rtc_voice_experiment import audit
+    tables=audit(source,slots,'WLAN')
+    keys={'receiver_probe':'rtc_receiver_clock.cjs','nic_probe':'rtc_fast_nic.py',
+          'nic_base':'rtc_nic_probe.py'}
+    probes={k:hashlib.sha256((source/'sealed'/name).read_bytes()).hexdigest() for k,name in keys.items()}
+    attempts=map(json.loads,(source/'ab.jsonl').read_bytes().splitlines())
+    for w,p,r in zip(attempts,slots,tables['runs'],strict=True):
+        period=50 if p['arm']=='B' else 1000
+        if (p['arm'] not in ('A','B') or p['config']!='b4slice' or p['mode']!='ordinary'
+                or p['period_ms']!=str(period) or w.get('period_ms')!=period
+                or any(p.get(k)!=v or w.get(k)!=v for k,v in probes.items())):
+            raise ValueError('Receiver config mismatch at '+p['slot'])
+        path=source/(w['key']+'-nic.json')
+        if not path.is_file():
+            r['nic_verdict']='missing'
+            continue
+        record=json.loads(path.read_bytes())
+        if record.get('run')!=r['run']:
+            raise ValueError('Mixed receiver runs')
+        frames=[f for f in tables['frames'] if f['run']==r['run']]
+        if not frames or not record.get('browser') or not record.get('device'):
+            r['nic_verdict']='missing'
+            continue
+        try:
+            s,events,_=inspect_gaps(frames,record['device'],record['browser'],period)
+        except (KeyError,TypeError,ValueError):
+            r['nic_verdict']='unverified'
+            continue
+        r.update(nic_period=period,nic_median=s['median_interval_ms'],nic_valid=s['valid'],
+                 nic_intervals=s['samples']-1,nic_run_ms=s['measured_ms'],nic_page_ms=s['page_ms'],
+                 nic_verdict='measured',nic_events=len(events))
+    return tables
+
+
 def export(source,trial_dir,slot,output):
     """Match one predeclared slot. Emit only counters relative to the receiver."""
     data=json.loads(Path(source).read_bytes())
-    with (trial_dir/'runs.csv').open(encoding='utf8') as f:
+    with (trial_dir/'avatar-engine-rtc-runs.csv').open(encoding='utf8') as f:
         matches=[r for r in csv.DictReader(f) if r['slot']==slot]
     if len(matches)!=1 or data.get('run')!=matches[0]['run']:
         raise ValueError('Unmatched receiver record')
