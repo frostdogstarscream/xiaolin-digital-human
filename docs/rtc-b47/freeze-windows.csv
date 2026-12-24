@@ -1,0 +1,12 @@
+run,slot,arm,mode,category,prior_loss,next_loss,window,time_ms,window_ms,freezeCount,freeze_ms,route_id,send_gap_ms,receive_gap_ms,present_gap_ms,decode_peak_ms,rtt_ms,audio_lost,video_lost,audio_buffer_ms,video_buffer_ms,playout_target_ms,framesDropped,nackCount
+2ee24f8226ce-ordinary,E14,A,ordinary,no_loss_receive_gap,0,0,34,1798139475145,1000,1,188,1,23.4,276,190,1,19,0,0,66,94,60,0,0
+2ee24f8226ce-ordinary,E14,A,ordinary,no_loss_receive_gap,0,0,35,1798139476133,1000,1,260,1,44.1,262,262,2,19,0,0,307,70,60,0,0
+dbe8b968ad62-ordinary,E24,B,ordinary,with_loss,0,0,46,1798140083099,1000,1,208,1,24.4,293,222,2,35,0,2,199,60,90,0,1
+c853a08a04bd-ordinary,E26,A,ordinary,no_loss_receive_gap,1,0,7,1798140195233,1001,1,225,1,22.7,262,228,2,75,0,0,67,34,60,0,0
+a8b1e2bb3a6d-barge,E42,B,barge,no_loss_receive_gap,0,0,56,1798141239691,1000,1,187,1,22.3,247,189,2,21,0,0,108,65,60,0,0
+3663cd54b78f-edge,E44,B,edge,no_loss_receive_gap,0,0,21,1798141401714,1000,1,221,1,23.8,283,235,2,22,0,0,123,51,60,0,0
+e12975ad0f11-idle,E50,B,idle,no_loss_receive_gap,0,0,90,1798142037080,1000,1,186,1,22.5,274,186,2,25,0,0,65,107,90,0,0
+e12975ad0f11-idle,E50,B,idle,no_loss_receive_gap,0,0,91,1798142038080,1000,1,269,1,21.6,269,270,2,25,0,0,190,44,120,0,0
+e12975ad0f11-idle,E50,B,idle,no_loss_receive_gap,0,0,92,1798142039049,1000,1,192,1,21.3,295,203,1,236,0,0,391,56,120,0,0
+e12975ad0f11-idle,E50,B,idle,no_loss_receive_gap,0,0,105,1798142052085,1001,1,204,1,23.0,533,206,2,27,0,0,384,298,120,0,0
+e12975ad0f11-idle,E50,B,idle,no_loss_receive_gap,0,,106,1798142053089,1000,2,515,1,21.3,266,266,2,418,0,0,225,87,120,0,0
