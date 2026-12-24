@@ -196,10 +196,12 @@ class ContinuationGuard(AdaptiveEndpoint):
     """Kiosk 600 ms VAD. Protect a pause without delaying ordinary speech.
 
     At 520 ms release the buffered silence unless ASR found a dangling
-    phrase. The short trial passes 80 ms and restores 40 ms on resumption.
+    phrase or the isolated grace trial is still awaiting a verdict.
+    The short trial passes 80 ms and restores 40 ms on resumption.
     The model still owns turn boundaries. No forced commit or synthetic audio.
     """
-    def __init__(self, lookup=recognize, *, short=False, score=None, margin=False, early=False):
+    def __init__(self, lookup=recognize, *, short=False, score=None, margin=False, early=False,
+                 grace=False):
         super().__init__(lookup)
         self.short=short
         self.score=score
@@ -209,7 +211,10 @@ class ContinuationGuard(AdaptiveEndpoint):
         # Start only the private ASR copy earlier. Keep the 140 ms raw prefix
         # and 520 ms release unchanged. Native VAD still owns the final stop.
         self.early = early is True and self.hold_ms==1360
-        self.probe_timeout = .43 if self.early else .36
+        # Reserve at most three additional 20 ms frames for a pending result.
+        # Never extend an error, a ready normal verdict or a native duplex turn.
+        self.grace = grace is True and self.early
+        self.probe_timeout = .49 if self.grace else .43 if self.early else .36
 
     async def _score(self,pcm):
         start=time.monotonic()
@@ -235,6 +240,11 @@ class ContinuationGuard(AdaptiveEndpoint):
         self.resumed_bytes=0
         self.probes=self.expired=self.late_resumes=self.cancelled=0
         self.probe_peak=self.confirmed_peak=0
+        self.unfinished=self.timed_out=self.failed=self.pending_peak=0
+        self.probe_at=None
+        self.in_grace=False
+        self.grace_entries=self.grace_resumes=self.grace_peak=0
+        self.grace_normal=self.grace_holds=self.grace_other=0
 
     def stopped(self):
         # A delayed server stop can refer to the *previous* clause. Keep
@@ -246,8 +256,15 @@ class ContinuationGuard(AdaptiveEndpoint):
         if self.hold_ms==1360:
             diagnostics=dict(endpoint_probes=self.probes,endpoint_expired=self.expired,
                     endpoint_cancelled=self.cancelled,endpoint_late_resumes=self.late_resumes,
+                    endpoint_unfinished=self.unfinished,endpoint_timed_out=self.timed_out,
+                    endpoint_failed=self.failed,endpoint_pending_peak_ms=self.pending_peak,
                     endpoint_probe_start_ms=80 if self.early else 160,
                     endpoint_probe_peak_ms=self.probe_peak,endpoint_hold_peak_ms=self.confirmed_peak)
+        if self.grace:
+            diagnostics.update(endpoint_grace_entries=self.grace_entries,
+                    endpoint_grace_resumes=self.grace_resumes,endpoint_grace_peak_ms=self.grace_peak,
+                    endpoint_grace_normal=self.grace_normal,endpoint_grace_holds=self.grace_holds,
+                    endpoint_grace_other=self.grace_other,endpoint_grace_pending=int(self.in_grace))
         result=super().stopped()
         result.update(diagnostics)
         if carry:
@@ -269,6 +286,9 @@ class ContinuationGuard(AdaptiveEndpoint):
             self.resumed_bytes=min(len(self.tail),self.resumed_bytes+len(raw))
         if audioop.rms(raw,2)>=200:
             self._cancel_score()
+            if self.in_grace:
+                self.grace_resumes+=1
+                self.in_grace=False
             self.voice+=20
             if self.task:
                 if not self.task.done() and not self.done:
@@ -298,6 +318,7 @@ class ContinuationGuard(AdaptiveEndpoint):
             self.probes+=1
             probe=bytes(self.tail[-32*2400:])
             self.probe_ms=len(probe)//32
+            if self.hold_ms==1360:self.probe_at=time.monotonic()
             self.task=asyncio.create_task(self._probe(probe))
             if self.score:
                 self.score_task=asyncio.create_task(self._score(bytes(self.tail)))
@@ -314,12 +335,29 @@ class ContinuationGuard(AdaptiveEndpoint):
                 self.decision=dict(endpoint_path=verdict,endpoint_asr_ms=cost,endpoint_input_ms=self.probe_ms,**stats)
         if self.pause<520 and not self.decision:return b''
         if not self.decision:
+            if self.grace and self.pause<580 and not self.task.done():
+                if not self.in_grace:
+                    self.grace_entries+=1
+                    self.in_grace=True
+                self.grace_peak=max(self.grace_peak,self.pause+20-520)
+                return b''
             verdict,cost='fallback',None
             if self.task.done() and not self.task.cancelled():
                 verdict,cost=self.task.result()
             else:
                 self.task.cancel()
             if cost is None or verdict=='timeout':self.expired+=1
+            if self.hold_ms==1360:
+                if cost is None:
+                    self.unfinished+=1
+                    self.pending_peak=max(self.pending_peak,round(1000*(time.monotonic()-self.probe_at)))
+                elif verdict=='timeout':self.timed_out+=1
+                elif verdict=='fallback':self.failed+=1
+            if self.in_grace:
+                self.in_grace=False
+                if verdict=='hold':self.grace_holds+=1
+                elif verdict=='normal':self.grace_normal+=1
+                else:self.grace_other+=1
             if cost is not None:
                 self.probe_peak=max(self.probe_peak,cost)
                 if verdict=='hold':self.confirmed_peak=max(self.confirmed_peak,cost)

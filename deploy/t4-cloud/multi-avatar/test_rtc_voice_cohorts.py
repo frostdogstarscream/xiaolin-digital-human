@@ -35,6 +35,24 @@ class VoiceCohorts(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(self.t,self.plans)
 
+    def test_elapsed_probe_does_not_count_as_a_split_and_outcomes_balance(self):
+        trial=self.t['voice'][0]
+        trial.update(endpoint_expired=2,endpoint_unfinished=1,endpoint_timed_out=1,
+                     endpoint_grace_entries=3,endpoint_grace_holds=1,endpoint_grace_normal=1,
+                     endpoint_grace_pending=0,endpoint_grace_other=1,endpoint_grace_resumes=0,
+                     endpoint_grace_peak_ms=40)
+        row,=summarize(self.t,self.plans)
+        self.assertEqual(row['endpoint_expired'],2)
+        self.assertEqual(row['endpoint_grace_entries'],3)
+        self.assertEqual(row['reasons'],'split_input=1')
+        for key,value in (('endpoint_grace_holds',2),('endpoint_timed_out',0),
+                          ('endpoint_grace_peak_ms',80),('endpoint_grace_pending',False)):
+            old=trial[key]
+            trial[key]=value
+            with self.assertRaises(ValueError):
+                summarize(self.t,self.plans)
+            trial[key]=old
+
     def test_early_probe_is_a_separate_stratum(self):
         self.plans[1]['phase']='diagnostic'
         a,b=summarize(self.t,self.plans)

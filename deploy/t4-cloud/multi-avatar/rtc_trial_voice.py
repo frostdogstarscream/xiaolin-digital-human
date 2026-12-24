@@ -15,6 +15,7 @@ VOICE_COUNTS = frozenset("""
     wake_probe_started wake_probe_empty wake_probe_miss wake_probe_match
     wake_probe_late wake_probe_error wake_probe_retry wake_probe_retry_hit
     pause_protected pause_released pause_deferred pause_joined pause_margin_enabled pause_early_enabled
+    pause_grace_enabled
 """.split())
 VOICE_FIELDS = frozenset("""
     vad_ms loop_lag_ms stop_queue_ms created_arrival_ms created_queue_ms
@@ -25,6 +26,9 @@ VOICE_FIELDS = frozenset("""
     endpoint_resumes endpoint_silence_ms first_chunk_ms tool_args_at_ms
     endpoint_probes endpoint_expired endpoint_cancelled endpoint_late_resumes
     endpoint_probe_start_ms endpoint_probe_peak_ms endpoint_hold_peak_ms
+    endpoint_grace_entries endpoint_grace_resumes endpoint_grace_peak_ms
+    endpoint_grace_normal endpoint_grace_holds endpoint_grace_other endpoint_grace_pending
+    endpoint_unfinished endpoint_timed_out endpoint_failed endpoint_pending_peak_ms
     audio_clock_ms clock_delta_ms stop_to_pcm_ms resume_at_ms
     input_wait_ms lookahead_ms infer_batch_ms compose_push_ms rtc_queue_ms
 """.split())

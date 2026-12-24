@@ -11,7 +11,8 @@ PATCHES = {"small": ("rtc_transport.py",), "margin": ("adaptive_endpoint.py", "g
            "relay-start": ("rtc_transport.py", "video_policy.py"),
            "repair": ("rtc_transport.py", "video_policy.py"),
            "align": ("rtc_transport.py", "rtc_transport.js", "performance_monitor.py", "video_policy.py"),
-           "early": ("adaptive_endpoint.py", "gateway50.py")}
+           "early": ("adaptive_endpoint.py", "gateway50.py"),
+           "grace": ("adaptive_endpoint.py", "gateway50.py")}
 
 
 def package(base, target, variant):

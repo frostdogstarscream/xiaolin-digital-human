@@ -109,6 +109,18 @@ class VoiceSummary(unittest.TestCase):
         self.assertFalse(matches_plan(c, dict(early, pause_early="0")))
         self.assertFalse(matches_plan(dict(c,stats=dict(c["stats"], early_switch=False)),early))
         self.assertFalse(matches_plan(dict(b,stats=dict(c["stats"], early_switch=False)),guarded))
+        grace = dict(early, config="b4grace", pause_grace="1")
+        probe = dict(c, variant="b4grace", stats=dict(c["stats"], grace_switch=True))
+        self.assertFalse(matches_plan(probe, grace))
+        probe["stats"]["voice"] = dict(lifecycle=dict(pause_margin_enabled=1,pause_early_enabled=1,
+                                                       pause_grace_enabled=1))
+        self.assertTrue(matches_plan(probe, grace))
+        self.assertFalse(matches_plan(probe, dict(grace,pause_grace="0")))
+        self.assertFalse(matches_plan(dict(probe,stats=dict(probe["stats"],grace_switch=False)), grace))
+        control = dict(c,stats=dict(c["stats"],grace_switch=False))
+        self.assertTrue(matches_plan(control, dict(early,pause_grace="0")))
+        self.assertFalse(matches_plan(control, early))
+        self.assertFalse(matches_plan(c,dict(early,pause_grace="0")))
 
 
 if __name__ == "__main__":

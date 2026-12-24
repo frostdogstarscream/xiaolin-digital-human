@@ -10,6 +10,92 @@ SILENCE = bytes(640)
 
 class EarlyProbe(unittest.IsolatedAsyncioTestCase):
     @staticmethod
+    def pending():
+        gate=asyncio.get_running_loop().create_future()
+        async def wait(_):
+            return await gate
+        return ContinuationGuard(wait,margin=True,early=True,grace=True),gate
+
+    def test_grace_requires_margin_early_and_standard_turn(self):
+        for opts in ({},dict(early=True),dict(margin=True),dict(margin=True,early=True,short=True),
+                     dict(margin=True,early=True,score=object())):
+            g=ContinuationGuard(grace=True,**opts)
+            self.assertFalse(g.grace)
+            self.assertNotIn('endpoint_grace_entries',g.stopped())
+        self.assertEqual(ContinuationGuard(margin=True,early=True,grace=True).probe_timeout,.49)
+
+    async def test_grace_does_not_delay_a_ready_reply_or_error(self):
+        for verdict in ('normal','fallback','timeout'):
+            g,gate=self.pending()
+            self.feed(g,SPEECH)
+            prefix=self.feed(g,SILENCE*25)
+            gate.set_result(verdict)
+            await g.task
+            self.assertEqual(prefix+self.feed(g,SILENCE),SILENCE*26)
+            row=g.stopped()
+            self.assertEqual(row['endpoint_release_ms'],520)
+            self.assertEqual(row['endpoint_grace_entries'],0)
+            self.assertEqual(row['endpoint_failed'],int(verdict=='fallback'))
+            self.assertEqual(row['endpoint_timed_out'],int(verdict=='timeout'))
+            self.assertEqual(row['endpoint_unfinished'],0)
+
+    async def test_pending_at_520_ms_falls_back_before_native_boundary(self):
+        g,gate=self.pending()
+        self.feed(g,SPEECH)
+        prefix=self.feed(g,SILENCE*28)
+        self.assertEqual(prefix,SILENCE*7)
+        task=g.task
+        await asyncio.sleep(0)
+        self.assertEqual(prefix+self.feed(g,SILENCE),SILENCE*29)
+        await asyncio.gather(task,return_exceptions=True)
+        row=g.stopped()
+        self.assertEqual(row['endpoint_release_ms'],580)
+        self.assertEqual(row['endpoint_expired'],1)
+        self.assertEqual(row['endpoint_grace_other'],1)
+        self.assertEqual(row['endpoint_grace_peak_ms'],60)
+        self.assertEqual(row['endpoint_unfinished'],1)
+        self.assertEqual(row['endpoint_timed_out'],0)
+        self.assertGreaterEqual(row['endpoint_pending_peak_ms'],0)
+        self.assertEqual(g.stopped()['endpoint_grace_entries'],0)
+
+    async def test_late_positive_or_normal_consumed_at_next_frame(self):
+        for verdict in ('normal','hold'):
+            g,gate=self.pending()
+            self.feed(g,SPEECH)
+            prefix=self.feed(g,SILENCE*26)
+            gate.set_result(verdict)
+            await g.task
+            output=self.feed(g,SILENCE)
+            if verdict=='hold':
+                self.assertEqual(output+self.feed(g,SILENCE*33),b'')
+                self.assertEqual(self.feed(g,SPEECH),SILENCE*4+SPEECH)
+            else:
+                self.assertEqual(prefix+output,SILENCE*27)
+            row=g.stopped()
+            self.assertEqual(row['endpoint_grace_holds'],int(verdict=='hold'))
+            self.assertEqual(row['endpoint_grace_normal'],int(verdict=='normal'))
+            self.assertEqual(row['endpoint_grace_peak_ms'],20)
+            self.assertEqual(row['endpoint_grace_pending'],0)
+            self.assertEqual(row['endpoint_late_resumes'],0)
+
+    async def test_resume_or_stop_during_grace_does_not_leak_late_results(self):
+        for resume in (True,False):
+            g,gate=self.pending()
+            self.feed(g,SPEECH)
+            self.feed(g,SILENCE*27)
+            task=g.task
+            if resume:
+                self.assertEqual(self.feed(g,SPEECH,80),SILENCE*4+SPEECH)
+            row=g.stopped()
+            self.assertEqual(row['endpoint_grace_resumes'],int(resume))
+            self.assertEqual(row['endpoint_grace_pending'],int(not resume))
+            if not gate.done():
+                gate.set_result('hold')
+            await asyncio.gather(task,return_exceptions=True)
+            self.assertFalse(g.holds or g.held or g.task or g.in_grace)
+            self.assertEqual(g.stopped()['endpoint_grace_entries'],0)
+
+    @staticmethod
     def feed(guard, pcm, width=20):
         step=width*32
         return b''.join(guard.feed(pcm[i:i+step],True) for i in range(0,len(pcm),step))

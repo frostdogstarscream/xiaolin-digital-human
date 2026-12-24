@@ -135,6 +135,17 @@ class MatchedTrials(unittest.TestCase):
         self.runs[1]['early_enabled']='False'
         with self.assertRaises(ValueError):
             early()
+        bounded = [dict(row, config='b4grace' if row['arm']=='B' else 'b4early',
+                        margin_enabled='True', early_enabled='True', pause_enabled='True',
+                        grace_enabled=str(row['arm']=='B')) for row in self.runs]
+        def check_grace():
+            return summarize(bounded,self.turns,'A','B',['1'],model='flash',switch='grace')
+        self.assertEqual(check_grace()['results']['B']['n'],12)
+        for i,k in ((0,'early_enabled'),(1,'grace_enabled'),(2,'margin_enabled'),(3,'grace_enabled')):
+            value = bounded[i].pop(k)
+            with self.assertRaises(ValueError):
+                check_grace()
+            bounded[i][k] = value
         for r in self.runs:
             r.pop('early_enabled')
             if r['arm']=='B':

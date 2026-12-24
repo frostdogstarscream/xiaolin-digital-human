@@ -44,6 +44,7 @@ def distribution(values, *, signed=False):
 SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'repair': ('b4observe', 'b4rtt'),
             'early': ('b4slice','b4early'), 'probe': ('b4margin','b4early'),
+            'grace': ('b4early','b4grace'),
             'relay-start': ('b4slice', 'b4start'), 'align': ('b4slice','b4align')}
 
 
@@ -51,7 +52,8 @@ def verify_switch(row, switch, enabled):
     """A same-binary experiment needs evidence of the setting on each peer."""
     if (row.get('config') != SWITCHES[switch][int(enabled)] or row.get('slice_enabled')!='True'
             or row.get('small_enabled')!=str(switch=='small' and enabled)
-            or row.get('pause_enabled')!=str(switch=='probe' or switch in ('pause','early') and enabled)
+            or row.get('pause_enabled')!=str(switch in ('probe','grace') or switch in ('pause','early') and enabled)
+            or (switch!='grace' and row.get('grace_enabled')=='True')
             or (row.get('buffer_policy') or '')!=('align' if switch=='align' and enabled else '')
             or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
@@ -99,6 +101,10 @@ def verify_switch(row, switch, enabled):
                 raise ValueError('No matching encoder startup evidence '+row['run'])
         elif row.get('start_frames') or row.get('start_exit'):
             raise ValueError('Unexpected hint on control '+row['run'])
+    elif switch=='grace':
+        if (row['mode']!='ordinary' or row.get('margin_enabled')!='True'
+                or row.get('early_enabled')!='True' or row.get('grace_enabled')!=str(enabled)):
+            raise ValueError('Missing bounded pause evidence '+row['run'])
     elif switch in ('pause','early','probe'):
         if (row['mode']!='ordinary' or row.get('margin_enabled')!=str(switch=='probe' or enabled)
                 or (switch!='pause' and row.get('early_enabled')!=str(enabled))

@@ -18,6 +18,26 @@ def describe(values):
                 peak=values[-1] if values else None)
 
 
+def validate_deadlines(row):
+    """Older archives do not split deadlines into pending and timed out."""
+    for total, parts in (
+        ('endpoint_expired',('endpoint_unfinished','endpoint_timed_out')),
+        ('endpoint_grace_entries',('endpoint_grace_resumes','endpoint_grace_normal',
+                                  'endpoint_grace_holds','endpoint_grace_other','endpoint_grace_pending')),
+    ):
+        if not any(k in row for k in parts) and not (
+                total=='endpoint_grace_entries' and total in row):
+            continue
+        if (any(type(row.get(k)) is not int or row[k]<0 for k in (total,*parts))
+                or sum(row[k] for k in parts)!=row[total]):
+            raise ValueError('Inconsistent pause diagnostics')
+    if 'endpoint_grace_entries' in row:
+        peak=row.get('endpoint_grace_peak_ms')
+        if (type(peak) is not int or peak not in (0,20,40,60)
+                or bool(peak)!=bool(row['endpoint_grace_entries']) or row['endpoint_grace_pending']>1):
+            raise ValueError('Invalid grace duration')
+
+
 def summarize(tables,plans):
     runs=tables['runs']
     if (len(plans)!=len(runs) or len({r['slot'] for r in runs})!=len(runs)
@@ -46,6 +66,9 @@ def summarize(tables,plans):
                 or r['questions']<int(p['questions'])):
             raise ValueError('Incomplete trial missing a reason')
         groups[p['phase'],r['mode'],r['config']].append(r)
+    extended=any('endpoint_unfinished' in row for row in tables.get('voice',()))
+    for row in tables.get('voice',()):
+        validate_deadlines(row)
     result=[]
     for (phase,mode,config),members in groups.items():
         passed=[r for r in members if not checks[r['run']].get('reason')]
@@ -72,6 +95,13 @@ def summarize(tables,plans):
                                        'pause_probe_timeout','pause_probe_unknown','pause_probe_empty'))):
             for name in names:
                 counts=[r[name] for r in rows if r.get(name) is not None]
+                item[name]=sum(counts) if counts else None
+                item[name+'_observations']=len(counts)
+        if extended:
+            for name in ('endpoint_unfinished','endpoint_timed_out','endpoint_failed',
+                         'endpoint_grace_entries','endpoint_grace_resumes','endpoint_grace_normal',
+                         'endpoint_grace_holds','endpoint_grace_other','endpoint_grace_pending'):
+                counts=[r[name] for r in voice if r.get(name) is not None]
                 item[name]=sum(counts) if counts else None
                 item[name+'_observations']=len(counts)
         result.append(item)

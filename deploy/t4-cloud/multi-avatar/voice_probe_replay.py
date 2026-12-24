@@ -7,12 +7,12 @@ import sys
 from voice_margin_replay import ContinuationGuard, split_clip
 
 
-async def simulate(first, second, gap, offset_ms, width_ms, cost_ms, early):
+async def simulate(first, second, gap, offset_ms, width_ms, cost_ms, early, *, grace=False):
     """Hold if the modeled reply precedes both timeout and the release packet."""
     tick = 0
     finish = None
     pending = None
-    guard = ContinuationGuard(margin=True, early=early)
+    guard = ContinuationGuard(margin=True, early=early, grace=grace)
     async def fake_probe(_):
         nonlocal finish, pending
         finish = tick + min(cost_ms, round(1000*guard.probe_timeout))
@@ -45,21 +45,26 @@ async def simulate(first, second, gap, offset_ms, width_ms, cost_ms, early):
         guard.reset()
 
 
-async def replay(directory):
+async def replay(directory, compare_grace=False):
     samples=[split_clip(directory,name) for name in ('year','team','listen')]
     for ms in (20,40,80,100):
-        for cost in (310,330,350,360,380,400,420,430,450):
-            for early in (False,True):
+        costs = (310,360,380,400,420,430,440,450,460,470,480,490,510) if compare_grace else (
+            310,330,350,360,380,400,420,430,450)
+        for cost in costs:
+            for variant in (False,True):
+                early = compare_grace or variant
+                grace = compare_grace and variant
                 offsets = range(0,ms,4)
-                releases = [await simulate(a,b,1200,off,ms,cost,early)
+                releases = [await simulate(a,b,1200,off,ms,cost,early,grace=grace)
                             for a,b in samples for off in offsets]
                 yield dict(packet_ms=ms,cost_ms=cost,start_ms=80 if early else 160,
+                           **({'grace_ms':60 if grace else 0} if compare_grace else {}),
                            trials=len(releases),early=sum(releases),protected=len(releases)-sum(releases))
 
 
-async def main(directory):
+async def main(directory, compare_grace=False):
     writer=None
-    async for row in replay(directory):
+    async for row in replay(directory,compare_grace):
         if writer is None:
             writer=csv.DictWriter(sys.stdout,fieldnames=list(row),lineterminator="\n")
             writer.writeheader()
@@ -67,4 +72,9 @@ async def main(directory):
 
 
 if __name__=='__main__':
-    asyncio.run(main(Path(sys.argv[1])))
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory",type=Path)
+    parser.add_argument("--grace",action="store_true")
+    args=parser.parse_args()
+    asyncio.run(main(args.directory,args.grace))

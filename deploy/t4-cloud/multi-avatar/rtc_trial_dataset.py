@@ -37,7 +37,8 @@ def matches_plan(attempt, slot):
     trace = attempt['variant'] in ('b4trace', 'b4both', 'b4diag')
     guard = attempt['variant'] in ('b4yield', 'b4both', 'b4rtt')
     meter = attempt['variant'] in ('b4observe', 'b4rtt')
-    slice_tcp = meter or attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
+    grace = attempt['variant']=='b4grace'
+    slice_tcp = meter or grace or attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
     tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed','b4align':'align'}.get(attempt['variant'],'')
     if tcp_buffer=='align' or slot.get('tcp_buffer')=='align':
         if slot.get('tcp_buffer')!=tcp_buffer:
@@ -50,12 +51,17 @@ def matches_plan(attempt, slot):
     if slot.get('config') and slot['config']!=attempt['variant']:
         return False
     flags = {'slice_tcp':slice_tcp, 'small_tcp':attempt['variant']=='b4small',
-             'pause_guard':attempt['variant'] in ('b4pause','b4margin','b4early'),
-             'pause_margin':attempt['variant'] in ('b4margin','b4early'), 'relay_start':attempt['variant']=='b4start',
-             'pause_early':attempt['variant']=='b4early'}
+             'pause_guard':grace or attempt['variant'] in ('b4pause','b4margin','b4early'),
+             'pause_margin':grace or attempt['variant'] in ('b4margin','b4early'), 'relay_start':attempt['variant']=='b4start',
+             'pause_early':grace or attempt['variant']=='b4early'}
     if any(slot.get(k) not in (None, '', 'na', str(int(v))) for k,v in flags.items()):
         return False
     stats = attempt.get('stats') or {}
+    if 'grace_switch' in stats or 'pause_grace' in slot or grace:
+        count = stats.get('voice',{}).get('lifecycle',{}).get('pause_grace_enabled',0)
+        if (slot.get('pause_grace')!=str(int(grace)) or stats.get('grace_switch') is not grace
+                or type(count) is not int or count<0 or bool(count)!=grace):
+            return False
     if 'early_switch' in stats or flags['pause_early']:
         if stats.get('early_switch') is not flags['pause_early']:
             return False
@@ -207,6 +213,7 @@ def fields_for(attempt,slot,partial,media,interface):
         slice_enabled=transport.get('slice_tcp'),small_enabled=transport.get('small_tcp',False) if transport else None,
         pause_enabled=stats.get('pause_switch'),margin_enabled=stats.get('margin_switch'),
         early_enabled=stats.get('early_switch'),
+        **({'grace_enabled':stats['grace_switch']} if 'grace_switch' in stats else {}),
         pause_vad=stats.get('vad'),pause_kiosk=stats.get('kiosk'),pause_barge=stats.get('barge'),
         relay_start=transport.get('relay_start'),initial_frames=peak('initial_video_frames'),
         initial_bytes=peak('initial_video_bytes'),start_frames=peak('relay_start_frames'),
