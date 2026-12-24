@@ -18,6 +18,19 @@ class TrialLinkTests(unittest.TestCase):
         self.assertEqual(sample['flow_ms'],5000)
         self.assertEqual(sample['last_read_ms'],320)
         self.assertEqual(sample['max_read_gap_ms'],300)
+    def test_match_repair_meter_and_guard_independently(self):
+        from rtc_trial_dataset import matches_plan
+        for variant,on in [('b4rtt', True),('b4observe',False)]:
+            slot=dict(build='abc',mode='calibrated',tx_trace='0',yield_repeats=str(int(on)),
+                      config=variant,repair_meter='1')
+            policy=dict(trial='b3',slice_tcp=True,yield_repeats=on,repair_meter=True)
+            attempt=dict(variant=variant,mode='calibrated',build='abc',result=dict(transport=policy))
+            self.assertTrue(matches_plan(attempt,slot))
+            self.assertFalse(matches_plan(attempt,dict(slot,repair_meter='0')))
+            for changes in (dict(yield_repeats=not on),dict(repair_meter=False),dict(slice_tcp=False)):
+                bad = dict(attempt, result=dict(transport={**policy, **changes}))
+                self.assertFalse(matches_plan(bad,slot))
+
     def test_no_hidden_change_of_trial_or_buffer_from_locked_manifest(self):
         from rtc_trial_dataset import matches_plan
         slot=dict(build='abc',mode='calibrated',tx_trace='0',yield_repeats='0',config='b4slice')

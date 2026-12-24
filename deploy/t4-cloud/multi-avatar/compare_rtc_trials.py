@@ -42,6 +42,7 @@ def distribution(values, *, signed=False):
 
 
 SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
+            'repair': ('b4observe', 'b4rtt'),
             'early': ('b4slice','b4early'), 'probe': ('b4margin','b4early'),
             'relay-start': ('b4slice', 'b4start'), 'align': ('b4slice','b4align')}
 
@@ -55,7 +56,24 @@ def verify_switch(row, switch, enabled):
             or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
         raise ValueError('Unverified runtime switch '+row['run'])
-    if switch=='align':
+    if switch=='repair':
+        # A correctly enabled arm might never have had to delay a repeat.
+        # Activation and impact are reported separately, including zero hits.
+        meter, guard, first, repeats, candidates, payload, requests, missed, merged = (
+            int(row.get(k) or -1) for k in ('repair_meter','repair_guard','repair_first','repair_repeats',
+                'repair_candidates','repair_payload','nack_requests','missed','coalesced'))
+        if (row['mode'] not in ('calibrated','relay_tcp') or row.get('relay_start')
+                or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'
+                or not 0<meter<=int(row['windows']) or guard!=meter*int(enabled)
+                or min(first, repeats, candidates, payload, missed, merged)<0
+                or first+repeats+missed!=requests or merged>repeats or candidates>repeats
+                or bool(payload)!=bool(candidates)
+                or (enabled and (int(row.get('rtt_skips') or -1)!=candidates or candidates>merged))
+                or (not enabled and row.get('rtt_skips'))):
+            raise ValueError('Missing or inconsistent repair counters '+row['run'])
+    elif row.get('repair_meter'):
+        raise ValueError('Unexpected repair instrumentation '+row['run'])
+    elif switch=='align':
         if (row['mode'] not in ('calibrated','relay_tcp') or row.get('relay_start')
                 or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'):
             raise ValueError('Mixed buffer trial '+row['run'])

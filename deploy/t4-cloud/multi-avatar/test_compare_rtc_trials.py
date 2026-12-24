@@ -68,6 +68,31 @@ class MatchedTrials(unittest.TestCase):
                 compare()
             self.runs[i][k]=saved
 
+    def test_repair_control_must_account_for_every_request_and_actual_skip(self):
+        turns=self.switch_rows()
+        for r in self.runs:
+            on=r['arm']=='B'
+            r.update(config='b4rtt' if on else 'b4observe',small_enabled='False',small_spread='0',
+                     margin_enabled='False',repair_meter='25',repair_guard='25' if on else '0',
+                     repair_first='34',repair_repeats='11',repair_candidates='6',repair_payload='7080',
+                     nack_requests='46',missed='1',coalesced='7' if on else '1',rtt_skips='6' if on else '')
+        def compare():
+            return summarize(self.runs,turns,'A','B',['1'],model='flash',mode='calibrated',switch='repair')
+        compare()
+        for arm,key,value in [(0,'repair_guard','25'),(0,'rtt_skips','0'),(1,'repair_first',''),
+                              (1,'rtt_skips','5'),(1,'repair_guard','23'),(1,'repair_payload','0'),
+                              (2,'nack_requests','50'),(2,'coalesced','3'),(3,'repair_repeats','12')]:
+            row=self.runs[arm]
+            prev=row[key]
+            row[key]=value
+            with self.assertRaises(ValueError):
+                compare()
+            row[key]=prev
+        for row in self.runs:
+            row.update(repair_first='0',repair_repeats='0',repair_candidates='0',repair_payload='0',
+                       nack_requests='0',missed='0',coalesced='0',rtt_skips='0' if row['arm']=='B' else '')
+        compare()
+
     def test_paired_buffer_requires_measured_use_in_the_shaped_link(self):
         turns=self.switch_rows()
         for r in self.runs:

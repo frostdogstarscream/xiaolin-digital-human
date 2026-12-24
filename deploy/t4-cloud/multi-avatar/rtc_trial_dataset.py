@@ -35,13 +35,18 @@ def matches_plan(attempt, slot):
     if slot['build'] == 'FROZEN_B' or slot['yield_repeats'] == 'manifest':
         return False
     trace = attempt['variant'] in ('b4trace', 'b4both', 'b4diag')
-    guard = attempt['variant'] in ('b4yield', 'b4both')
-    slice_tcp = attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
+    guard = attempt['variant'] in ('b4yield', 'b4both', 'b4rtt')
+    meter = attempt['variant'] in ('b4observe', 'b4rtt')
+    slice_tcp = meter or attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
     tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed','b4align':'align'}.get(attempt['variant'],'')
     if tcp_buffer=='align' or slot.get('tcp_buffer')=='align':
         if slot.get('tcp_buffer')!=tcp_buffer:
             return False
     observed = attempt.get('result',{}).get('transport',{}) or {}
+    if meter and slot.get('repair_meter')!='1' or not meter and slot.get('repair_meter')=='1':
+        return False
+    if attempt.get('result') and observed.get('repair_meter',False) is not meter:
+        return False
     if slot.get('config') and slot['config']!=attempt['variant']:
         return False
     flags = {'slice_tcp':slice_tcp, 'small_tcp':attempt['variant']=='b4small',
@@ -212,6 +217,9 @@ def fields_for(attempt,slot,partial,media,interface):
         burst_peak=peak('max_burst_bytes'),nack_requests=total('nack_requests'),
         missed=total('history_misses'),age_512_1023=total('nack_age_512_1023'),
         coalesced=total('nack_coalesced'),rtt_skips=total('nack_rtt_skips'),rtt_peak=peak('rtt_ms'),
+        **({key: total(key) for key in ('repair_meter','repair_guard','repair_first','repair_repeats',
+                                         'repair_candidates','repair_payload')}
+           if attempt['variant'] in ('b4observe','b4rtt') else {}),
         audio_buf_peak=peak('audio_buffer_ms'),video_buf_peak=peak('video_buffer_ms'),
         windows=len(media),tx_video=total('tx_video_completed'),tx_audio=total('tx_audio_completed'),
         tx_rtx=total('tx_rtx_completed'),window_freeze_ms=total('freeze_ms'),
