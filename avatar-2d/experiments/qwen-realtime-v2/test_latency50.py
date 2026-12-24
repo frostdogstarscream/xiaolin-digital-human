@@ -236,6 +236,38 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.s.collecting_wake)
         self.assertFalse(self.s.wake_pending.data)
 
+    async def test_wake_retries_only_transient_local_recognition_in_trial(self):
+        self.gateway.transport=SimpleNamespace(trial='stable')
+        self.s.acceptance=True
+        for code in (400,401,429,500,502,503,504):
+            error=gw.aiohttp.ClientResponseError(None,(),status=code)
+            self.s._wake_transcript=AsyncMock(side_effect=[error,{'text':'ok'}])
+            if code>=500:
+                self.assertEqual(await self.s.recognize_wake(b'input',20),{'text':'ok'})
+                second=self.s._wake_transcript.await_args_list[1].args
+                self.assertEqual(second[0],b'input')
+                self.assertLess(second[1],20)
+            else:
+                with self.assertRaises(gw.aiohttp.ClientResponseError):
+                    await self.s.recognize_wake(b'input',20)
+                self.assertEqual(self.s._wake_transcript.await_count,1)
+        self.assertEqual(self.s.lifetime.counts['wake_asr_retry_ok'],4)
+
+    async def test_stale_wake_or_short_probe_never_retries(self):
+        self.gateway.transport=SimpleNamespace(trial='stable')
+        self.s.acceptance=True
+        async def retire(*args):
+            self.s.wake_epoch+=1
+            raise gw.aiohttp.ClientConnectionError()
+        self.s._wake_transcript=AsyncMock(side_effect=retire)
+        self.assertEqual(await self.s.recognize_wake(b'old',20),{})
+        with self.assertRaises(gw.aiohttp.ClientConnectionError):
+            await self.s.recognize_wake(b'prefix',.85)
+        self.s.acceptance=False
+        with self.assertRaises(gw.aiohttp.ClientConnectionError):
+            await self.s.recognize_wake(b'base',20)
+        self.assertEqual(self.s._wake_transcript.await_count,3)
+
     async def test_parallel_short_welcome_and_echo_shield(self):
         await self.trigger()
         self.recognized.set_result(True)

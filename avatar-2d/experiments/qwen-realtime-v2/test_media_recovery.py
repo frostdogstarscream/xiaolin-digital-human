@@ -12,6 +12,31 @@ from performance_monitor import PerformanceMonitor, VideoPacer
 
 
 class PacingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_same_packet_repeats_inside_one_frame_are_coalesced(self):
+        for enabled in (False, True):
+            retry, pc = AsyncMock(), Obj()
+            history = {7: Obj(sequence_number=7)}
+            sender = Obj(transport=Obj(_send_rtp=AsyncMock()), _ssrc=44,
+                         _next_encoded_frame=AsyncMock(), _retransmit=retry,
+                         _RTCRtpSender__rtp_history=history)
+            VideoPacer.install(pc, sender, coalesce=enabled)
+            now = [0.]
+            pc.video_pacer.clock = lambda: now[0]
+            await sender._retransmit(7)
+            now[0] = .019
+            await sender._retransmit(7)
+            self.assertEqual(retry.await_count, 1 if enabled else 2)
+            self.assertEqual(pc.video_pacer.snapshot()['nack_coalesced'], int(enabled))
+            now[0] = .021
+            await sender._retransmit(7)
+            history[7] = Obj(sequence_number=7)
+            await sender._retransmit(7)
+            await sender._retransmit(8)
+            self.assertEqual(retry.await_count, 4 if enabled else 5)
+            self.assertEqual(pc.video_pacer.snapshot()['history_misses'], 1)
+            pc.video_pacer.detach(pc)
+            self.assertIs(sender._retransmit, retry)
+
     async def test_bound_per_frame_bypass_audio_rtx_control_and_keep_payloads(self):
         now, sent = [0.], []
         async def sleep(seconds):

@@ -25,9 +25,9 @@ class TransportPolicy:
         trial = ''
         if studio and (root/'.validating').is_file() and not (root/'activated.json').exists():
             trial = env.get('AVATAR_RTC_TRIAL', '')
-            if trial not in ('', 'smooth', 'buffer', 'quick', 'headstart', 'history', 'retry', 'combo'):
+            if trial not in ('', 'smooth', 'buffer', 'quick', 'headstart', 'history', 'retry', 'combo', 'stable'):
                 raise ValueError('Unknown media trial')
-        smooth = trial in ('smooth','combo')
+        smooth = trial in ('smooth','combo','stable')
         return cls(bundle_host=bundle_host, early_render=studio,
                    pacing=smooth or env.get('XIAOLIN_RTP_PACING')=='1',
                    probe=env.get('XIAOLIN_RTP_PROBE')=='1',
@@ -38,7 +38,7 @@ class TransportPolicy:
         # aiortc reads the same ring size for insertion and retransmission.
         # Only a dedicated, isolated trial process can expand this at startup.
         size = configure_history(sender_module, peizong=dedicated)
-        if dedicated and size == 512 and self.trial in ('history', 'combo'):
+        if dedicated and size == 512 and self.trial in ('history', 'combo', 'stable'):
             sender_module.RTP_HISTORY_SIZE = size = 1024
         return size
 
@@ -62,7 +62,8 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     if preparation is not None:
         await preparation.bind(video)
     if policy.pacing or policy.probe or getattr(player,'trace_sender',False):
-        VideoPacer.install(pc, video.sender, enabled=policy.pacing, smooth=policy.smooth)
+        VideoPacer.install(pc, video.sender, enabled=policy.pacing, smooth=policy.smooth,
+                           coalesce=policy.trial=='stable')
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
         player.prepare_render()
@@ -108,7 +109,7 @@ class VideoPacer:
             del pc.video_pacer
 
     @classmethod
-    def install(cls, pc, sender, *, enabled=True, smooth=False):
+    def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -127,8 +128,12 @@ class VideoPacer:
         retransmit = getattr(sender, '_retransmit', None)
         if isinstance(history, dict) and callable(retransmit):
             from aiortc.rtcrtpsender import RTP_HISTORY_SIZE
+            # One slot per history entry. Suppress only immediate repeats for
+            # the very same video packet, never its first RTX or a wrapped seq.
+            recent = {} if coalesce else None
             async def observe_nack(seq):
-                packet = history.get(seq % RTP_HISTORY_SIZE)
+                slot = seq % RTP_HISTORY_SIZE
+                packet = history.get(slot)
                 pacer.requests += 1
                 if not packet or packet.sequence_number != seq:
                     pacer.misses += 1
@@ -136,20 +141,30 @@ class VideoPacer:
                     pacer.late += 1
                 if pacer.last_seq is not None and 512 <= (pacer.last_seq-seq) % 65536 < 1024:
                     pacer.extended += 1
+                if recent is not None and packet and packet.sequence_number == seq:
+                    now = pacer.clock()
+                    previous = recent.get(slot)
+                    if previous and previous[0] is packet and now - previous[1] < .020:
+                        pacer.duplicates += 1
+                        return
+                    result = await retransmit(seq)
+                    recent[slot] = (packet, now)
+                    return result
                 return await retransmit(seq)
             pacer._hook(sender, "_retransmit", observe_nack)
         pacer._hook(transport, "_send_rtp", pacer)
         pc.video_pacer = pacer
 
     def reset_stats(self):
-        self.peak = self.waits = self.frames = 0
+        self.peak = self.waits = self.frames = self.duplicates = 0
         self.requests = self.misses = self.late = self.extended = self.peak_burst = 0
         self.longest = self.oversleep = self.frame_gap = 0.
 
     def snapshot(self):
         row = dict(send_gap_ms=round(self.frame_gap*1000, 1), sent_frames=self.frames,
                    paced_frames=self.frames if self.enabled else 0, max_frame_bytes=self.peak,
-                   nack_requests=self.requests, history_misses=self.misses, nack_age_128_511=self.late,
+                   nack_requests=self.requests, history_misses=self.misses, nack_coalesced=self.duplicates,
+                   nack_age_128_511=self.late,
                    nack_age_512_1023=self.extended, max_burst_bytes=self.peak_burst,
                    pacing_waits=self.waits, max_pacing_ms=round(self.longest*1000, 2),
                    max_pacing_oversleep_ms=round(self.oversleep*1000, 2))

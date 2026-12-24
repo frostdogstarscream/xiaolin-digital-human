@@ -3,6 +3,19 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {frameStats,bindReceiver,routeAttempt,mediaRoute}=require('./rtc_transport.js');
 
+test('isolated media failure tries UDP relay once and preserves TLS fallback',()=>{
+  const config={bundlePolicy:'max-bundle',iceServers:[
+    {urls:'turn:example.test?transport=tcp'},{urls:'turns:example.test?transport=tcp'}]};
+  const first=mediaRoute(config,1,null,false,true);
+  assert.equal(first.iceTransportPolicy,'relay');
+  assert.equal(first.bundlePolicy,undefined);
+  assert.deepEqual(first.iceServers,[{urls:['turn:example.test?transport=udp']}]);
+  assert.deepEqual(mediaRoute(config,2,null,false,true),mediaRoute(config,2,null,false));
+  const tls={iceServers:config.iceServers.slice(1)};
+  assert.deepEqual(mediaRoute(tls,1,null,false,true).iceServers,tls.iceServers);
+  assert.deepEqual(mediaRoute(config,1,'udp',false,true).iceServers,config.iceServers);
+});
+
 test('only the first isolated control reconnect can reselect a direct route',()=>{
   const config={iceServers:[{urls:'turns:example.test'}],bundlePolicy:'max-bundle'};
   for(const [i,flag,control,route,expected] of [

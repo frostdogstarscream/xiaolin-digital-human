@@ -6,15 +6,22 @@ function routeAttempt(attempt,enabled,controlOnly,route){
   // on the first retry only. Never reset the actual reconnect counter.
   return enabled===true && controlOnly && !route && attempt===1 ? 0 : attempt;
 }
-function mediaRoute(config,attempt,route,firefox){
+function mediaRoute(config,attempt,route,firefox,preferUdpRelay=false){
   // Never substitute a plaintext endpoint for TURN over TLS. Keep ordinary routing by default.
-  if(!attempt&&route==='udp'&&Array.isArray(config.iceServers)){
+  // A failed media connection gets one UDP relay attempt. Subsequent
+  // attempts retain the complete original fallback (including TLS-only).
+  const udpFallback=preferUdpRelay===true && attempt===1 && !route;
+  if(((!attempt&&route==='udp')||udpFallback)&&Array.isArray(config.iceServers)){
     const iceServers=config.iceServers.flatMap(server=>{
       const urls=[].concat(server.urls).filter(u=>typeof u==='string'&&/^turn:/i.test(u))
         .map(u=>u.replace('transport=tcp','transport=udp'));
       return urls.length?[{...server,urls:[...new Set(urls)]}]:[];
     });
-    if(iceServers.length)return {...config,iceServers,iceTransportPolicy:'relay'};
+    if(iceServers.length){
+      const policy={...config,iceServers,iceTransportPolicy:'relay'};
+      if(udpFallback && policy.bundlePolicy==='max-bundle')delete policy.bundlePolicy;
+      return policy;
+    }
   }
   const result={...config,iceTransportPolicy:attempt?'relay':'all'};
   // Keep the previous full relay retry if this browser cannot use one transport.

@@ -938,13 +938,13 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
   const attempt=AvatarTransport.routeAttempt(reconnectAttempts,retryConnectedMedia,controlOnlyRetry,route);
   controlOnlyRetry=false;
-  const policy=AvatarTransport.mediaRoute(config,attempt,route,navigator.userAgent.includes('Firefox/'));
+  const policy=AvatarTransport.mediaRoute(config,attempt,route,navigator.userAgent.includes('Firefox/'),preferUdpRelay);
   const pc=demo.pc=new RTCPeerConnection(policy);
   // Let the dedicated gateway open its encoder while the browser gathers ICE.
   if(prepareVideo && demo.avatarId==='peizong')send({type:'prepare_video'});

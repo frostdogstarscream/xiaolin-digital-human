@@ -469,7 +469,7 @@ class Session(VoiceInteraction):
                         opt.r=10
                 self.p,self.release_render=renderer.presenter(opt,callback,aid)
                 if (getattr(self,'acceptance',False) and renderer.backend=='dit-v2'
-                        and getattr(self.gateway.transport, 'trial', '') in ('headstart','combo')):
+                        and getattr(self.gateway.transport, 'trial', '') in ('headstart','combo','stable')):
                     self.p.asr.advance_idle=True
                 player=XiaolinPlayer if (kiosk.PEIZONG or AVATARS==('xiaolin',)) and self.gateway.settings.value['lipsync_backend']=='wav2lip' else HumanPlayer
                 self.player=player(self.p);self.pc=rtc_manager.RTCPeerConnection()
@@ -655,9 +655,11 @@ class Session(VoiceInteraction):
             warm=None
             if self._warm and self._warm[0] is asyncio.current_task():
                 _,link,task=self._warm
-                # A speculative dial must never stall the real request.
+                # Never wait on the speculative handshake.
                 if task.done() and not task.cancelled() and task.exception() is None:
                     warm=link
+                elif self.stability_trial() and not task.done():
+                    task.cancel()
             provider=make_provider(tools,warm)
             try:
                 session=await binding.connect(provider)
@@ -682,6 +684,8 @@ class Session(VoiceInteraction):
                         score=self._smart_turn if mode=='pipecat_v3' else None)
                 provider.endpoint_mode=mode
             self.provider=provider;self._last_instruction_sig=self._instruction_signature(self._instruction_payload('',avatar_id=aid))
+            if self.stability_trial() and getattr(provider,'preconnected',False):
+                self.lifetime.counts['wake_link_reused']+=1
             self.reader=asyncio.create_task(self.receive_provider(provider))
             self.model_connects+=1
             await self.emit('provider_ready',model=self.gateway.settings.value['model'],voice=session.get('voice') or target_voice)
@@ -946,7 +950,35 @@ class Session(VoiceInteraction):
             response.raise_for_status();health=await response.json()
         if health.get('state')!='ready':raise RuntimeError('服务器唤醒识别服务尚未就绪')
 
+    def stability_trial(self):
+        return (getattr(self,'acceptance',False)
+                and getattr(getattr(self.gateway,'transport',None),'trial','')=='stable')
+
     async def recognize_wake(self,pcm,timeout):
+        if timeout < 2 or not self.stability_trial():
+            return await self._wake_transcript(pcm,timeout)
+        epoch,aid,spec=self.wake_epoch,self.current_avatar_id(),self.current_wake_spec()
+        deadline=time.monotonic()+timeout
+        try:
+            return await self._wake_transcript(pcm,timeout)
+        except (aiohttp.ClientResponseError,aiohttp.ClientConnectionError) as error:
+            # Retry only the local, read-only ASR request, never a model turn.
+            if isinstance(error,aiohttp.ClientResponseError) and error.status not in (500,502,503,504):
+                raise
+            if deadline-time.monotonic()<.4:
+                raise
+            await asyncio.sleep(.08)
+            if not self._wake_current(epoch) or self.current_avatar_id()!=aid or self.current_wake_spec()!=spec:
+                return {}
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                raise
+            self.lifetime.counts['wake_asr_retry']+=1
+            result=await self._wake_transcript(pcm,remaining)
+            self.lifetime.counts['wake_asr_retry_ok']+=1
+            return result
+
+    async def _wake_transcript(self,pcm,timeout):
         async with self.gateway.http.post('http://127.0.0.1:8780/transcribe', data=wav_bytes(pcm),
                 headers={'X-Avatar-ASR':'1','Content-Type':'audio/wav'},
                 timeout=aiohttp.ClientTimeout(total=timeout)) as response:
@@ -954,12 +986,14 @@ class Session(VoiceInteraction):
             return await response.json()
 
     def prepare_voice_link(self,avatar_id,check_at):
-        if (os.getenv('XIAOLIN_WAKE_PRECONNECT')=='1' and AVATARS==('xiaolin',)
-                and avatar_id=='xiaolin' and not self.provider and not self._warm
-                and self.gateway.settings.value.get('model')==MODEL and not self.is_fay_mode()
+        model=self.gateway.settings.value.get('model')
+        existing=(os.getenv('XIAOLIN_WAKE_PRECONNECT')=='1' and AVATARS==('xiaolin',)
+                  and avatar_id=='xiaolin' and model==MODEL)
+        trial=self.stability_trial() and model in (MODEL,kiosk.PEIZONG_PLUS)
+        if ((existing or trial) and not self.provider and not self._warm and not self.is_fay_mode()
                 and check_at>=self._next_warm):
             self._next_warm=check_at+10
-            link=QwenConnection(model=MODEL)
+            link=QwenConnection(model=model)
             self._warm=(asyncio.current_task(),link,asyncio.create_task(link.open_link()))
 
     async def release_voice_link(self):
@@ -1004,7 +1038,8 @@ class Session(VoiceInteraction):
             audio_bytes=job['audio_bytes'],queue_frames=self.p.asr.queue.qsize())
 
     def first_voice_chunk(self,job,raw):
-        if (job['turn'].get('model')=='qwen-audio-3.1-realtime-plus' and
+        if ((job['turn'].get('model')=='qwen-audio-3.1-realtime-plus' or
+             (job['turn'].get('model')==MODEL and self.stability_trial())) and
                 job['turn'].get('source')=='voice' and len(raw)>=400*48 and
                 getattr(getattr(getattr(self,'p',None),'asr',None),'advance_idle',False)):
             job['burst_head']=True
@@ -2022,8 +2057,10 @@ class Gateway:
     async def rtc_config(self,request):
         config = dict(iceServers=cloud_runtime.ice_servers() if cloud_runtime else [])
         config['playoutMs'] = self.transport.playout_ms
-        if self.transport.trial in ('retry','combo'):
+        if self.transport.trial in ('retry','combo','stable'):
             config['retryConnectedMedia'] = True
+        if self.transport.trial=='stable':
+            config['preferUdpRelay'] = True
         if config['iceServers'] and self.transport.bundle_host:
             config['bundlePolicy'] = 'max-bundle'
         return web.json_response(config)
