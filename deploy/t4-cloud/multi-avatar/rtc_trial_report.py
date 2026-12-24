@@ -32,6 +32,14 @@ def export(root, dest):
     if (root/'avatar-engine-rtc-relay.csv').is_file():
         for r in table('relay'):
             data[r['run']]['relay'].append(r)
+    if (root/'avatar-engine-rtc-receiver.csv').is_file():
+        attrs='evidence scheduler_overlap_ms rx_packets rx_kbps prior_kbps coverage_ms'.split()
+        for r in table('receiver'):
+            by_stamp=data[r['run']].setdefault('reception',{})
+            stamp=f"{int(r['frame'])}-{int(r['presentation_ms'])}"
+            if stamp in by_stamp:
+                raise ValueError('Duplicate client frame in one session')
+            by_stamp[stamp]={k:r[k] for k in attrs if r.get(k)}
     # Keep browser, server, route and interruption counters independent.
     # A skipped request must never shift a later sound to the previous turn.
     for kind, columns in {

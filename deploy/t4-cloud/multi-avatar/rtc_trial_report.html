@@ -143,7 +143,9 @@ function renderEvents(rec){
  if(check?.reason)$('voicePanel').open=true;
 }
 Object.assign(modes,{long:'长问题',dialogue:'连续交谈',basic:'普通三问'});
-if(records.some(r=>r.row.reader_verified)){
+if(records.some(r=>r.row.nic_verdict)){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.14 直连收帧与呈现停顿';
+}else if(records.some(r=>r.row.reader_verified)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.12 中继读取与背压诊断';
 }else if(records.some(r=>r.row.config==='b4grace')){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.11 未完成语义判断对照';
@@ -196,15 +198,22 @@ function show(i){
    cards.push(['首次 / 重复命中',fmt(r.repair_first)+' / '+fmt(r.repair_repeats)],
               ['符合额外保护',fmt(r.repair_candidates)],['按 RTT 合并',fmt(r.rtt_skips)]);
  }
+ if(r.nic_verdict){
+   cards.push(['网卡采样中位 ms',fmt(r.nic_median)],['有效 / 全部区间',fmt(r.nic_valid)+' / '+fmt(r.nic_intervals)]);
+   $('context').textContent+='　·　仅观察整张网卡，含其他流量。'+(r.nic_verdict==='measured'?'':'采样不完整。');
+ }
  for(const [name,val] of cards){
   const card=add('cards','div',name);const b=document.createElement('b');b.textContent=rec.media.length?fmt(val):'—';card.append(b)
  }
  at=Math.max(0,rec.media.findIndex(w=>w.why));bars();
  const frames=rec.frames;$('seek').disabled=!frames.length;$('seek').max=Math.max(0,frames.length-1);
  rec.alerts=[];
- frames.forEach((row,index)=>{if(row[2]>=140||row[3]>=140)rec.alerts.push(index)});
+ frames.forEach((row,index)=>{
+   if(row[2]>=140||row[3]>=140||(r.nic_verdict&&row[2]>120))rec.alerts.push(index)
+ });
  $('earlierGap').disabled=$('laterGap').disabled=!rec.alerts.length;
- $('gapCount').textContent='接收或提交间隔 ≥140 ms 共 '+rec.alerts.length+' 处，按回调计数，冻结另计。';
+ $('gapCount').textContent=(r.nic_verdict?'接收间隔 ≥140 ms 或提交间隔 >120 ms':'接收或提交间隔 ≥140 ms')
+    +' 共 '+rec.alerts.length+' 处，按回调计数，冻结另计。';
  $('seek').value=frames.reduce((p,f,i)=>f[2]>frames[p][2]?i:p,0);
  rec.peak=frames.reduce((p,f)=>Math.max(p,f[2]||0,f[3]||0),50);
  rec.curves=[2,3].map(k=>{
@@ -274,6 +283,16 @@ function plot(){
  line(x(i),0,x(i),250,'#11354a');
  const [n,t,a,b,d,s,display,received]=f[i];$('frame').textContent='帧 '+n+'　提交时刻 '+t+' ms　提交间隔 '+fmt(a)+' ms　接收间隔 '+fmt(b)+' ms　解码 '+fmt(d)+' ms　跳过 '+fmt(s)+'　纵轴上限 '+top+' ms'
    +'　接收时刻 '+fmt(received)+' ms　预计显示 '+fmt(display)+' ms';
+ const net=rec.reception?.[n+'-'+t];
+ if(net){
+   const meaning={no_long_receive_interval:'没有可核实的长收帧间隔',coarse:'低频对照不归因',
+      no_arrivals:'计数无增长',low_arrivals:'收流降至参考的一成以内',traffic_observed:'仍有流量',
+      insufficient:'完整样本不足',unstable_reference:'此前收流基线不稳'};
+   $('frame').textContent+='　计时迟到重叠 '+fmt(net.scheduler_overlap_ms)+' ms　网卡 '
+      +(meaning[net.evidence]||'缺测');
+   if(net.rx_kbps)$('frame').textContent+='　完整覆盖 '+net.coverage_ms+' ms　收速 '+net.rx_kbps
+      +' kbps　前段 '+net.prior_kbps+' kbps';
+ }
 }
 function jumpGap(forward){
  const points=rec.alerts,i=+$('seek').value;

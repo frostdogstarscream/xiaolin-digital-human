@@ -138,6 +138,7 @@ def audit_receiver(source,slots):
     """Validate identity, sampling config, and actual recorded cadence for each trial."""
     from rtc_voice_experiment import audit
     tables=audit(source,slots,'WLAN')
+    tables['receiver']=[]
     keys={'receiver_probe':'rtc_receiver_clock.cjs','nic_probe':'rtc_fast_nic.py',
           'nic_base':'rtc_nic_probe.py'}
     probes={k:hashlib.sha256((source/'sealed'/name).read_bytes()).hexdigest() for k,name in keys.items()}
@@ -167,6 +168,7 @@ def audit_receiver(source,slots):
         r.update(nic_period=period,nic_median=s['median_interval_ms'],nic_valid=s['valid'],
                  nic_intervals=s['samples']-1,nic_run_ms=s['measured_ms'],nic_page_ms=s['page_ms'],
                  nic_verdict='measured',nic_events=len(events))
+        tables['receiver'].extend(dict(run=r['run'],**e) for e in events)
     return tables
 
 
