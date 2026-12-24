@@ -49,13 +49,14 @@ class SpeechOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.recognize.return_value = {"text":"琥珀"}
         await self.wake()
         first = self.s.provider
+        old_token = self.s.connection_token
         self.assertFalse(await self.s.tick(self.s.wake_activity + 39.99))
         self.assertTrue(await self.s.tick(self.s.wake_activity + 40.01))
         self.assertFalse(self.s.awake)
         first.close.assert_awaited_once()
         await self.wake()
         self.assertIsNot(first, self.s.provider)
-        self.assertFalse(await self.s.accept(first, None))
+        self.assertFalse(await self.s.accept(old_token, None))
         await asyncio.gather(self.s.close(), self.s.close())
         self.ports[-1].close.assert_awaited_once()
 

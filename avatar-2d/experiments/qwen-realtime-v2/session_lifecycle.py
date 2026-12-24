@@ -7,6 +7,70 @@ import weakref
 log = logging.getLogger("avatar.lifecycle")
 
 
+class ConnectionOwner:
+    """Each adoption has its own identity, even if a transport object is reused."""
+    _provider = None
+    connection_token = None
+
+    @property
+    def provider(self):
+        return self._provider
+
+    @provider.setter
+    def provider(self, value):
+        self._provider = value
+        self.connection_token = object() if value is not None else None
+
+    def owns_connection(self, token):
+        return token is not None and not self.closed and self.connection_token is token
+
+
+def start_reader(session, provider):
+    token = session.connection_token
+
+    async def read():
+        if session.owns_connection(token) and session.provider is provider:
+            await session.receive_provider(provider)
+    return asyncio.create_task(read())
+
+
+def follow(session, coroutine, counts):
+    tasks = session.background
+    def finished(task):
+        tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            counts["background_errors"] += 1
+            log.warning("Background task failed (%s)", type(task.exception()).__name__)
+    task = asyncio.create_task(coroutine)
+    tasks.add(task)
+    task.add_done_callback(finished)
+    if session.closed:
+        task.cancel()
+    return task
+
+
+async def cancel_children(tasks, counts, timeout=2):
+    children = [t for t in tasks if not t.done() and t is not asyncio.current_task()]
+    if children:
+        for child in children:
+            child.cancel()
+        _, pending = await asyncio.wait(children, timeout=timeout)
+        if pending:
+            counts["background_timeouts"] += len(pending)
+
+
+class CloseOnce:
+    """The first caller owns shutdown. A cancelled waiter cannot abort teardown."""
+    def __init__(self):
+        self.task = None
+
+    async def run(self, owner, shutdown):
+        if self.task is None:
+            owner.closed = True
+            self.task = asyncio.create_task(shutdown())
+        await asyncio.shield(self.task)
+
+
 class MediaWatch:
     """Measure actual time spent in each ICE state, not monitor iterations."""
 
@@ -51,7 +115,8 @@ class SessionLifetime:
         # operation is in progress, including a cancelled caller's cleanup.
         self._session = weakref.ref(session)
         self.watch = MediaWatch(session.created_at)
-        self.closing = self.negotiating = None
+        self.closing = CloseOnce()
+        self.negotiating = None
         self.retiring = set()
         self.late = set()
         self.counts = getattr(session.gateway, "lifecycle_counts", Counter())
@@ -61,18 +126,7 @@ class SessionLifetime:
         return self._session()
 
     def background(self, coroutine):
-        tasks = self.session.background
-        def finished(task):
-            tasks.discard(task)
-            if not task.cancelled() and task.exception() is not None:
-                self.counts["background_errors"] += 1
-                log.warning("Background task failed (%s)", type(task.exception()).__name__)
-        task = asyncio.create_task(coroutine)
-        tasks.add(task)
-        task.add_done_callback(finished)
-        if self.session.closed:
-            task.cancel()
-        return task
+        return follow(self.session, coroutine, self.counts)
 
     async def negotiate(self, coroutine):
         task = self.negotiating = asyncio.create_task(coroutine)
@@ -82,10 +136,8 @@ class SessionLifetime:
             self.negotiating = None
 
     async def close(self, code):
-        if self.closing is None:
-            self.session.closed = True
-            self.closing = asyncio.create_task(self._cleanup(self.session, code))
-        await asyncio.shield(self.closing)
+        owner = self.session
+        await self.closing.run(owner, lambda: self._cleanup(owner, code))
 
     def _late_result(self, task):
         self.late.discard(task)
@@ -142,7 +194,7 @@ class SessionLifetime:
             # yield. A stop, page close or new wake always sees a single owner.
             reader = s.reader
             s.provider = fresh
-            s.reader = asyncio.create_task(s.receive_provider(fresh))
+            s.reader = start_reader(s, fresh)
             s.inputs.clear()
             s.model_connects += 1
             adopted = True
@@ -182,13 +234,7 @@ class SessionLifetime:
         await self.retire_provider()
         if self.retiring:
             await asyncio.wait(tuple(self.retiring), timeout=7.5)
-        tasks = [t for t in s.background if not t.done()]
-        if tasks:
-            for task in tasks:
-                task.cancel()
-            _, pending = await asyncio.wait(tasks, timeout=2)
-            if pending:
-                self.counts["background_timeouts"] += len(pending)
+        await cancel_children(s.background, self.counts)
         stopped = not s.media or await self._step("player_stop", lambda: self._stop_player(s.media), 9)
         # A browser may submit its offer while still gathering ICE. In aioice
         # 0.12 an unfinished check then waits for more candidates even after

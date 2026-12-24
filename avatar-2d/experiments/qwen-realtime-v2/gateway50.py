@@ -19,7 +19,7 @@ import turn_manager
 from video_policy import (VideoPreparation, adaptive_nvenc, cloud_bundle_host,
                           reuse_nvenc)
 from collections import Counter
-from session_lifecycle import SessionLifetime
+from session_lifecycle import SessionLifetime, start_reader
 # Keep the legacy PCM and echo timing helpers importable by gateway integrations.
 from voice_engine import VoiceInteraction, DEFAULT_VAD_MS, ECHO_TAIL_SECONDS
 from voice_input import initial_pcm, pcm_packets
@@ -630,7 +630,7 @@ class Session(LegacyBindings, VoiceInteraction):
             self.provider=provider;self._last_instruction_sig=self._instruction_signature(self._instruction_payload('',avatar_id=aid))
             if self.stability_trial() and getattr(provider,'preconnected',False):
                 self.lifetime.counts['wake_link_reused']+=1
-            self.reader=asyncio.create_task(self.receive_provider(provider))
+            self.reader=start_reader(self,provider)
             self.model_connects+=1
             await self.emit('provider_ready',model=self.gateway.settings.value['model'],voice=session.get('voice') or target_voice)
     async def _smart_turn(self,pcm):
@@ -1050,10 +1050,13 @@ class Session(LegacyBindings, VoiceInteraction):
         if not provider or self.provider is not provider:
             return
         channel=channel_for(provider)
+        token=self.connection_token
+        def current():
+            return not self.closed and self.connection_token is token and self.provider is provider
         try:
-            while True:
+            while current():
                 incoming=await channel.receive()
-                if self.closed or self.provider is not provider:return
+                if not current():return
                 event,kind,rid=incoming.payload,incoming.kind,incoming.response_id
                 if kind=='provider_warning':
                     err=event.get('error',{})
@@ -1092,6 +1095,7 @@ class Session(LegacyBindings, VoiceInteraction):
                         # A post-playback echo reference can outlive the reply.
                         if event.get('overlap') and (was_playing or was_running):
                             await self.emit('interrupted',source='native_asr')
+                            if not current():return
                     self.user_speaking=True
                     self.last_playback_ended_at=0.0
                     self.wake_activity=time.monotonic()
@@ -1133,6 +1137,7 @@ class Session(LegacyBindings, VoiceInteraction):
                     trace=(turn or {}).get('trace')
                     begin=time.monotonic()
                     await self.emit('speech_stopped')
+                    if not current():return
                     sent=time.monotonic()
                     await self._maybe_listen_nod()
                     if trace:trace.data.update(notify_ms=round((sent-begin)*1000,3),
@@ -1185,6 +1190,7 @@ class Session(LegacyBindings, VoiceInteraction):
                     if not self._live_qwen() and not self.duplex_active() and not self.gateway.settings.value.get('barge_in_enabled',False):
                         try:await channel_for(provider).clear_input()
                         except Exception:pass
+                    if not current():return
                     self.idle.clear();self.response=cand_id
                     if not self.turn:self.begin_turn(source='voice')
                     job=dict(id=self.response,item_id=None,generation=self.media.generation,created_at=created_at,
@@ -1294,6 +1300,7 @@ class Session(LegacyBindings, VoiceInteraction):
                                 try:
                                     self.media.request_motion(auto_g)
                                     await self.emit('gesture',gesture=auto_g)
+                                    if not current():return
                                 except Exception:pass
                         emit_delta=cleaned[len(job['text']):]
                         job['text']=cleaned
@@ -1312,7 +1319,7 @@ class Session(LegacyBindings, VoiceInteraction):
                         await self.emit('assistant_text',response_id=rid,text=job['text'])
         except asyncio.CancelledError:pass
         except Exception as error:
-            if self.provider is not provider:return
+            if not current():return
             self.end_trace('provider_error')
             if self.endpoint:self.endpoint.reset()
             self.clear_local();self.idle.set()
@@ -1326,11 +1333,12 @@ class Session(LegacyBindings, VoiceInteraction):
                     error_code=err_code,session_id=self.id,mode='qwen_realtime')
             else:
                 await self.report_error('provider_stream',str(error)[:350],exc=error,error_code=err_code,raw_error=raw_err)
+                if not current():return
             try:
                 await channel_for(provider).close()
             except Exception:
                 self.lifetime.counts["provider_close_errors"]+=1
-            if self.provider is not provider:return
+            if not current():return
             self.provider=None
             self.awake=False;self.wake_epoch+=1;self.wake_buffer.reset();self.stop_cmd_buffer.reset()
             await self.emit('provider_stopped',listening=self.wake_listening)

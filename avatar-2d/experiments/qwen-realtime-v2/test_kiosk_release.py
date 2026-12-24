@@ -36,7 +36,7 @@ class Isolation(unittest.IsolatedAsyncioTestCase):
         events = [dict(type="input_audio_buffer.speech_stopped", item_id=i) for i in ("old","missing",None)]
         events += [dict(type="conversation.item.input_audio_transcription.completed", item_id=i, transcript=text)
                    for i,text in [("old","停一下"),("missing","停一下"),("new","正常"),("new","停一下")]]
-        session = NS(closed=False, provider=NS(receive=AsyncMock(side_effect=events+[asyncio.CancelledError()])),
+        session = NS(closed=False, connection_token=object(), provider=NS(receive=AsyncMock(side_effect=events+[asyncio.CancelledError()])),
                      dlog=Mock(), user_speaking=True, current_wake_spec=lambda:"小霖小霖",
                      turn=new, inputs={"old":old,"new":new}, validation=False,
                      interrupt=AsyncMock(), emit=AsyncMock(), start_trace=Mock())

@@ -212,6 +212,9 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         await self.s.stop_listening()
         if self.s.background:
             await asyncio.gather(*list(self.s.background))
+        # The shared timing writer runs off the event loop. It must be done
+        # with this test's temporary directory before unittest releases it.
+        await gw.drain()
 
     async def trigger(self):
         for _ in range(8):

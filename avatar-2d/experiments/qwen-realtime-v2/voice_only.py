@@ -1,6 +1,7 @@
 """Headless speech connection. No HTTP host, player, GPU, tracks or peer required."""
 import asyncio
-from collections import deque
+from collections import Counter, deque
+from session_lifecycle import CloseOnce, follow, cancel_children
 from dataclasses import dataclass
 import time
 
@@ -48,8 +49,8 @@ class AudioConversation(VoiceInteraction):
         self.background = set()
         self.validation = self.closed = False
         self.dlog = self
-        self.counters = {}
-        self._closing = None
+        self.counters = Counter()
+        self._closing = CloseOnce()
 
     def current_avatar_id(self):
         return self.avatar
@@ -70,14 +71,7 @@ class AudioConversation(VoiceInteraction):
         return bool(self.provider and channel_for(self.provider).duplex)
 
     def background_task(self, coroutine):
-        task = asyncio.create_task(coroutine)
-        self.background.add(task)
-        def finish(done):
-            self.background.discard(done)
-            if not done.cancelled() and done.exception():
-                self.count("background_error")
-        task.add_done_callback(finish)
-        return task
+        return follow(self, coroutine, self.counters)
 
     def count(self, metric):
         self.counters[metric] = self.counters.get(metric, 0) + 1
@@ -154,16 +148,16 @@ class AudioConversation(VoiceInteraction):
         current = self.provider
         if not current or not self.awake or self.closed:
             return False
-        return await self.accept(current, await channel_for(current).receive())
+        return await self.accept(self.connection_token, await channel_for(current).receive())
 
-    async def accept(self, provider, incoming):
-        if self.closed or not self.awake or provider is None or provider is not self.provider:
+    async def accept(self, token, incoming):
+        if not self.awake or not self.owns_connection(token):
             return False
         event, kind, rid = incoming.payload, incoming.kind, incoming.response_id
         if kind == "input_audio_buffer.speech_started":
             if self.response:
                 await self.interrupt(source="new_input")
-                if self.closed or self.provider is not provider:
+                if not self.owns_connection(token):
                     return False
             self.user_speaking = True
             self.wake_activity = time.monotonic()
@@ -271,16 +265,10 @@ class AudioConversation(VoiceInteraction):
             await channel_for(provider).close()
 
     async def close(self):
-        if self._closing is None:
-            self.closed = True
-            self._closing = asyncio.create_task(self._shutdown())
-        await asyncio.shield(self._closing)
+        await self._closing.run(self, self._shutdown)
 
     async def _shutdown(self):
         try:
             await self.stop_listening()
         finally:
-            tasks = tuple(self.background)
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await cancel_children(self.background, self.counters)

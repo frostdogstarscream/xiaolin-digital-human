@@ -17,6 +17,7 @@ import aiohttp
 from human_turn_helpers import split_interrupted_text
 from playback_commands import ECHO_TAIL_SECONDS, PlaybackCommands
 from turn_manager import TurnWatch
+from session_lifecycle import ConnectionOwner
 from voice_input import enqueue_pcm, finish_pcm, pcm_packets, wake_preroll
 from wake_gate import (
     PcmTail,
@@ -55,7 +56,7 @@ class VoicePolicy:
             raise ValueError("Invalid wake buffer")
 
 
-class VoiceInteraction:
+class VoiceInteraction(ConnectionOwner):
     """One instance per control connection, never shared between visitors."""
 
     def __init__(self, cfg, policy):
