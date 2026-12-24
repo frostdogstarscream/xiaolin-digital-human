@@ -10,6 +10,14 @@ def normalized(text):
     return re.sub(r'[^a-z0-9一-鿿]', '', text)
 
 
+def direct_question(library, text, playing):
+    """Only allow a complete, unquoted catalog question to stop playback."""
+    exact = getattr(library, 'standalone_question', None)
+    key = normalized(text)
+    return bool(exact and len(key) >= 6 and re.search('几|哪|多少|什么|怎么|如何|谁|吗|能否|是否', key)
+                and key not in normalized(playing) and exact(text))
+
+
 class StudioLibrary:
     avatar_id = 'peizong'
 

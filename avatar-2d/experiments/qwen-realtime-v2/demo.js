@@ -31,129 +31,8 @@ const hasConsoleParam=new URLSearchParams(location.search).get('console')==='1';
 if(window.AvatarPerformance&&$('#media-quality')){
   window.AvatarPerformance.watch(demo,$('#avatar'),$('#media-quality'),()=>reconnectMedia('画面持续停滞'));
 }
-const micProcessorCode = `
-class Mic extends AudioWorkletProcessor {
-  constructor(options){
-    super();
-    this.buffer=new Int16Array(options?.processorOptions?.packetMs===100?1600:options?.processorOptions?.packetMs===20?320:640);
-    this.index=0;this.ratio=sampleRate/16000;this.left=this.ratio;this.sum=0;this.sq=0;
-  }
-  sample(value,frame){
-    const s=Math.max(-1,Math.min(1,value))*32767;
-    this.buffer[this.index++]=s;this.sq+=s*s;
-    if(this.index===this.buffer.length){
-      const rms=Math.sqrt(this.sq/this.buffer.length);
-      const db=rms>0?Math.round(200*Math.log10(rms/32768))/10:-100;
-      const size=this.buffer.length;
-      this.port.postMessage({pcm:this.buffer.buffer,db,at:frame*1000/sampleRate},[this.buffer.buffer]);
-      this.buffer=new Int16Array(size);this.index=0;this.sq=0;
-    }
-  }
-  process(inputs){
-    const channel=inputs[0]?.[0];
-    if(channel)for(let i=0;i<channel.length;i++){
-      let weight=1;
-      while(weight>1e-9){
-        const take=Math.min(weight,this.left);
-        this.sum+=channel[i]*take;this.left-=take;weight-=take;
-        if(this.left<1e-9){
-          this.sample(this.sum/this.ratio,currentFrame+i+1);this.sum=0;this.left=this.ratio;
-        }
-      }
-    }
-    return true;
-  }
-}
-class ReplyMeter extends AudioWorkletProcessor {
-  constructor(){
-    super();this.sq=0;this.count=0;this.window=Math.round(sampleRate*0.02);
-  }
-  process(inputs){
-    const channel=inputs[0]?.[0];
-    if(channel)for(let i=0;i<channel.length;i++){
-      this.sq+=channel[i]*channel[i];
-      if(++this.count===this.window){
-        if(this.sq/this.count>=1e-5)this.port.postMessage((currentFrame+i+1-this.count)*1000/sampleRate);
-        this.sq=0;this.count=0;
-      }
-    }
-    return true;
-  }
-}
-registerProcessor('qwen-mic',Mic);
-registerProcessor('reply-meter',ReplyMeter);
-`;
-
-// A silent output can switch Chromium to a slower software clock on Windows.
-// Keep this -120 dBFS branch separate from both the uploaded PCM and the video.
-function keepCaptureClock(context,ua){
-  if(!/Windows/.test(ua)||!/(Chrome|Chromium)\//.test(ua))return null;
-  const tone=context.createOscillator(),level=context.createGain();
-  tone.frequency.value=20;level.gain.value=1e-6;
-  tone.connect(level);level.connect(context.destination);tone.start();
-  return ()=>{tone.stop();tone.disconnect();level.disconnect();};
-}
-
-class TurnLatency {
-  constructor(report){
-    this.history=[];this.report=report;this.reset();
-  }
-  reset(){
-    this.lastVoice=null;this.end=null;this.stop=null;this.reply=null;this.doneAt=null;
-  }
-  input(db,at,floor,wall=at){
-    if(db>=floor&&Number.isFinite(at)){this.lastVoice=at;this.lastWall=wall;}
-  }
-  event(event,now,wall=now){
-    const kind=event.type;
-    if(['ready','interrupted','provider_stopped','avatar_changed','error'].includes(kind)||
-       (kind==='wake_state'&&['off','waiting'].includes(event.state))){
-      this.reset();
-    }else if(kind==='speech_started'){
-      this.reply=null;this.end=null;
-    }else if(kind==='speech_stopped'||(kind==='wake_state'&&event.state==='checking')){
-      // Freeze the input time before any reply echo can reach the microphone.
-      this.end=this.lastVoice!=null&&wall-this.lastWall<=5000?this.lastVoice:null;
-      this.endWall=this.lastWall;this.stopWall=wall;
-      this.lastVoice=null;this.reply=null;this.stop=now;
-    }else if(kind==='response_started'){
-      this.reply={id:event.response_id,start:now};this.doneAt=null;
-    }else if(kind==='playing'&&event.response_id===this.reply?.id){
-      const info=event.timing;
-      if(!info||info.filler||(info.tool_used&&!info.verified_reply)||!['voice','wake_question','welcome'].includes(info.source)||this.end==null){
-        this.reset();return;
-      }
-      this.reply.info=info;this.reply.noticeWall=wall;
-      this.reply.server=Math.round(event.pcm_to_play_ms);
-      this.finish();
-    }else if(kind==='playback_done'&&event.response_id===this.reply?.id){
-      this.doneAt=now;
-    }
-  }
-  output(at,wall=at){
-    const r=this.reply;
-    if(!r||r.first!=null||at<r.start||this.end==null||at<this.end)return;
-    if(this.doneAt!=null&&at>this.doneAt+500){this.reset();return;}
-    r.first=at;r.firstWall=wall;
-    this.finish();
-  }
-  finish(){
-    const r=this.reply;
-    if(!r?.info||r.first==null)return;
-    const row={...r.info,pcm_to_play_ms:r.server,voice_to_remote_ms:Math.round(r.firstWall-this.endWall),
-      audio_clock_ms:Math.round(r.first-this.end),response_id:r.id,tail_to_stop_ms:Math.round(this.stopWall-this.endWall),
-      play_notice_to_sound_ms:Math.round(r.firstWall-r.noticeWall)};
-    this.reset();
-    this.history.push(row);
-    if(this.history.length>200)this.history.shift();
-    const values=this.history.filter(x=>x.model===row.model&&x.avatar_id===row.avatar_id&&x.source===row.source&&x.turn_mode===row.turn_mode&&x.vad_ms===row.vad_ms&&!!x.tool_used===!!row.tool_used)
-      .map(x=>x.voice_to_remote_ms).sort((a,b)=>a-b);
-    const n=values.length;
-    this.report(row,{n,median:Math.round((values[(n-1)>>1]+values[n>>1])/2),p95:values[Math.ceil(n*0.95)-1]});
-  }
-}
-
-const latency=demo.latency=new TurnLatency((row,stats)=>{
+const capture=new window.AvatarCaptureSession();
+const latency=demo.latency=new window.AvatarCaptureSession.TurnLatency((row,stats)=>{
   const label={voice:'对话',welcome:'唤醒',wake_question:'唤醒提问'}[row.source];
   if(row.seed&&demo.mic?.intervals?.length){
     const samples=demo.mic.intervals.slice().sort((a,b)=>a-b);
@@ -173,20 +52,7 @@ const latency=demo.latency=new TurnLatency((row,stats)=>{
   $('#metrics').textContent=segments.join(' · ');
 });
 function attachReplyMeter(mic){
-  const media=$('#avatar').srcObject;
-  if(!mic||mic.remote||!media?.getAudioTracks().length)return;
-  try{
-    const remote=mic.context.createMediaStreamSource(media);
-    const meter=new AudioWorkletNode(mic.context,'reply-meter');
-    meter.port.onmessage=({data})=>{
-      const video=$('#avatar');
-      if(mic===demo.mic&&!video.paused&&!video.muted&&video.volume>0)latency.output(data,performance.now());
-    };
-    remote.connect(meter);meter.connect(mic.silent);
-    Object.assign(mic,{remote,meter});
-  }catch{
-    // Diagnostics are optional. Preserve the original RTC output on unsupported browsers.
-  }
+  capture.attachReplyMeter(mic,$('#avatar'),latency);
 }
 
 function touchActivity(){demo.lastActivityAt=Date.now();}
@@ -1173,7 +1039,6 @@ async function connectRtc(prepareVideo=false){
 function waitListener(mic){
   return capture.waitForReady(mic,id=>send({type:'listen',listen_id:id}));
 }
-const capture=new window.AvatarCaptureSession();
 function stopMic(preserveIntent=false){
   capture.stop();
   demo.mic=null;demo.micDb=-100;demo.listening=false;
@@ -1206,39 +1071,20 @@ async function startMic({autoRestore=false}={}){
         const {stream}=mic;
         if(!autoRestore)await sound(true);
         if(!mic.active())return;
-        const context=mic.context=new AudioContext();
-        await context.resume();
-        if(!mic.active())return;
-        const source=mic.source=context.createMediaStreamSource(stream);
-        const url=URL.createObjectURL(new Blob([micProcessorCode],{type:'text/javascript'}));
-        try{await context.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
-        if(!mic.active())return;
-        const worklet=mic.worklet=new AudioWorkletNode(context,'qwen-mic',{processorOptions:{packetMs:demo.packetMs}});
-        const silent=mic.silent=context.createGain();
-        silent.gain.value=0;source.connect(worklet);worklet.connect(silent);silent.connect(context.destination);
+        if(!await capture.openGraph(mic,demo.packetMs))return;
         const settings=stream.getAudioTracks()[0]?.getSettings?.()||{};
         send({type:'capture_settings',aec:settings.echoCancellation===true,ns:settings.noiseSuppression===true,agc:settings.autoGainControl===true});
         demo.listening=false;
         if(!await waitListener(mic)||!mic.active())return;
-        mic.stopClock=keepCaptureClock(context,navigator.userAgent);
         demo.mic=mic;
         attachReplyMeter(mic);
-        worklet.port.onmessage=({data:payload})=>{
-          if(!mic.active()||demo.mic!==mic)return;
-          if(typeof payload?.db==='number'){
-            demo.micDb=payload.db;
-            refreshMicMeterUI();
-          }
-          if(!demo.listening||!demo.ready||!payload?.pcm)return;
-          const now=performance.now();
-          if(mic.lastPacket!=null){
-            mic.intervals.push(now-mic.lastPacket);
-            if(mic.intervals.length>250)mic.intervals.shift();
-          }
-          mic.lastPacket=now;
-          latency.input(payload.db,payload.at,demo.settings?.listen_db_threshold??-40,now);
-          ws.send(payload.pcm);
-        };
+        capture.listen(mic,{
+          listening:()=>demo.mic===mic&&demo.listening,
+          ready:()=>demo.ready,
+          floor:()=>demo.settings?.listen_db_threshold??-40,
+          volume:db=>{demo.micDb=db;refreshMicMeterUI();},
+          latency,send:pcm=>ws.send(pcm)
+        });
         state('待唤醒·'+currentWakeWord());error('');refreshMicMeterUI();updateControls();
       }
     });

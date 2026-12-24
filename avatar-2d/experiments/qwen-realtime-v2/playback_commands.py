@@ -1,11 +1,10 @@
-"""Local ASR for explicit playback commands, scoped to one reply and one mic.
+"""Local ASR for playback commands and unambiguous role questions.
 
-The microphone remains shielded during playback. Only an explicit command may
-stop it. A second phrase can already be in flight when local ASR returns.
+The microphone remains shielded during playback. A second phrase can
+already be in flight when local ASR returns.
 """
 import asyncio
 import audioop
-import os
 import re
 import time
 
@@ -79,7 +78,9 @@ class CommandProbe:
         self.last_packet = time.monotonic()
         if self.continuation_floor is not None:
             voiced = db_from_rms(rms) >= self.continuation_floor
-            self.tail.append(pcm if voiced else bytes(len(pcm)))
+            # Thresholds decide ownership, not which consonants survive.
+            # Nothing is delivered until a follow-up is confirmed.
+            self.tail.append(pcm)
             if voiced:
                 self.speech.set()
             return
@@ -100,14 +101,17 @@ class CommandProbe:
 
     async def continued_onset(self, listen_db):
         # The first 20-80 ms of a new word can straddle the echo shield.
-        # Keep at most 120 ms, only if a normal mic packet confirms the
+        # Keep at most 240 ms, only if a normal mic packet confirms the
         # onset *after* the shield. Isolated playback tail is never replayed.
         if self.last_packet is None or time.monotonic() - self.last_packet > .12:
             return False
-        edge = self.tail.take()[-120*32:]
+        edge = self.tail.take()[-240*32:]
         for i in range(0, len(edge), 640):
             if db_from_rms(audioop.rms(edge[i:i+640], 2)) >= listen_db:
-                self.tail.append(edge[i:])
+                start=i
+                while start>=640 and i-start<80*32 and any(edge[start-640:start]):
+                    start-=640
+                self.tail.append(edge[start:])
                 break
         else:
             return False
@@ -128,7 +132,7 @@ class PlaybackCommands:
         return bool(self.probe and self.probe.interrupting and self.probe.current(session))
 
     def capture(self, session, raw, rms, db):
-        cfg = session.gateway.settings.value
+        cfg = session.voice_settings
         threshold = cfg.get('barge_in_db_threshold', -24)
         listen_db = cfg.get('listen_db_threshold', -40)
         if self.guarded and self.probe and self.probe.current(session):
@@ -153,7 +157,7 @@ class PlaybackCommands:
         session.stop_cmd_task = session.background_task(self._detect(session, self.probe, pcm, quiet))
 
     async def _detect(self, session, probe, pcm, quiet):
-        http = getattr(session.gateway, 'http', None)
+        http = session.voice_asr
         try:
             if not http or not probe.current(session):
                 return
@@ -180,19 +184,19 @@ class PlaybackCommands:
         if not candidate:
             return None
         suffix, expected = candidate
-        library = getattr(getattr(session.gateway, 'router', None), 'm31', None)
+        library = session.voice_catalog()
         standalone = getattr(library, 'standalone_question', None)
         if not standalone or not standalone(expected):
             return None
-        revision = session.gateway.settings.value.get('revision')
+        revision = session.voice_settings.get('revision')
         try:
-            heard = await recognize(session.gateway.http, suffix, .50)
+            heard = await recognize(session.voice_asr, suffix, .50)
         except (asyncio.TimeoutError, aiohttp.ClientError, ValueError):
             return None
         def valid():
             return (self.probe is probe and probe.current(session)
-                    and session.gateway.router.m31 is library
-                    and session.gateway.settings.value.get('revision') == revision)
+                    and session.voice_catalog() is library
+                    and session.voice_settings.get('revision') == revision)
         if re.sub(r'[\s，。！？、,.!?:：]', '', heard) != expected or not valid():
             return None
         fresh = probe.provider.new_kiosk_connection()
@@ -207,16 +211,16 @@ class PlaybackCommands:
         # The first independent utterance after a cancelled answer can wait
         # ~25s for ASR on the old socket. Do not race a second copy of it.
         if (self.probe is not probe or not probe.current(session)
-                or os.getenv('PEIZONG_RENEW_AFTER_STOP', '1') != '1'):
+                or not session.command_policy().renew_after_stop):
             return
         old = probe.provider
-        library = getattr(getattr(session.gateway, 'router', None), 'm31', None)
+        library = session.voice_catalog()
         topic_for = getattr(library, 'exact_topic', None)
         if not topic_for or not getattr(old, 'kiosk_replies', None):
             return
         turn = probe.job['turn']
         topic = topic_for(turn.get('text') or '')
-        revision = session.gateway.settings.value.get('revision')
+        revision = session.voice_settings.get('revision')
         if not topic or not turn.get('cancelled') or turn.get('revision') != revision:
             return
         fresh = old.new_kiosk_connection(catalog_topic=topic)
@@ -228,13 +232,13 @@ class PlaybackCommands:
         if not holding:
             probe.tail.clear()
             probe.speech.clear()
-            probe.continuation_floor = session.gateway.settings.value.get('listen_db_threshold', -40)
+            probe.continuation_floor = session.voice_settings.get('listen_db_threshold', -40)
         sent, marker = old.voiced_blocks, turn.get('_listen_after_stop')
         def valid():
             return (self.probe is probe and probe.current(session)
                     and old.voiced_blocks == sent and turn.get('_listen_after_stop') is marker
-                    and session.gateway.router.m31 is library
-                    and session.gateway.settings.value.get('revision') == revision)
+                    and session.voice_catalog() is library
+                    and session.voice_settings.get('revision') == revision)
         adopted = await session.lifetime.replace_for_question(old, fresh, valid)
         if adopted:
             probe.provider = fresh
@@ -259,6 +263,9 @@ class PlaybackCommands:
 
     async def _handle_audio(self, session, probe, pcm, text, quiet):
         action = playback_command(text, session.current_wake_spec(), probe.job.get('text'), quiet=quiet)
+        if not action and not quiet and session.direct_question(text, probe.job.get('text') or ''):
+            action = 'question'
+            session.lifetime.counts['direct_questions'] += 1
         if not action:
             return
         if action == 'wake' and not await probe.heard_followup():
@@ -268,11 +275,11 @@ class PlaybackCommands:
         counts = session.lifetime.counts
         counts['quiet_stops' if quiet else 'voice_stops'] += 1
         probe.interrupting = True
-        await session.interrupt(source='voice')
+        await session.interrupt(source='voice', followup=action == 'question')
         if action == 'stop' and not await probe.heard_followup():
             if self.probe is not probe or not probe.current(session):
                 return
-            listen_db = session.gateway.settings.value.get('listen_db_threshold', -40)
+            listen_db = session.voice_settings.get('listen_db_threshold', -40)
             if not await probe.continued_onset(listen_db):
                 await self._renew_after_stop(session, probe)
                 return
@@ -296,7 +303,7 @@ class PlaybackCommands:
         original = pcm if action == 'question' else b''
         spec = session.current_wake_spec()
         prefixes = acknowledged_prefix(text, spec) if original else ()
-        if prefixes and os.getenv('PEIZONG_VERIFY_FOLLOWUP', '1') == '1':
+        if prefixes and session.command_policy().verify_followup:
             suffix = await self._prepare_question(session, probe, pcm, text, spec)
             if not probe.current(session) or self.probe is not probe:
                 return

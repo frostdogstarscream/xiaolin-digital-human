@@ -9,6 +9,97 @@ from unittest.mock import AsyncMock, Mock, patch
 import gateway50 as gw
 from seeduplex import ASR, SeedConnection
 import turn_manager
+from voice_input import InputWindow
+
+
+class VoiceIntegrity(unittest.IsolatedAsyncioTestCase):
+    def test_join_retains_quiet_consonants_and_whole_tail(self):
+        w = InputWindow()
+        first, last, weak = (bytes([0, 8])*320, bytes([0, 9])*320, bytes([60, 0])*320)
+        w.feed(first*10 + bytes(800*32) + weak + last*8, 10.)
+        self.assertTrue(w.premature(10.1, 0))
+        self.assertFalse(w.premature(11., 0))
+        self.assertTrue(w.premature(11., 640))
+        self.assertEqual(w.joined(), first*10 + bytes(200*32) + weak + last*8)
+        w.clear()
+        self.assertFalse(w.joined())
+        w.feed(last*610, 13.)
+        self.assertTrue(w.overflow)
+        self.assertFalse(w.joined())
+
+    def owners(self):
+        w = InputWindow()
+        w.feed(b'\0\x08'*3200, 10.)
+        fresh = NS(config={}, append_pcm=Mock())
+        old = NS(input_window=w, duplex=False, input_progress=lambda: (1.,2.,640),
+                 config={'instructions':'studio'}, new_kiosk_connection=Mock(return_value=fresh))
+        s = NS(provider=old, awake=True, closed=False, turn={}, wake_epoch=8, response=None,
+               voice_settings={'revision':4}, lifetime=NS(counts=Counter()),
+               sleep_voice=AsyncMock(), emit=AsyncMock())
+        old.retry_current_input = lambda: SeedConnection.retry_current_input(old)
+        return s, old, fresh
+
+    async def test_handoff_includes_arrivals_during_dial(self):
+        s, old, fresh = self.owners()
+        old._topic_note = 'catalog'
+        old.config['instructions'] += old._topic_note
+        async def connect(previous, new, valid):
+            old.input_window.feed(b'\0\x09'*640, 10.3)
+            self.assertTrue(valid())
+            s.provider = new
+            return True
+        s.lifetime.replace_for_question = connect
+        self.assertTrue(await turn_manager.recover_tail(s, old, s.turn, 10.))
+        fresh.append_pcm.assert_called_once_with(b'\0\x08'*3200 + b'\0\x09'*640, history=True)
+        self.assertTrue(s.turn['awaiting_rebind'])
+        self.assertEqual(fresh.config['instructions'].removesuffix(fresh._topic_note), 'studio')
+        self.assertFalse(old.input_window.pcm)
+
+    async def test_never_replay_into_new_visit_or_retry_twice(self):
+        s, old, fresh = self.owners()
+        async def invalid(previous, new, valid):
+            s.wake_epoch += 1
+            return valid()
+        s.lifetime.replace_for_question = invalid
+        self.assertFalse(await turn_manager.recover_tail(s, old, s.turn, 10.))
+        fresh.append_pcm.assert_not_called()
+        s.sleep_voice.assert_not_called()
+        s.turn['tail_retried'] = True
+        self.assertTrue(await turn_manager.recover_tail(s, old, s.turn, 11.))
+        self.assertEqual(old.new_kiosk_connection.call_count, 1)
+        s.sleep_voice.assert_awaited_once()
+
+    async def test_check_only_own_long_pause_and_replay_only_with_evidence(self):
+        for key, recognized, checks, retries in [
+                ('other', '想了解示例馆', 0, 0),
+                ('mine', '想了解。', 1, 0),
+                ('mine', '明天天气怎么样', 1, 0),
+                ('mine', '想了解示例馆。', 1, 1),
+                ('mine', '我现在想了解', 1, 1)]:
+            with self.subTest(key=key, recognized=recognized):
+                s, old, fresh = self.owners()
+                s.inputs = {'mine':s.turn}
+                old.pending = [{'type':'conversation.item.input_audio_transcription.completed',
+                                'item_id':key, 'transcript':'想了解'}]
+                old.input_progress = lambda: (1., 2., 0)
+                old.input_window.feed(bytes(800*32)+b'\0\x08'*3200, 11.)
+                s.recognize_tail = AsyncMock(return_value=recognized)
+                s.lifetime.replace_for_question = AsyncMock(return_value=True)
+                await turn_manager.recover_tail(s, old, s.turn, 12.)
+                self.assertEqual(s.recognize_tail.await_count, checks)
+                self.assertEqual(fresh.append_pcm.call_count, retries)
+
+    def test_idle_grace_is_bounded_and_scoped_to_current_visit(self):
+        watch = turn_manager.TurnWatch()
+        s = NS(wake_epoch=1)
+        watch.heard(s, 30.)
+        self.assertTrue(watch.starting(s, 30.8))
+        for n in range(1, 32):
+            watch.heard(s, 30.+n/10.)
+        self.assertFalse(watch.starting(s, 33.1))
+        watch.heard(s, 34.)
+        s.wake_epoch = 2
+        self.assertFalse(watch.starting(s, 34.1))
 
 
 class ProviderBoundaries(unittest.IsolatedAsyncioTestCase):
@@ -22,6 +113,25 @@ class ProviderBoundaries(unittest.IsolatedAsyncioTestCase):
         events = list(self.p.pending)
         self.p.pending.clear()
         return events
+
+    def test_only_cold_history_gets_missing_lead_in(self):
+        speech = b'\0\x08'*3200
+        for lead, history in [(0, True), (80, True), (260, True), (0, False)]:
+            with patch.dict(os.environ, PEIZONG_PREVIEW='1'):
+                fresh = self.p.new_kiosk_connection()
+            fresh.append_pcm(bytes(lead*32)+speech, history=history)
+            fresh.append_pcm(speech, history=True)
+            self.assertEqual(fresh.buffer, bytes(max(lead,160 if history else 0)*32)+speech*2)
+
+    def test_recovery_discards_stale_onsets_but_not_an_active_input(self):
+        speech = b'\0\x08'*3200
+        self.p.input_window.feed(speech, -3.)
+        self.p.append_pcm(bytes(640))
+        self.assertFalse(self.p.input_window.joined())
+        self.p.input_window.feed(speech, -3.)
+        self.p.item = 'still speaking'
+        self.p.append_pcm(speech)
+        self.assertIn(speech*2, self.p.input_window.joined())
 
     async def test_late_cancel_ack_and_old_audio_do_not_close_new_reply(self):
         self.push('response.output_audio.started', response_id='first')

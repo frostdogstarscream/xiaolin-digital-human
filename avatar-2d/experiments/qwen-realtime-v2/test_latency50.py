@@ -220,6 +220,22 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
         self.assertTrue(self.s.collecting_wake)
 
+    async def test_negative_wake_check_keeps_later_utterance_once(self):
+        self.s.commands.guarded = True
+        self.transcript = '天气不错'
+        await self.trigger()
+        first = self.s.wake_task
+        for frame in [packet()]*8 + [packet(0)]*24:
+            await self.s.audio(frame)
+        self.recognized.set_result(True)
+        await first
+        self.assertIsNot(first, self.s.wake_task)
+        await self.s.wake_task
+        self.assertEqual(self.s.wake_checks, 2)
+        self.assertFalse(self.s.awake)
+        self.assertFalse(self.s.collecting_wake)
+        self.assertFalse(self.s.wake_pending.data)
+
     async def test_parallel_short_welcome_and_echo_shield(self):
         await self.trigger()
         self.recognized.set_result(True)

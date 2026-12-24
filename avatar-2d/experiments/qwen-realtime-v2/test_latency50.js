@@ -1,12 +1,8 @@
 // Run directly with Node. Execute the same AudioWorklet and timer as the page.
 const assert=require('node:assert/strict');
 const test=require('node:test');
-const fs=require('node:fs');
 const vm=require('node:vm');
-const path=require('node:path');
-const source=fs.readFileSync(path.join(__dirname,'demo.js'),'utf8');
-const unit=source.slice(source.indexOf('const micProcessorCode'),source.indexOf('const latency='));
-const {code,TurnLatency}=vm.runInNewContext(unit+'\n;({code:micProcessorCode,TurnLatency})');
+const {micProcessorCode:code,TurnLatency,keepCaptureClock:keep}=require('./capture_session.js');
 
 for(const sampleRate of [44100,48000]){
   for(const packetMs of [20,40,100]){
@@ -16,7 +12,7 @@ for(const sampleRate of [44100,48000]){
         constructor(){this.port={postMessage:p=>packets.push(p)};}
       },registerProcessor:(key,cls)=>processors[key]=cls};
       vm.runInNewContext(code,ctx);
-      const mic=new processors['qwen-mic']({processorOptions:{packetMs}});
+      const mic=new processors['avatar-mic']({processorOptions:{packetMs}});
       for(let i=0;i<sampleRate;i+=128){
         ctx.currentFrame=i;
         mic.process([[new Float32Array(Math.min(128,sampleRate-i)).fill(0.5)]]);
@@ -39,7 +35,6 @@ function ready(timer){
   timer.event({type:'response_started',response_id:'r'},1710);
 }
 test('clock pilot is separate and disposed, only on Windows Chromium',()=>{
-  const keep=vm.runInNewContext(unit+';keepCaptureClock');
   const tone={frequency:{},start(){this.started=true},stop(){this.started=false}},
         level={gain:{}},destination={};
   for(const node of [tone,level]){
@@ -86,6 +81,21 @@ test('separate verified second replies and exclude filler playback',()=>{
   assert.equal(rows[1].row.voice_to_remote_ms,1600);
   assert.equal(rows[1].row.play_notice_to_sound_ms,100);
   assert.equal(rows[1].row.response_id,'second');
+});
+test('keep only the current mic boundary for a verified question during playback',()=>{
+  for(const [source,followup,stop,expected] of [
+    ['voice',true,3200,1000],['voice',false,3200,null],
+    ['manual',true,3200,null],['voice',true,6500,null]]){
+    const latency=new TurnLatency(()=>{});
+    latency.event({type:'response_started',response_id:'old'},200);
+    latency.input(-20,1000,-40);
+    latency.event({type:'interrupted',source,followup},1500);
+    assert.equal(latency.reply,null);
+    latency.event({type:'speech_started'},1600);
+    latency.event({type:'speech_stopped'},stop);
+    assert.equal(latency.end,expected);
+    assert.equal(latency.lastVoice,null);
+  }
 });
 test('one measurement per response, independent of RTC and WS order',()=>{
   const rows=[];

@@ -11,6 +11,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 
+from voice_input import InputWindow, PcmPacer
 from seed_events import KioskReplies, ReplayedCommand, response_id
 from provider import ArrivalProtocol, ProviderError, SEED_MODEL, SEED_VOICE, PEIZONG_SEED_VOICE, read_event, ws_connect
 
@@ -105,6 +106,8 @@ class SeedConnection:
         self.buffer = bytearray()
         self.track_input = os.getenv('PEIZONG_PREVIEW') == '1'
         self.kiosk_replies = KioskReplies() if self.track_input else None
+        self.input_window = InputWindow() if self.track_input else None
+        self._new_mic = False
         self.command_replay = None
         self._close_task = None
         self.input_shielded = None
@@ -167,6 +170,15 @@ class SeedConnection:
         fresh.input_shielded = self.input_shielded
         fresh.playing_reference = getattr(self, 'playing_reference', None)
         fresh.endpoint_mode = 'seed_native'
+        fresh._new_mic = True
+        return fresh
+
+    def retry_current_input(self):
+        """Retain only the current visit's approved topic across one retry."""
+        fresh = self.new_kiosk_connection()
+        if fresh:
+            fresh._topic_note = getattr(self, '_topic_note', '')
+            fresh.config['instructions'] = self.config['instructions']
         return fresh
 
     def input_progress(self):
@@ -188,6 +200,12 @@ class SeedConnection:
     def _mark_input(self, block):
         if not self.track_input:
             return
+        if not self.duplex:
+            now = time.monotonic()
+            last = self.input_window.last_voice
+            if not self.item and not self._pending_end and last is not None and now-last >= 2.:
+                self.input_window.clear()
+            self.input_window.feed(block,now)
         # The gateway has already gated silence. Even an onset quieter
         # than the timing threshold must invalidate a speculative handoff.
         if any(block):
@@ -202,18 +220,15 @@ class SeedConnection:
     async def _pump(self):
         # Real-time clock, including silence during playback / echo suppression.
         loop = asyncio.get_running_loop()
+        pacer = PcmPacer()
         deadline = loop.time()
         try:
             while True:
                 # Preserve every voiced sample. Catch up a stalled sender gradually
                 # with complete 20 ms packets, returning to realtime near the head.
-                if self.track_input and len(self.buffer)>2560:
-                    deadline=max(deadline+.012,loop.time())
-                else:
-                    deadline=max(deadline+.020,loop.time())
+                deadline = pacer.deadline(deadline, loop.time(), len(self.buffer), catch_up=self.track_input)
                 await asyncio.sleep(max(0, deadline-loop.time()))
-                block = self.buffer[:640]
-                del self.buffer[:640]
+                block = pacer.take(self.buffer)
                 if self.track_input:
                     tick=time.monotonic()
                     if self._last_tick is not None:
@@ -229,7 +244,7 @@ class SeedConnection:
                             self._last_out=tick
                             self._sent_wait_ms=round((tick-self._last_in)*1000,1)
                 await self._send('input_audio_buffer.append',
-                                 audio=base64.b64encode(block.ljust(640, b'\0')).decode())
+                                 audio=base64.b64encode(pacer.pad(block)).decode())
                 if self.clock:
                     self.clock.sent(len(block), loop.time()-deadline, audioop.rms(block, 2)>328)
         except Exception:
@@ -249,6 +264,7 @@ class SeedConnection:
                 self.clock.marks['cleared_voiced_blocks'] = self.clock.marks.get('cleared_voiced_blocks',0)+voiced
                 self.clock.marks['cleared_ms'] = self.clock.marks.get('cleared_ms',0)+len(self.buffer)/32
             self._pending_end=0
+            if self.input_window:self.input_window.clear()
             self.command_replay=None
             self._last_in=self._last_out=self._sent_wait_ms=None
             self.buffer.clear()
@@ -282,6 +298,14 @@ class SeedConnection:
             raise ProviderError('Unsupported Seeduplex operation')
 
     def append_pcm(self, block, history=False, *, command_prefixes=()):
+        if self._new_mic and any(block):
+            self._new_mic=False
+            if history and not command_prefixes and not self.buffer:
+                # A fresh socket can receive the first syllable at sample 0.
+                # Supply a short quiet pre-roll only when the mic has none.
+                lead=next((i for i in range(0,len(block),640) if any(block[i:i+640])),0)
+                if lead<160*32:
+                    block=bytes(160*32-lead)+block
         if len(self.buffer)+len(block)>32000*20:
             raise ProviderError('Seeduplex input backlog')
         # Keep two 20 ms blocks for scheduling jitter. Never discard queued
@@ -506,6 +530,7 @@ class SeedConnection:
         await asyncio.shield(self._close_task)
 
     async def _close(self):
+        if self.input_window:self.input_window.clear()
         if self.endpoint:self.endpoint.reset()
         if self.sender:
             self.sender.cancel()

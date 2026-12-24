@@ -104,6 +104,24 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
             pcm+sample(0),history=True, command_prefixes=('打断', '打断一下'))
         self.assertFalse(self.s.is_playback_shielded())
 
+    async def test_only_loud_complete_unquoted_catalog_question_can_interrupt_directly(self):
+        phrase = '示例馆有多少展项？'
+        self.gateway.router = NS(m31=NS(standalone_question=lambda text: text == phrase))
+        for volume, text, playing in [(1000, phrase, '示例馆'), (3000, '多少名党员', '示例馆'),
+                                      (3000, phrase, '可以问示例馆有多少展项。')]:
+            self.make_session()
+            self.result.return_value = dict(text=text)
+            self.s.jobs['one']['text'] = playing
+            await self.feed(volume)
+            self.s.provider.append_pcm.assert_not_called()
+            self.assertEqual(self.s.response, 'one')
+        self.make_session()
+        self.result.return_value = dict(text=phrase)
+        await self.feed(3000)
+        self.assertTrue(self.s.turn['cancelled'])
+        self.s.ws.send_json.assert_awaited_once_with(dict(type='interrupted',source='voice',followup=True))
+        self.s.provider.append_pcm.assert_called_once_with(sample(3000)*16 + sample(0)*22, history=True)
+
     async def test_noise_and_other_role_never_open_extra_asr(self):
         await self.feed(500)
         self.make_session(False)
@@ -500,7 +518,7 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
             for v in frames:
                 await self.s.audio(sample(v))
             await self.s.stop_cmd_task
-        self.s.ws.send_json.assert_awaited_once_with(dict(type='interrupted', source='voice'))
+        self.s.ws.send_json.assert_awaited_once_with(dict(type='interrupted', source='voice', followup=True))
         self.s.provider.append_pcm.assert_called_once()
         return b''.join(sample(v) for v in frames)
 

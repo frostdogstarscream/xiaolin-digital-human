@@ -98,3 +98,79 @@ test('an already unplugged device cannot enter listening mode',async()=>{
   assert.deepEqual(d.counts(),[1,0,0]);
   assert.equal(d.track.stops,1);
 });
+
+function captureEnvironment(){
+  const vm=require('node:vm');
+  const fs=require('node:fs');
+  const env={
+    document:new EventTarget(),navigator:{userAgent:'test'},performance,
+    setInterval:(fn,ms)=>{assert.equal(ms,5000);env.poll=fn;return 17;},
+    clearInterval:id=>{assert.equal(id,17);env.poll=null;}
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve('./capture_session.js'),'utf8'),env);
+  return env;
+}
+
+test('suspended capture resumes once per outstanding request and releases every listener',async()=>{
+  const env=captureEnvironment(), c=new env.AvatarCaptureSession(), d=device();
+  await c.start(d.options);
+  const mic=c.current, context=mic.context=new EventTarget();
+  mic.worklet={port:{}};
+  const wait=deferred();
+  let attempts=0, listening=true;
+  context.state='running';
+  context.resume=()=>{attempts++;return wait.promise;};
+  context.close=async()=>{};
+  c.listen(mic,{listening:()=>listening});
+  context.state='suspended';
+  context.dispatchEvent(new Event('statechange'));
+  env.document.dispatchEvent(new Event('visibilitychange'));
+  env.poll();
+  assert.equal(attempts,1);
+  wait.resolve();
+  await new Promise(resolve=>setImmediate(resolve));
+  listening=false;env.poll();
+  assert.equal(attempts,1);
+  listening=true;context.state='interrupted';env.poll();
+  assert.equal(attempts,2);
+  const late=env.poll;
+  c.stop();
+  assert.equal(env.poll,null);
+  await new Promise(resolve=>setImmediate(resolve));
+  env.document.dispatchEvent(new Event('visibilitychange'));
+  context.dispatchEvent(new Event('statechange'));
+  late();
+  assert.equal(attempts,2);
+  assert.equal(d.track.stops,1);
+});
+
+test('one worklet packet goes to one live socket, paused and stale owners never upload',async()=>{
+  const env=captureEnvironment(), c=new env.AvatarCaptureSession(), d=device();
+  await c.start(d.options);
+  const mic=c.current;
+  mic.context=new EventTarget();
+  mic.context.state='running';
+  mic.worklet={port:{}};
+  const sent=[],times=[];
+  let ready=false;
+  const options={listening:()=>true,ready:()=>ready,floor:()=>-40,
+    volume:()=>{},latency:{input:(...args)=>times.push(args)},send:b=>sent.push(b)};
+  c.listen(mic,options);
+  const stale=mic.worklet.port.onmessage;
+  const event={data:{pcm:new ArrayBuffer(640),db:-22,at:100}};
+  stale(event);
+  ready=true;
+  c.listen(mic,options);
+  stale(event);
+  assert.equal(sent.length,0);
+  const current=mic.worklet.port.onmessage;
+  current(event);
+  assert.equal(sent[0],event.data.pcm);
+  assert.deepEqual(times[0].slice(0,3),[-22,100,-40]);
+  for(let i=0;i<300;i++)current(event);
+  assert.equal(mic.intervals.length,250);
+  c.stop();
+  current(event);
+  assert.equal(times.length,301);
+  assert.equal(sent.length,301);
+});

@@ -1,5 +1,8 @@
 """Provider-scoped microphone event ownership. Never infer the active input from arrival order."""
 from collections import deque
+import asyncio
+import re
+import aiohttp
 
 
 def input_key(event):
@@ -93,6 +96,21 @@ class TurnWatch:
     def __init__(self):
         self.marker = self.since = None
         self.followup = None
+        self.onset = None
+
+    def heard(self, session, now):
+        # ASR-start can arrive after the standby deadline. A bounded grace
+        # period protects an onset without letting background noise hold a lease.
+        onset = self.onset
+        if not onset or onset[0] != session.wake_epoch or now-onset[2] > .45:
+            self.onset = (session.wake_epoch, now, now)
+        else:
+            self.onset = (onset[0], onset[1], now)
+
+    def starting(self, session, now):
+        onset = self.onset
+        return bool(onset and onset[0] == session.wake_epoch
+                    and now-onset[2] < 1.25 and now-onset[1] < 3.)
 
     def mark_stop(self, session, now):
         # A delayed follow-up is ordinary live audio, not command replay.
@@ -162,3 +180,78 @@ class TurnWatch:
         elif now - self.since >= 20:
             return phase + "_timeout"
         return None
+
+
+def missing_words(transcript, independent):
+    def normalize(value):
+        return re.sub(r'[^a-z0-9一-鿿]', '', value.lower())
+    a, b = normalize(transcript), normalize(independent)
+    return (len(a) >= 2 and len(b) >= len(a)+2
+            and (b.startswith(a) or b.endswith(a)))
+
+
+async def recover_tail(session, provider, turn, now):
+    """Recover only the active input, before publishing its first result."""
+    window = getattr(provider, 'input_window', None)
+    if not window or provider.duplex:
+        return False
+    epoch = session.wake_epoch
+    revision = session.voice_settings.get('revision')
+    generation = window.generation
+
+    def current():
+        return (session.provider is provider and session.turn is turn and not session.closed
+                and session.awake and epoch == session.wake_epoch and not session.response
+                and not turn.get('cancelled') and not turn.get('completed')
+                and session.voice_settings.get('revision') == revision
+                and provider.input_window is window and window.generation == generation)
+
+    early = window.premature(now, provider.input_progress()[2])
+    if (not early and current() and not window.overflow and window.max_pause >= 540*32
+            and not turn.get('tail_retried') and provider.pending):
+        # The adapter queues the final transcript immediately behind the stop.
+        # Only inspect the matching item. Never substitute the local ASR text.
+        final = provider.pending[0]
+        if (final.get('type') == 'conversation.item.input_audio_transcription.completed'
+                and session.inputs.get(input_key(final)) is turn):
+            before = window.last_voice
+            try:
+                independent = await session.recognize_tail(window.joined())
+            except (asyncio.TimeoutError, aiohttp.ClientError, ValueError):
+                independent = ''
+            if session.provider is not provider:
+                return True
+            early = (window.last_voice != before or
+                     missing_words(final.get('transcript') or '', independent))
+            session.lifetime.counts['pause_checked'] += 1
+    if not current():
+        # Late checks must not clear a replacement turn's collected audio.
+        return session.provider is not provider
+    if not early:
+        window.clear()
+        return False
+    counts = session.lifetime.counts
+    counts['early_voice_end'] += 1
+    # Never retry tools, an already delivered answer, or a recovery itself.
+    fresh = None if turn.get('tail_retried') or window.overflow else provider.retry_current_input()
+    if fresh:
+        adopted = await session.lifetime.replace_for_question(
+            provider, fresh, lambda: current() and not window.overflow)
+        if adopted:
+            # No yield after adoption. Include the speech received during
+            # the handshake, then hand off to ordinary live input.
+            turn['tail_retried'] = True
+            turn['awaiting_rebind'] = True
+            fresh.append_pcm(window.joined(), history=True)
+            window.clear()
+            counts['voice_tail_recovered'] += 1
+            return True
+    if not current():
+        # Manual cancellation can leave the same reader serving a new turn.
+        # The caller rechecks event ownership before processing the stop.
+        return session.provider is not provider
+    counts['voice_tail_rejected'] += 1
+    await session.sleep_voice()
+    if not session.awake and not session.closed:
+        await session.emit('error',message='刚才的问题没有听完整，请重新唤醒后再说一次。')
+    return True

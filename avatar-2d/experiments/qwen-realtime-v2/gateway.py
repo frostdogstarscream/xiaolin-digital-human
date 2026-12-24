@@ -1208,7 +1208,9 @@ async def main():
     app.on_startup.append(gateway.startup);app.on_shutdown.append(gateway.shutdown)
     async def gone(request):raise web.HTTPGone()
     async def page(request):return web.FileResponse(HERE/'index.html')
-    async def script(request):return web.FileResponse(HERE/'demo.js')
+    async def script(request):
+        source='\n'.join((HERE/name).read_text(encoding='utf8') for name in ('capture_session.js','demo.js'))
+        return web.Response(text=source,content_type='application/javascript')
     async def fay_shim(request):return web.FileResponse(HERE/'fay-https-shim.js')
     app.add_routes([web.get('/',page),web.get('/demo.js',script),web.get('/fay-https-shim.js',fay_shim),web.get('/ws',gateway.socket),
         web.get('/api/poster',gateway.poster_api),web.get('/api/weather',gateway.weather_api),
