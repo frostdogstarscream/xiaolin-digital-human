@@ -83,6 +83,65 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await frame(101,None))['tcp_sliced_frames'],0)
         self.assertEqual(len(sent),8*38)
 
+    async def test_small_tcp_trial_only_splits_three_to_nine_on_fresh_feedback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            env={'AVATAR_RTC_TRIAL':'b3','AVATAR_RTC_SMALL':'1'}
+            def policy():
+                return TransportPolicy.resolve(bundle_host=None,studio=True,env=env,root=root)
+            (root/'.validating').touch()
+            self.assertFalse(policy().small_tcp)
+            env['AVATAR_RTC_SLICE']='1'
+            self.assertTrue(policy().summary()['small_tcp'])
+            (root/'activated.json').touch()
+            self.assertNotIn('small_tcp',policy().summary())
+
+        async def trial(count, route=3, enabled=True, age=0, late=0, oversleep=0):
+            now=[.02]
+            actual, expected = [], []
+            async def send(packet):
+                actual.append(packet)
+            async def sleep(delay):
+                now[0]+=delay+oversleep
+            p=VideoPacer(send,11,lambda:now[0],sleep,smooth=True)
+            p.fine=p.slice_tcp=True
+            p.small_tcp=enabled
+            p.observe_path({'route_id':route})
+            now[0]+=age
+            p.last_frame=now[0]-.020-late
+            start=now[0]
+            p.packet_count=count
+            for i in range(count):
+                packet=self.rtp(11,i)+bytes(1188)
+                expected.append(packet)
+                await p(packet)
+                # Audio and repair packets keep their timing.
+                for kind in (22,33):
+                    instant=now[0]
+                    packet=self.rtp(kind,i)
+                    expected.append(packet)
+                    await p(packet)
+                    self.assertEqual(now[0],instant)
+            self.assertEqual(expected,actual)
+            stats=p.snapshot()
+            self.assertEqual(p.snapshot()['tcp_small_frames'],0)
+            return now[0]-start,stats
+        for count in range(3,10):
+            elapsed,stats=await trial(count)
+            self.assertAlmostEqual(elapsed,count*.001)
+            self.assertEqual(stats['tcp_small_spread'],1)
+            self.assertEqual(stats['tcp_small_frames'],1)
+            self.assertLessEqual(stats['max_burst_bytes'],2400)
+        for kwargs in [dict(route=0),dict(route=1),dict(route=2),dict(enabled=False),
+                       dict(age=1.8),dict(late=.010)]:
+            elapsed,stats=await trial(9,**kwargs)
+            self.assertEqual((elapsed,stats['tcp_small_spread']),(0,0))
+        for count in (1,2,10,25,51):
+            self.assertEqual(await trial(count),await trial(count,enabled=False))
+        elapsed,stats=await trial(9,oversleep=.015)
+        self.assertEqual(stats['pacing_waits'],1)
+        self.assertLess(elapsed,.018)
+
     async def test_sender_close_records_trace_only_and_includes_unsampled_tail(self):
         from performance_monitor import PerformanceMonitor
         async def send(pkt):

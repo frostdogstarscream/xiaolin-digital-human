@@ -30,6 +30,13 @@ class TrialLinkTests(unittest.TestCase):
                     record(trial='b3',slice_tcp=True,trace_sends=True)]:
             self.assertFalse(matches_plan(bad,slot))
         self.assertFalse(matches_plan(record(trial='b3',slice_tcp=True),dict(slot,config='b3')))
+        small=record(trial='b3',slice_tcp=True,small_tcp=True)
+        self.assertFalse(matches_plan(small,slot))
+        small['variant']='b4small'
+        expected=dict(slot,config='b4small')
+        self.assertTrue(matches_plan(small,expected))
+        small['result']['transport']['small_tcp']=False
+        self.assertFalse(matches_plan(small,expected))
 
     def test_failed_later_wake_is_distinct_from_intro_and_trace_overflow(self):
         from rtc_trial_dataset import fields_for

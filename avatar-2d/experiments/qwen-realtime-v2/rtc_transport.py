@@ -23,6 +23,7 @@ class TransportPolicy:
     yield_repeats: bool = False
     slice_tcp: bool = False
     tcp_buffer: str = ''
+    small_tcp: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -43,6 +44,8 @@ class TransportPolicy:
                    smooth=smooth, trial=trial,
                    trace_sends=trial=='b3' and env.get('AVATAR_RTC_TX_TRACE')=='1',
                    slice_tcp=trial=='b3' and env.get('AVATAR_RTC_SLICE')=='1',
+                   small_tcp=(trial=='b3' and env.get('AVATAR_RTC_SLICE')=='1'
+                              and env.get('AVATAR_RTC_SMALL')=='1'),
                    tcp_buffer='hold' if buffer=='1' else buffer,
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
@@ -58,6 +61,7 @@ class TransportPolicy:
         return dict(pacing=self.pacing, playout_ms=self.playout_ms,
                     smooth=self.smooth, trial=self.trial,
                     **({'slice_tcp': True} if self.slice_tcp else {}),
+                    **({'small_tcp': True} if self.small_tcp else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
                     **({'yield_repeats': True} if self.yield_repeats else {}),
                     **({'trace_sends': True} if self.trace_sends else {}))
@@ -110,7 +114,7 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     if policy.pacing or policy.probe or getattr(player,'trace_sender',False):
         VideoPacer.install(pc, video.sender, enabled=policy.pacing, smooth=policy.smooth,
                            coalesce=policy.trial in ('stable','b3'), fine=policy.trial=='b3',
-                           slice_tcp=policy.slice_tcp,
+                           slice_tcp=policy.slice_tcp, small_tcp=policy.small_tcp,
                            trace_sends=policy.trace_sends, yield_repeats=policy.yield_repeats)
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
@@ -177,6 +181,7 @@ class VideoPacer:
         self.tx = None
         self.yield_repeats = False
         self.slice_tcp = self.slicing = False
+        self.small_tcp = self.small_frame = False
         self.tcp_until = 0.
         self.repeat_delay = self.feedback_until = 0.
         self.packet_count = 0
@@ -203,7 +208,7 @@ class VideoPacer:
 
     @classmethod
     def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False,
-                yield_repeats=False, slice_tcp=False):
+                yield_repeats=False, slice_tcp=False, small_tcp=False):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -212,6 +217,7 @@ class VideoPacer:
         pacer = cls(transport._send_rtp, sender._ssrc, enabled=enabled, smooth=smooth)
         pacer.fine = fine
         pacer.slice_tcp = slice_tcp and pacer.smooth and fine
+        pacer.small_tcp = small_tcp and pacer.slice_tcp
         pacer.yield_repeats = yield_repeats and coalesce
         if trace_sends:
             streams = {'video': sender._ssrc, 'rtx': getattr(sender, '_rtx_ssrc', None)}
@@ -300,6 +306,7 @@ class VideoPacer:
 
     def reset_stats(self):
         self.sliced = 0
+        self.small_candidates = self.small_spread = 0
         self.yielded = 0
         self.peak = self.waits = self.frames = self.duplicates = 0
         self.pressure_skips = 0
@@ -320,6 +327,8 @@ class VideoPacer:
                                         if self.clock() < self.feedback_until else 0)
         if self.slice_tcp:
             row['tcp_sliced_frames'] = self.sliced
+            row['tcp_small_frames'] = self.small_candidates
+            row['tcp_small_spread'] = self.small_spread
         if self.tx:
             for name, counters in self.tx.values():
                 counters.snapshot(row, name)
@@ -343,6 +352,16 @@ class VideoPacer:
                     # carry-over credit, and no change on unknown/UDP paths.
                     self.slicing = (self.slice_tcp and self.start < self.tcp_until
                                     and self.packet_count >= 10 and late < .014)
+                    # At 50 Hz, a 4 Mbps stream averages just 10 kB per
+                    # frame. Many of those access units fall below the large
+                    # frame threshold. Give the audio sender a chance to run
+                    # between pairs, staying inside this frame's deadline.
+                    small = (self.slice_tcp and self.start < self.tcp_until
+                             and 3 <= self.packet_count < 10)
+                    self.small_frame = self.small_tcp and small and late < self.packet_count * .001
+                    self.small_candidates += int(small)
+                    if self.small_frame:
+                        self.span = self.packet_count * .001 - late
                     if self.slicing:
                         self.span = max(0., min(.014, self.packet_count*.00072)-late)
                         self.sliced += 1
@@ -358,14 +377,19 @@ class VideoPacer:
                 groups = min(groups, 8 if self.fine else 5) if self.count >= 10 else 0
                 if self.slicing:
                     groups = min(12, (self.count+2)//3)
+                elif self.small_frame:
+                    groups = (self.count+1)//2
             slot = self.index*groups//max(1,self.count)
-            span = self.span if self.slicing else min(self.span if self.smooth else .015, self.count*.00048)
+            span = (self.span if self.slicing or self.small_frame else
+                    min(self.span if self.smooth else .015, self.count*.00048))
             target = span*slot/max(1,groups-1)
             delay = target - (self.clock()-self.start)
             if delay > .0005 and self.index < self.count:
                 before = self.clock()
                 await self.sleep(delay)
                 elapsed = self.clock()-before
+                if self.small_frame and not self.waited:
+                    self.small_spread += 1
                 self.oversleep = max(self.oversleep,elapsed-delay)
                 self.waited += elapsed
                 self.longest = max(self.longest,self.waited)
