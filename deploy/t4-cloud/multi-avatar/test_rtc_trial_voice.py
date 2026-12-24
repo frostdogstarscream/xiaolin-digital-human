@@ -42,6 +42,13 @@ class VoiceSummary(unittest.TestCase):
                  playback="playing", stop_to_play_ms=1942, browser="browser", play_notice_to_sound_ms=-14),
             dict(index=2, requests="other")])
 
+    def test_interrupted_and_pass_are_not_missing_data(self):
+        self.write("requests", phase="interrupted_voice", endpoint_path="pass")
+        out = voice_snapshot(self.root, self.release, {})
+        self.assertEqual(out["rows"], [
+            dict(index=1, requests="interrupted_voice", endpoint_path="pass")])
+        self.assertNotIn("private", json.dumps(out))
+
     def test_incomplete_trace_corrupt_data_and_limits(self):
         with self.assertRaises(ValueError):
             voice_snapshot(self.root, "", {})

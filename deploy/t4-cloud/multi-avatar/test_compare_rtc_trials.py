@@ -15,6 +15,55 @@ class MatchedTrials(unittest.TestCase):
                      link_written='329000',link_drained='329000',proxy_port='19492')
         return turns
 
+    def switch_rows(self):
+        turns=self.calibrated()
+        for r in self.runs:
+            on=r['arm']=='B'
+            r.update(config='b4small' if on else 'b4slice',build='same',slice_enabled='True',
+                     small_enabled=str(on),pause_enabled='False',pause_vad='600',pause_barge='False',
+                     pause_kiosk='True',small_frames='320',small_spread='315' if on else '0')
+        return turns
+
+    def test_same_package_requires_explicit_pair_and_measured_activation(self):
+        turns=self.switch_rows()
+        def compare(switch):
+            return summarize(self.runs,turns,'A','B',['1'],mode='calibrated',model='flash',switch=switch)
+        self.assertEqual(compare('small')['results']['B']['n'],6)
+        for switch in (None,'pause','other'):
+            with self.assertRaises(ValueError):
+                compare(switch)
+        for index,k,v in [(0,'small_spread','1'),(1,'small_enabled','False'),(2,'small_frames',''),
+                          (1,'small_spread','0'),(1,'small_spread','321'),(1,'pause_enabled','True'),
+                          (0,'build','other'),(3,'config','b4small'),(2,'pause_vad','650'),
+                          (1,'slice_enabled','False'),(3,'pause_barge','True')]:
+            saved=self.runs[index][k]
+            self.runs[index][k]=v
+            with self.assertRaises(ValueError):
+                compare('small')
+            self.runs[index][k]=saved
+        for r in self.runs:
+            if r['arm']=='B':
+                r['history']='256'
+        with self.assertRaises(ValueError):
+            compare('small')
+
+    def test_pause_switch_requires_ordinary_and_both_controls(self):
+        self.switch_rows()
+        for r in self.runs:
+            on=r['arm']=='B'
+            r.update(mode='ordinary',ice='prflx',relay='',observed='6',metered='6',
+                     shape_checks='6',head_tail='6',pauses='0',link_bytes='0',timer='',proxy_port='',
+                     config='b4margin' if on else 'b4slice',small_enabled='False',small_spread='',
+                     pause_enabled=str(on),margin_enabled=str(on))
+        def compare():
+            return summarize(self.runs,self.turns,'A','B',['1'],model='flash',switch='pause')
+        self.assertEqual(compare()['results']['A']['n'],12)
+        for i,k in [(0,'margin_enabled'),(1,'pause_enabled'),(2,'margin_enabled'),(3,'peer_stable')]:
+            old=self.runs[i].pop(k)
+            with self.assertRaises(ValueError):
+                compare()
+            self.runs[i][k]=old
+
     def test_calibrated_evidence_and_freeze_duration_normalization(self):
         turns=self.calibrated()
         self.runs[0].pop('age_512_1023')

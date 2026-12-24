@@ -41,8 +41,30 @@ def distribution(values, *, signed=False):
                 low=values[0], high=values[-1])
 
 
+SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin')}
+
+
+def verify_switch(row, switch, enabled):
+    """A same-binary experiment needs evidence of the setting on each peer."""
+    if (row.get('config') != SWITCHES[switch][int(enabled)] or row.get('slice_enabled')!='True'
+            or row.get('small_enabled')!=str(switch=='small' and enabled)
+            or row.get('pause_enabled')!=str(switch=='pause' and enabled)
+            or row.get('buffer_policy') or row.get('pause_vad')!='600'
+            or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
+        raise ValueError('Unverified runtime switch '+row['run'])
+    if switch=='pause':
+        if row['mode']!='ordinary' or row.get('margin_enabled')!=str(enabled):
+            raise ValueError('Unknown pause mode '+row['run'])
+    elif switch=='small':
+        targets = int(row.get('small_frames') or -1)
+        actual = int(row.get('small_spread') or -1)
+        if (row['mode'] not in ('calibrated','relay_tcp') or targets<=0
+                or not 0<=actual<=targets or (actual>0)!=enabled):
+            raise ValueError('No matching small frame evidence '+row['run'])
+
+
 def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='ordinary',
-              previous_control=False, strict=False):
+              previous_control=False, strict=False, switch=None):
     if mode not in MODES or model not in ('flash','plus'):
         raise ValueError('Unsupported comparison')
     count = 6 if mode=='ordinary' else 3
@@ -50,7 +72,9 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
             'weak':('relay','tcp'), 'calibrated':('relay','tcp')}[mode]
     if reference == candidate or not blocks:
         raise ValueError("Distinct arms and at least one block required")
-    strict = strict or mode=='calibrated'
+    if switch is not None and switch not in SWITCHES:
+        raise ValueError('Unknown switch')
+    strict = strict or mode=='calibrated' or switch is not None
     if strict:
         if previous_control or len(set(blocks))!=len(blocks):
             raise ValueError('Independent blocks required')
@@ -86,6 +110,8 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
         seen.add(key)
         if strict:
             verify_strict(row)
+            if switch is not None:
+                verify_switch(row, switch, row['arm']==candidate)
         if mode=='weak' and row.get('timer') not in ('legacy','',None):
             raise ValueError('Unexpected timer '+key)
         if mode in ('weak','calibrated') and (row.get('profile')!='tcp6-stall300-period6'
@@ -115,8 +141,10 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
     if len(context) != 1 or set(order) != set(blocks):
         raise ValueError("Different environments or missing blocks")
     if strict and (len({r['route_before'] for r in selected})!=1 or len({r['site'] for r in selected})!=1
-                   or len({r['build'] for r in selected})!=2):
-        raise ValueError('Changed network, changed site or identical packages')
+                   or len({r['build'] for r in selected})!=(1 if switch is not None else 2)):
+        raise ValueError('Changed network, changed site or unexpected package count')
+    if switch is not None and len({(r['pacing'],r['history'],r['playout']) for r in selected})!=1:
+        raise ValueError('Inconsistent peer settings across switches')
     if any(seq != [reference,candidate,candidate,reference] for seq in order.values()):
         raise ValueError("Incomplete or unordered comparison")
     results = {}
@@ -196,6 +224,7 @@ if __name__=='__main__':
     parser.add_argument('--model',choices=['plus','flash'],default='plus')
     parser.add_argument('--mode',choices=MODES,default='ordinary')
     parser.add_argument('--strict',action='store_true',help='Independent full blocks with inspected path and wake evidence.')
+    parser.add_argument('--switch',choices=SWITCHES,help='Strict same-build comparison with measured switch evidence.')
     parser.add_argument('--previous-control',action='store_true',
                         help='Use the adjacent closing control of the preceding block as the opening control.')
     parser.add_argument('--observed',action='store_true',
@@ -204,8 +233,8 @@ if __name__=='__main__':
     if args.observed and args.previous_control:
         parser.error('Overlapping controls are only supported in a matched comparison')
     report = observed if args.observed else summarize
-    if args.strict and args.observed:
+    if (args.strict or args.switch) and args.observed:
         parser.error('Descriptive reports must retain incomplete attempts')
-    extra={} if args.observed else dict(previous_control=args.previous_control,strict=args.strict)
+    extra={} if args.observed else dict(previous_control=args.previous_control,strict=args.strict,switch=args.switch)
     print(json.dumps(report(read(args.folder,'runs'),read(args.folder,'turns'),
                             args.reference,args.candidate,args.blocks,model=args.model,mode=args.mode,**extra),indent=2))

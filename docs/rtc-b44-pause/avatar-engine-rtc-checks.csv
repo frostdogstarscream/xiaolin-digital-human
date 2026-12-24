@@ -1,0 +1,5 @@
+run,slot,scenario,min_observations,exit_code,complete_summary,summary_count,reason,trial_idle,site_idle,site,snapshot
+9190d8bd0e2d-gap800,V01,gap800,3,0,1,3,,True,True,d3268c36bbea,aae7b59d6bf734b9
+06e288fb788b-gap1000,V02,gap1000,3,0,1,3,,True,True,d3268c36bbea,aae7b59d6bf734b9
+fbe812f7e6c4-gap1200,V03,gap1200,3,1,0,,truncated_input,True,True,d3268c36bbea,aae7b59d6bf734b9
+084e11d1c569-basic,V04,basic,3,0,1,3,,True,True,d3268c36bbea,aae7b59d6bf734b9

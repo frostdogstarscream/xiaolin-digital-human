@@ -26,10 +26,10 @@ VOICE_FIELDS = frozenset("""
     input_wait_ms lookahead_ms infer_batch_ms compose_push_ms rtc_queue_ms
 """.split())
 VOICE_STAGES = frozenset("""
-    first_pcm failed provider_error interrupted cancelled disconnected stopped
+    first_pcm failed provider_error interrupted interrupted_voice cancelled disconnected stopped
     superseded retired completed playing browser timeout waiting closed empty
 """.split())
-VOICE_PATHS = frozenset(("normal", "complete", "hold", "fallback", "timeout", "defer"))
+VOICE_PATHS = frozenset(("normal", "complete", "hold", "fallback", "timeout", "defer", "pass"))
 VOICE_LIMIT = 128
 
 
