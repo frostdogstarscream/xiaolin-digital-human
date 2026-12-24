@@ -5,7 +5,9 @@ const portByMode=new Map(Object.entries({
 }));
 function scenarioFor(mode){
   if(portByMode.has(mode))return 'relay_tcp';
-  if(mode==='direct')return 'basic';
+  // Keep the legacy ICE trial separate from the voice runner's "direct".
+  if(['direct','fallback','media_failure'].includes(mode))return 'basic';
+  if(mode==='barge')return 'direct';
   return mode;
 }
 // Only install on the disposable test page. Redirect TCP solely when the
@@ -24,26 +26,29 @@ async function instrument(p,mode){
      }
     };
    },portByMode.get(mode));
-   await p.addInitScript(()=>{
+   const maxFrames=mode==='extended'?400000:['standby','soak'].includes(mode)?40000:12000;
+   await p.addInitScript(limit=>{
     window.trialFrames=[];
+    window.trialFrameOverflow=0;
     document.addEventListener('DOMContentLoaded',()=>{
      const v=document.querySelector('#avatar');if(!v)return;
      const tick=(_,m)=>{
-      if(trialFrames.length<12000)trialFrames.push([m.presentedFrames,Math.round(m.presentationTime),Math.round(m.receiveTime),Math.round(m.processingDuration*1000),Math.round(m.expectedDisplayTime)]);
+      if(trialFrames.length<limit)trialFrames.push([m.presentedFrames,Math.round(m.presentationTime),Math.round(m.receiveTime),Math.round(m.processingDuration*1000),Math.round(m.expectedDisplayTime)]);
+      else window.trialFrameOverflow++;
       v.requestVideoFrameCallback(tick);
      };v.requestVideoFrameCallback(tick);
     });
-   });
+   },maxFrames);
    if(scenarioFor(mode)==='relay_tcp'){
     const goto=p.goto.bind(p);
     p.goto=(url,...args)=>goto(url+'?rtc_route=tcp',...args);
    }
-   if(mode==='direct')await exerciseFallback(p);
+   if(['direct','fallback','media_failure'].includes(mode))await exerciseFallback(p,mode==='media_failure');
 }
 // Browser-only fault injection. Reject the first two offers before any
 // signaling, then require real TCP playback followed by autonomous UDP recovery.
-async function exerciseFallback(page){
-  await page.addInitScript(()=>{
+async function exerciseFallback(page,connectedFailure=false){
+  await page.addInitScript(failAfterConnect=>{
     const Peer=window.RTCPeerConnection;
     window.trialEvents=[];
     const fetchOffer=window.fetch.bind(window);
@@ -67,10 +72,16 @@ async function exerciseFallback(page){
         const probe=this.getTransceivers().length===1;
         const event={tier,probe,ms:Math.round(performance.now())};
         trialEvents.push(event);
-        if(trialEvents.length<=2){
+        if(!failAfterConnect&&trialEvents.length<=2){
           event.injected=true;
           throw new DOMException('Synthetic negotiation failure','OperationError');
         }
+        const close=this.close.bind(this);
+        this.close=()=>{
+          const result=close();
+          if(this.connectionState==='closed')event.closedMs??=Math.round(performance.now());
+          return result;
+        };
         this.addEventListener('icecandidate',({candidate:c})=>{
           if(c?.protocol==='udp'&&c.type==='srflx')event.reflexiveMs??=Math.round(performance.now());
         });
@@ -81,14 +92,35 @@ async function exerciseFallback(page){
           const local=stats.get(stats.get(transport?.selectedCandidatePairId)?.localCandidateId);
           event.selected=local?.candidateType==='relay'?local.relayProtocol:local?.candidateType;
           event.readyMs=Math.round(performance.now());
+          document.querySelector('#avatar')?.requestVideoFrameCallback(()=>{
+            if(qwenDemo.pc===this && this.connectionState==='connected')
+              event.frameMs??=Math.round(performance.now());
+          });
         });
         return super.setLocalDescription(desc);
       }
     };
-  });
+  },connectedFailure);
   const goto=page.goto.bind(page);
   page.goto=async(...args)=>{
     const result=await goto(...args);
+    if(connectedFailure){
+      await page.waitForFunction(()=>trialEvents[0]?.selected==='prflx'&&trialEvents[0]?.frameMs&&
+        qwenDemo.ready&&qwenDemo.listening&&qwenDemo.wakeState==='waiting',null,{timeout:40000});
+      // A controlled peer-state event only. No host routes or NICs are changed.
+      await page.evaluate(()=>{
+        const peer=qwenDemo.pc;
+        trialEvents[0].failureMs=Math.round(performance.now());
+        Object.defineProperty(peer,'connectionState',{value:'failed',configurable:true});
+        try{peer.dispatchEvent(new Event('connectionstatechange'));}
+        finally{delete peer.connectionState;}
+      });
+      await page.waitForFunction(()=>trialEvents[0]?.closedMs &&
+        trialEvents.some(r=>r.tier===2&&r.selected==='udp'&&r.frameMs&&r.closedMs) &&
+        trialEvents.some((r,i)=>i>0&&r.tier===1&&!r.probe&&r.selected==='prflx'&&r.frameMs) &&
+        qwenDemo.ready&&qwenDemo.listening&&qwenDemo.wakeState==='waiting',null,{timeout:115000});
+      return result;
+    }
     await page.waitForFunction(()=>trialEvents.some(r=>r.selected==='tcp') &&
       trialEvents.some(r=>r.tier===1&&!r.probe&&r.selected==='prflx') &&
       qwenDemo.ready&&qwenDemo.listening&&qwenDemo.wakeState==='waiting',null,{timeout:115000});
@@ -128,7 +160,9 @@ async function lateWake(page) {
 // The caller owns the idle-session guard, TLS pin and disposable browser.
 // Pass the preparation result of peizong_voice_test.prepare and the session health.
 async function runTrial({browser,run,mode,health,release,collect,observeLate=false}) {
-  if(!portByMode.has(mode)&&!['ordinary','reconnect','relay','relay_tcp','direct'].includes(mode))
+  if(!portByMode.has(mode)&&!['ordinary','reconnect','relay','relay_tcp','direct','fallback','media_failure',
+    'barge','edge','dialogue','phrases','stops','busy','long','onset','gap800','gap1000','gap1200',
+    'idle','standby','soak','extended'].includes(mode))
     throw Error('Unknown B3 test');
   if(!/^[a-f0-9]{12}$/.test(release)||health.release_id!==release||
      health.model!=='qwen-audio-3.1-realtime-flash'||health.avatar_id!=='peizong'||
@@ -143,7 +177,8 @@ async function runTrial({browser,run,mode,health,release,collect,observeLate=fal
         try{
           const follow=portByMode.has(mode)&&(mode!=='weak'||observeLate);
           const late=follow?await lateWake(page):[];
-          const data=await page.evaluate(()=>({frames:window.trialFrames,events:window.trialEvents}));
+          const data=await page.evaluate(()=>({frames:window.trialFrames,events:window.trialEvents,
+            overflow:window.trialFrameOverflow}));
           const wakes=await page.evaluate(()=>window.probe?.wakeTrace||[]);
           await collect({...data,late,wakes});
         }finally{await close(...args);}

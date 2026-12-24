@@ -6,6 +6,31 @@ const release='abcd01234567';
 const health={release_id:release,model:'qwen-audio-3.1-realtime-flash',avatar_id:'peizong',
   session_present:false,rtc_connected:false};
 
+test('voice interruption never installs route fault injection, including legacy alias',async()=>{
+  const {scenarioFor}=require('./rtc_trial_browser.cjs');
+  for(const mode of ['barge','fallback','media_failure','direct','extended','standby']){
+    const scripts=[];
+    const goto=async()=>{};
+    const page={goto,addInitScript:async(fn,arg)=>scripts.push({fn,arg})};
+    await instrument(page,mode);
+    const fault=['direct','fallback','media_failure'].includes(mode);
+    assert.equal(scenarioFor(mode),fault?'basic':mode==='barge'?'direct':mode);
+    assert.equal(page.goto!==goto,fault);
+    assert.equal(scripts.length,fault?2:1);
+    if(fault)assert.equal(scripts[1].arg,mode==='media_failure');
+    const context={document:{addEventListener:(name,fn)=>fn(),querySelector:()=>({
+      requestVideoFrameCallback:cb=>{context.tick=cb;}
+    })}};
+    context.window=context;
+    require('node:vm').runInNewContext('('+scripts[0].fn.toString()+')(1)',context);
+    context.tick(0,{presentedFrames:1});
+    context.tick(1,{presentedFrames:2});
+    assert.equal(context.trialFrames.length,1);
+    assert.equal(context.trialFrameOverflow,1);
+    assert.equal(scripts[0].arg,mode==='extended'?400000:mode==='standby'?40000:12000);
+  }
+});
+
 test('reject any mixed model, non-test role, different release or active session',async()=>{
   for(const patch of [{model:'plus'},{avatar_id:'xiaolin'},{release_id:'other'},
                       {rtc_connected:true},{session_present:true},{render_error:'unavailable'}]){
