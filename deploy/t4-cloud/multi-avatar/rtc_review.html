@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>传输与首声复核 · 范晓晴 D</title>
+<style>
+*{box-sizing:border-box}html{background:#f4f6f8;color:#132937;font:15px/1.58 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+body,h1,h2,h3,p{margin:0}button,input,select{font:inherit;color:inherit}button,select,a{cursor:pointer}
+:focus-visible{outline:3px solid #008876;outline-offset:3px}
+button,select,input,.btn{display:inline-block;padding:8px 13px;text-decoration:none;background:white;border:1px solid #d2dce2;border-radius:7px;max-width:100%;min-width:0}
+select,input{width:100%;padding:9px}button:hover:enabled,select:hover,.btn:hover{border-color:#008876;color:#00675a}button:disabled{color:#87909c;cursor:default}
+[hidden]{display:none!important}.bar,.brand,.row,nav,.tools,.mark,.chips,.pager,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.wrap{width:min(1328px,94%);margin:0 auto}.bar,.row,.pager{justify-content:space-between}header{background:#122b3a;color:#eaf6fa}
+.bar{min-height:60px;padding:9px 0}.brand{font-size:16px;font-weight:650}.brand svg{color:#72ddbe}.brand i{height:18px;width:1px;background:#58717e}
+.neutral{color:#b8cbd8;font-size:14px}.small,small{color:#526777;font-size:13px}.red{color:#a13621}.good{color:#006959}
+h1{font-size:clamp(25px,2.6vw,34px);letter-spacing:-.8px}h2{font-size:19px}summary{cursor:pointer;color:#00695c}summary:focus-visible{outline-offset:2px}#comparison .split{align-items:stretch}h3{font-size:16px}
+main{padding:27px 0 50px}.flag{font-size:14px;color:#914214;background:#fff2e0;padding:7px 13px;border:1px solid #efd4b5;border-radius:20px}
+.flag:before,.pill:before{content:"";display:inline-block;border-radius:50%;width:7px;height:7px;background:currentColor;margin-right:7px;vertical-align:2px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:white;border:1px solid #dde4ea;border-radius:12px;margin:20px 0 16px;padding:18px 0}
+.stat{border-left:1px solid #e0e7ea;padding:0 24px}.stat:first-child{border:none}.stat b{display:block;font-size:29px;font-weight:600;line-height:1.32}
+.stat p{font-size:13px;color:#526777}.stat>div{font-size:14px}.stat abbr{font-weight:400;font-size:15px;color:#526777}
+nav{gap:28px;border-bottom:1px solid #d4dce3;margin-bottom:18px}
+nav button{border:0;background:none;padding:10px 1px;border-radius:0;font-weight:600;border-bottom:3px solid transparent}
+nav button[aria-pressed=true]{color:#00695c;border-color:#008876}
+.card{background:white;border:1px solid #dae3e8;border-radius:12px;padding:21px;min-width:0}
+.tools{gap:16px;align-items:end;margin-bottom:18px}
+label{display:block;flex:1 1 150px}label span{display:block;color:#4b6272;font-size:13px;margin-bottom:4px}
+label.wider{flex-grow:2;flex-basis:210px}.tools .clear{background:#f4f7f8;margin-bottom:1px}.split{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(325px,1fr);gap:18px;align-items:start}
+.dot{height:11px;width:11px;display:inline-block;border-radius:3px;margin-right:7px}
+.legend,.reference{color:#3d5c73}.candidate{color:#007866}.a{background:#52748d}.b{background:#008675}
+.mt{margin-top:16px}.label{font-size:13px;font-weight:500;padding:3px 9px;border-radius:5px;background:#edf2f6;color:#476175;white-space:nowrap}
+.pill{display:inline-block;color:#006555;background:#e8f6f1;border-radius:5px;padding:3px 8px;font-size:13px;white-space:nowrap}
+.pill.warn{background:#fff0e9;color:#a1391d}.pill:before{width:6px;height:6px}
+.tablebox{max-width:100%;overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px;text-align:right;white-space:nowrap}
+th{font-weight:500;font-size:13px;color:#526777;background:#f4f7f9}td,th{padding:10px 11px;border-bottom:1px solid #e5eaee}tbody tr:last-child td{border:0}
+td:first-child,th:first-child{text-align:left}.card p{max-width:72em}.notice{color:#536777;margin-top:12px;font-size:13px;line-height:1.7}
+.axis{display:grid;grid-template-columns:118px minmax(80px,1fr) 74px;gap:4px 12px;align-items:center;margin:14px 0}
+.axis .name{grid-row:span 2;font-size:14px}.axis b{text-align:right;line-height:1.25;font-weight:600}
+.axis .track{height:9px;background:#eff3f6;border-radius:2px;overflow:hidden}.axis .fill{height:100%;border-radius:2px}
+hr{border:0;border-top:1px solid #dce5eb;margin:14px 0}
+.framed{background:#f5f8fa;border-radius:8px;padding:12px 14px}.help{padding:13px 16px;border-radius:6px;color:#415a6a;background:#eaf1f5;line-height:1.65;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.grid>b{font-size:16px}
+.link{border:0;background:transparent;text-decoration:underline;text-underline-offset:3px;padding:4px 1px;color:#006f60}
+.action,.btn.action{background:#006a5e;border-color:#006a5e;color:#fff}
+.action:hover:enabled,.btn.action:hover{color:white;background:#005d51}
+.pager{margin-top:15px}.pager button{font-size:13px}
+.runs td{padding:7px 10px}.runs tbody tr:hover{background:#f4faf9}.runs tr[aria-current=true]{background:#e7f6f3}
+.runs button{font-weight:600;min-width:48px;text-align:left}.stages .card{margin-bottom:12px}.line{line-height:1.6}.stages p{margin-top:8px;color:#405968}
+#answerGrid td,#answerGrid th{padding:8px 5px;font-size:13px}.detail{overflow-wrap:anywhere}.detail .grid{font-size:14px}
+.detail .grid div{display:flex;flex-direction:column}.detail .grid strong{font-size:17px;font-weight:600}
+footer{margin-top:22px}.key{font:13px/1.4 Consolas,monospace}
+@media(max-width:1080px){.split{grid-template-columns:1fr}.stat{padding:0 15px}#detail{scroll-margin-top:5px}.tools{gap:12px}.card{padding:16px}}
+@media(max-width:760px){.wrap{width:92%}main{padding-top:16px}.stats{grid-template-columns:repeat(2,minmax(0,1fr));padding:0}.stat{padding:12px}.stat:nth-child(3){border-left:none}.stat:nth-child(n+3){border-top:1px solid #e0e7ea}.stat b{font-size:24px}.stat p{font-size:12px}.tools{gap:8px}label,label.wider{flex:1 1 45%}#comparison label.wider{flex-basis:100%}.flag{font-size:12px;padding:4px 10px}.bar{gap:3px;align-items:start;flex-direction:column}.brand{font-size:15px}.neutral{font-size:12px}nav{gap:16px}nav button{font-size:14px}.axis{grid-template-columns:105px 1fr 55px;gap:5px 9px}.card{padding:14px}.axis .name,.axis b{font-size:13px}td,th{padding:9px 7px}.stat abbr{font-size:13px}.row{gap:8px}.actions{gap:7px}h2{font-size:17px}.runs td{padding:7px 6px}.stats{margin-top:14px}.pager{font-size:13px}.pager .actions{gap:4px}}
+</style>
+<header><div class="wrap bar">
+ <span class="brand"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="M1 14h5l4-10 6 20 5-14 3 4h3" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></svg>数字人引擎<i></i>范晓晴 D</span>
+ <span class="neutral">4090 接收端　 /　千问 Flash　 /　离线报告</span>
+</div></header>
+<main class="wrap">
+ <div class="row"><div><h1>传输与首声复核</h1><p id="intro" class="small"></p></div>
+  <strong class="flag">B4 待验收 · 未切换角色</strong></div>
+ <section id="stats" class="stats" aria-label="全部记录汇总"></section>
+ <nav aria-label="报告视图">
+  <button data-view="comparison">配对对照</button><button data-view="browse">逐场记录</button><button data-view="gates">验收与回退</button>
+ </nav>
+ <section id="comparison">
+  <div class="tools">
+   <label class="wider"><span>对照批次</span><select id="batch"></select></label>
+   <label class="wider"><span>线路或网况与试验项</span><select id="contrast"></select></label>
+   <button id="inspect" class="action">查看组内场次 ↗</button>
+  </div>
+  <div class="split"><div class="card" id="chart"></div><div class="card" id="pairData"></div></div>
+  <p class="notice">每组采用 A / B / B / A 顺序，按批次原清单复算。冻结和丢包为合计，首声按逐问统计，帧率与音画指标为逐场中位数。不同批次的 A 与 B 配置可能不同。完整组以外的失败和补测保留在逐场记录。</p>
+ </section>
+ <section id="browse" hidden>
+  <div class="tools">
+   <label class="wider"><span>批次</span><select id="stage"></select></label>
+   <label><span>测试场景</span><select id="mode"></select></label>
+   <label><span>筛选</span><select id="filter"></select></label>
+   <label><span>搜索场次或构建</span><input id="search" type="search" placeholder="例如 R19"></label>
+   <button class="clear" id="reset">清除筛选</button>
+  </div>
+  <div class="split">
+   <div class="card">
+    <div class="row"><h2 id="found" aria-live="polite"></h2><span class="small" id="matched"></span></div>
+    <div class="tablebox mt"><table class="runs">
+     <thead><tr><th>场次</th><th>场景</th><th>分组</th><th>首声中位</th><th>冻结总时长</th><th>记录</th></tr></thead>
+     <tbody id="body"></tbody></table></div>
+     <div class="pager"><span id="page"></span><div class="actions"><button id="prev">上一页</button><button id="next">下一页</button></div></div>
+     <p class="notice">时间均为毫秒。空缺用横线表示，星号标记部分窗口。未完成场次可能只有部分监控窗口。横向滑动可查看窄屏表格。选中场次可看分段和线路。</p>
+   </div>
+   <div class="card detail" id="detail" tabindex="-1"></div>
+  </div>
+ </section>
+ <section id="gates" class="stages" hidden>
+  <div class="card"><div class="row"><h2>B4 真实链路</h2><span class="pill warn">仍有阻断项</span></div>
+  <p>原 D 版已真人验收。新引擎继续核对 1080 × 1920、50 FPS、语音完整、口型、打断、长停顿、待机、重连和每条线路的首声。弱网仍有冻结，不能用一场成功或平均改善替代异常场复核。</p>
+  <p>保留 D 版 0364adabed02 和原部署。在 94 服务器 GPU 0 验证副本关闭单项试验开关并重建即可撤销试验。6444 现场入口与 6445 公网入口不在本页控制范围内。</p></div>
+  <div class="card"><div class="row"><h2>B5 至 E 独立开发</h2><span class="pill">虚构角色离线验证</span></div>
+  <p>琥珀、青蓝和鸢尾仅用于本机验证。已试验非 LiveTalking 口型接入、纯语音会话、独立问答和记忆、权限、版本回滚及 Windows 工作台。真实云模型、业务接入、部署与真人验收仍需分项验证。</p></div>
+  <div class="card"><div class="row"><h2>小霖与正式部署</h2><span class="pill warn">尚未执行</span></div>
+  <p>保留小霖原始服务、素材、音色、口型权重和业务数据。真实迁移需范晓晴新引擎全量回归、真人验收和迁移授权。正式发布另需明确确认。</p></div>
+ </section>
+ <footer class="small">静态本机记录。页面不读取麦克风、不连接服务，也没有发布或切换入口。</footer>
+</main>
+<script>
+"use strict";
+const data=/*DATA*/null;
+const $=id=>document.getElementById(id), batches=data.stages;
+const rows=batches.flatMap(x=>x.runs), comparisons=batches.filter(x=>x.strict.length);
+const byKey=key=>batches.find(x=>x.key===key), summary=key=>"B4."+key.slice(1).split("-")[0];
+const names={ordinary:"常规直连",relay:"TURN/UDP",relay_tcp:"TURN/TCP",calibrated:"限速与停顿",calibrated_rate:"仅限速",weak:"旧版限速",stall_only:"仅停顿",tcp_probe:"中继探查",basic:"基础三问",long:"长问题",dialogue:"对话",reconnect:"重连",media_failure:"媒体故障",fallback:"直连回退",idle:"短待机",standby:"待机",extended:"长待机",soak:"连续运行",phrases:"打断语句",barge:"自然打断",edge:"打断追问",gap800:"停顿 800 ms",gap1000:"停顿 1 秒",gap1200:"停顿 1.2 秒",onset:"起音保护",direct:"直接追问"};
+const switches={small:"小帧",pause:"保护",early:"提前判断",probe:"独立探查",align:"缓冲",repair:"重传",grace:"时限",main:"Main",rates:"码率观察",pressure:"队列水位","relay-start":"起步上限",receiver:"接收机"};
+const why={first_input_split:"首问误拆",reconnected_via_tcp:"重连走中继",interrupt_wait_timeout:"等待打断超时",short_followup:"追问不足",joint_play_timeout:"等待音画超时",wake_after_190s_timeout:"长待机唤醒超时",injection_close_probe_incomplete:"故障探查未完成",late:"唤醒迟到",no_sound_observed:"未测到声音",unmeasured:"缺测量",speech_review:"语音待查",environment_review:"环境待查",internal_error:"模型错误",connection_lost:"管理连接中断",truncated_input:"输入截断",split_input:"输入误拆",incomplete:"未完成",review:"需复查"};
+const label=x=>summary(x.key)+"　"+x.label, modeName=m=>names[m]||m;
+const isOk=x=>x.status==="ok"&&!x.reason, status=x=>isOk(x)?"完整":why[x.status]&&x.status!=="review"?why[x.status]:(why[x.reason]||why[x.status]||"待查");
+const value=n=>Number.isFinite(n)?n.toLocaleString("zh-CN",{maximumFractionDigits:2}):"—";
+const median=a=>{if(!a.length)return null;const z=a.slice().sort((x,y)=>x-y);return (z[Math.floor(z.length/2)]+z[Math.floor((z.length-1)/2)])/2;};
+const middle=x=>median(x.answers.map(y=>y.firstMs));
+const long=x=>x.answers.some(q=>q.firstMs>=3000);
+const freeze=x=>(x.freeze_ms??0)>0||x.window_freeze_ms>0||x.freezes>0;
+const loss=x=>x.video_lost>0||x.audio_lost>0||x.window_vloss>0||x.window_aloss>0;
+const options=(id,pairs)=>$(id).replaceChildren(...pairs.map(([key,name])=>new Option(name,key)));
+const fmt=(x,k)=>value(x[k]), choice=()=>byKey($("batch").value).strict[+$("contrast").value];
+const chip=x=>'<span class="pill '+(isOk(x)?'':'warn')+'">'+status(x)+'</span>';
+$("intro").textContent="覆盖 "+batches.length+" 个实测批次。全量统计含未完成记录，配对对照只用独立完整组。";
+const n=rows.length, failed=rows.filter(x=>!isOk(x)).length, total=rows.reduce((v,r)=>v+r.answers.length,0);
+$("stats").innerHTML=[
+ ["实测场次",n,"完整记录 "+(n-failed)+" 场"],
+ ["未完成或需复查",failed,"含失败及测量不足"],
+ ["浏览器首声",total,"其中 "+rows.reduce((v,r)=>v+r.answers.filter(q=>q.firstMs>=3000).length,0)+" 问达到 3 秒"],
+ ["观测到冻结",rows.filter(freeze).length,"含部分窗口记录"]
+].map(([title,num,note],i)=>`<div class="stat"><div>${title}</div><b class="${i===1?"red":""}">${value(num)} <abbr>${i===2?"问":"场"}</abbr></b><p>${note}</p></div>`).join("");
+function view(key){
+ for(const button of document.querySelectorAll("nav button")){
+  const current=key===button.dataset.view;
+  button.setAttribute("aria-pressed",current);
+  $(button.dataset.view).hidden=!current;
+ }
+}
+for(const button of document.querySelectorAll("nav button"))button.onclick=()=>view(button.dataset.view);
+function table(headers,items){
+ return `<div class="tablebox mt"><table><thead><tr>${headers.map(v=>"<th>"+v+"</th>").join("")}</tr></thead><tbody>${items.map(line=>"<tr>"+line.map(val=>"<td>"+val+"</td>").join("")+"</tr>").join("")}</tbody></table></div>`;
+}
+function selectBatch(defaultScenario){
+ const batch=byKey($("batch").value);
+ options("contrast",batch.strict.map((v,i)=>[i,modeName(v.mode)+(v.experiment?" · "+(switches[v.experiment]||v.experiment):"")]));
+ let i=batch.strict.findIndex(x=>x.mode===defaultScenario);
+ if(i>=0)$("contrast").value=String(i);
+ drawContrast();
+}
+function abGuide(x,y,unit){
+ if(!Number.isFinite(x)||!Number.isFinite(y))return "—";
+ const d=+(y-x).toFixed(2);
+ return d===0?"持平":(d>0?"+":"")+value(d)+unit;
+}
+function drawContrast(){
+ const config=choice(), {A:a,B:b}=config.results;
+ const samples=byKey($("batch").value).runs.filter(r=>config.blocks.includes(r.block));
+ function group(arm){
+  const set=new Set(samples.filter(r=>r.arm===arm).map(r=>r.config));
+  return [...set].map(x=>x==="A"?"D 版原配置":x).join(" / ");
+ }
+ function bar(name,k){
+  const high=Math.max(a[k],b[k],1);
+  return '<div class="axis"><div class="name">'+name+'</div>'+[a[k],b[k]].map((n,i)=>
+   `<div class="track"><div class="fill ${i?"b":"a"}" style="width:${100*n/high}%"></div></div><b class="${i?"candidate":"reference"}">${value(n)}</b>`
+  ).join("")+'</div>';
+ }
+ $("chart").innerHTML=`<div class="row"><h2>${modeName(config.mode)} · 首声与画面</h2><span class="label">${config.blocks.length} 组　${samples.length} 场</span></div>
+  <div class="row mt"><span class="legend"><i class="dot a"></i>A · ${group("A")}</span><span class="candidate"><i class="dot b"></i>B · ${group("B")}</span></div>
+  <hr><div class="row"><h3>首声延迟</h3><span class="small">每侧 ${a.n} 问 · 毫秒</span></div>
+  ${bar("中位数","onset")}${bar("P95","p95")}
+  <hr><div class="row"><h3>冻结</h3><span class="small">取浏览器统计</span></div>
+  ${bar("次数","freezes")}${bar("总时长 · 毫秒","freeze_ms")}
+  <p class="notice">每一行独立缩放。B 相对 A，首声 P95 ${abGuide(a.p95,b.p95," 毫秒")}，冻结累计 ${abGuide(a.freeze_ms,b.freeze_ms," 毫秒")}。</p>
+ <div class="framed mt"><h3>怎样解读</h3>
+ <p class="notice">请同时核对丢包和丢弃帧。若 B 的首声更快，但画面或声音损失增加，仍要复查。每个配对组均可追溯到原场次。</p></div>`;
+ const items=[["解码 FPS","decode_fps"],["提交 FPS","submit_fps"],["回调 FPS","callback_fps"],["音画偏差 P95 · ms","av_p95"],["视频丢包","video_lost"],["音频丢包","audio_lost"],["丢弃帧","dropped"],["累计秒数","seconds"]];
+ $("pairData").innerHTML=`<div class="row"><h2>交付质量</h2><span class="small">A / B / B / A</span></div>
+ ${table(["指标","A","B"],items.map(([n,k])=>[n,fmt(a,k),fmt(b,k)]))}
+ <div class="notice">组号　${config.blocks.join("　")}<br>A　<span class="key">${a.build}</span>　B　<span class="key">${b.build}</span></div>
+ <div class="help mt">提交到合成器的帧数、浏览器回调次数和物理屏幕刷新是不同指标。对照结果不替代真人验收。</div>`;
+}
+if(comparisons.length){
+ options("batch",comparisons.map(x=>[x.key,label(x)]));
+ if(comparisons.some(x=>x.key==="43"))$("batch").value="43";
+ selectBatch("calibrated");
+ $("batch").onchange=()=>selectBatch("calibrated");
+ $("contrast").onchange=drawContrast;
+}else document.querySelector('[data-view="comparison"]').hidden=true;
+const filters={
+ all:["所有记录",()=>true], review:["未完成或需复查",x=>!isOk(x)],
+ freezes:["出现冻结",freeze], loss:["出现丢包",loss], slow:["首声 ≥ 3 秒",long],
+ wake:["唤醒异常",x=>["late","no_sound_observed"].includes(x.wake_status)||x.reason.includes("wake")],
+ speech:["误拆或截断",x=>/split|truncated/.test(x.reason)],
+ tcp:["选中 TURN/TCP",x=>x.ice==="relay"&&x.relay==="tcp"],
+ udp:["选中 TURN/UDP",x=>x.ice==="relay"&&x.relay==="udp"],
+ direct:["选中 UDP 直连",x=>x.ice&&x.ice!=="relay"&&x.protocol==="udp"],
+};
+options("stage",[["","全部批次"],...batches.map(x=>[x.key,label(x)])]);
+options("mode",[["","全部场景"],...[...new Set(rows.map(r=>r.mode))].map(m=>[m,modeName(m)])]);
+options("filter",Object.entries(filters).map(([k,[label]])=>[k,label]));
+let scoped=null,filtered=[],selected=null,offset=0;
+const limit=10;
+function route(x){
+ if(filters.tcp[1](x))return "TURN/TCP";
+ if(filters.udp[1](x))return "TURN/UDP";
+ if(filters.direct[1](x))return "UDP 直连";
+ return "缺少线路记录";
+}
+function display(x){
+ $("detail").hidden=!x;
+ if(!x){$("detail").replaceChildren();return;}
+ const line=(txt,v)=>`<div><small>${txt}</small><strong>${v}</strong></div>`;
+ const f=x.freeze_ms??x.window_freeze_ms;
+ const wm=x.freeze_ms==null&&f!=null;
+ const v=x.video_lost??x.window_vloss, a=x.audio_lost??x.window_aloss;
+ const base=byKey(x.stage), letters=x.arm+" · "+(x.config==="A"?"D 版原配置":x.config);
+ const w={late:"迟到",no_sound_observed:"未测到声音",on_time:"准时",unmeasured:"未测量"};
+ const measured=x.answers.map(q=>[q.turn,...["asrMs","modelMs","renderMs","browserMs","firstMs"].map(k=>fmt(q,k))]);
+ const segments=x.answers.map(q=>[q.turn,value(q.stop_to_created_ms),value(q.created_to_pcm_ms),value(q.modelMs)]);
+ const link=data.frames?`<a id="frames" rel="noopener" class="btn action" href="B${x.stage}.html#${x.slot}" target="_blank">查看逐帧记录 ↗</a>`:"";
+ $("detail").innerHTML=`<div class="row"><h2>${x.slot}　${modeName(x.mode)}</h2>${chip(x)}</div>
+ <div class="small">${label(base)}　/　${x.block}　/　${letters}</div>
+ <div class="row mt"><b>${route(x)}</b><span class="label">${x.model_seen?"千问 Flash":"模型记录缺失"}</span></div>
+ <div class="small">构建　<span class="key">${x.build||"—"}</span>　线路核对　${x.route_ok===1?"相符":x.route_ok===0?"未完整核实":"—"}</div>
+ ${x.reason?'<p class="red small mt">复核原因　'+(why[x.reason]||x.reason)+'</p>':""}
+ <div class="grid framed mt">
+ ${line("解码 / 提交 / 回调 FPS",[x.decode_fps,x.submit_fps,x.callback_fps].map(value).join(" / "))}
+ ${line("分辨率",x.width&&x.height?x.width+" × "+x.height:"—")}
+ ${line((wm?"已采窗口":"冻结总时长")+" · ms",value(f))}
+ ${line("最长帧间隔 · ms",value(x.max_gap_ms))}
+ ${line("丢包 · 视频 / 音频",value(v)+" / "+value(a))}
+ ${line("音画偏差 P95 · ms",value(x.av_p95))}
+ ${line("唤醒",w[x.wake_status]||"—")}
+ ${line("记录时长 · 秒",value(x.seconds))}
+ </div>
+ <div class="row mt"><h3>逐问首声</h3><small>毫秒</small></div>
+ ${!measured.length?'<div class="notice">缺少可核对的逐问首声记录。</div>':table(["问","识别","模型","渲染","浏览器","总计"],measured)}
+ ${x.answers.some(q=>q.stop_to_created_ms!=null||q.created_to_pcm_ms!=null)?'<details class="mt"><summary>查看千问响应分段</summary>'+table(["问","等待创建","创建后至首包","模型合计"],segments)+'<p class="notice">以服务端收到的停说、创建和首个音频事件计时，单位为毫秒。取整可产生微小差值。</p></details>':""}
+ ${wm||x.video_lost==null&&v!=null?'<p class="notice">仅按已采集的窗口列出部分数据。未覆盖时段无法推断。</p>':""}
+ <div class="row mt">${link}<button id="locate" class="link">定位到此场</button></div>`;
+ $("locate").onclick=()=>{location.hash=x.stage+"/"+x.slot;};
+}
+function render(){
+ $("found").textContent=(scoped?"配对组内 ":"共 ")+filtered.length+" 场";
+ $("matched").textContent=filtered.filter(freeze).length+" 场冻结　"+filtered.filter(x=>!isOk(x)).length+" 场需查";
+ $("prev").disabled=offset===0;$("next").disabled=offset+limit>=filtered.length;
+ $("page").textContent=filtered.length?(offset+1)+" – "+Math.min(offset+limit,filtered.length)+" / "+filtered.length:"当前筛选没有场次";
+ const subset=filtered.slice(offset,offset+limit);
+ $("body").innerHTML=subset.map((x,i)=>{
+ const f=x.freeze_ms??x.window_freeze_ms;
+ return `<tr aria-current="${selected===x}"><td><button class="link" data-i="${i}">${x.slot}</button><br><small>${summary(x.stage)}</small></td><td>${modeName(x.mode)}</td><td>${x.arm}</td><td>${value(middle(x))}</td><td class="${f>0?"red":""}">${value(f)}${f!=null&&x.freeze_ms==null?"*":""}</td><td>${chip(x)}</td></tr>`;
+ }).join("");
+ for(const button of $("body").querySelectorAll("button"))button.onclick=()=>{
+  selected=subset[+button.dataset.i];
+  for(const row of $("body").children)row.setAttribute("aria-current",row===button.closest("tr"));
+  display(selected);
+  if(matchMedia("(max-width:1080px)").matches){$("detail").focus();$("detail").scrollIntoView({block:"start"});}
+ };
+ display(selected);
+}
+function page(n){offset=n;selected=filtered[n];render();}
+function apply(scope=null){
+ scoped=scope;
+ const term=$("search").value.trim().toLowerCase();
+ filtered=rows.filter(x=>(!scope||scope.includes(x.block))&&
+  (!$("stage").value||x.stage===$("stage").value)&&(!$("mode").value||x.mode===$("mode").value)&&
+  filters[$("filter").value][1](x)&&(!term||[x.slot,x.config,x.build,x.block,x.mode,x.reason].some(v=>v.toLowerCase().includes(term))));
+ page(0);
+}
+$("prev").onclick=()=>page(offset-limit);
+$("next").onclick=()=>page(offset+limit);
+for(const id of ["stage","mode","filter"])$(id).onchange=()=>apply();
+$("search").oninput=()=>apply();
+function reset(){
+ $("filter").value="all";
+ for(const id of ["mode","stage","search"])$(id).value="";
+}
+$("reset").onclick=()=>{reset();apply();};
+$("inspect").onclick=()=>{
+ const c=choice();
+ reset();$("mode").value=c.mode;$("stage").value=$("batch").value;
+ apply(c.blocks);view("browse");
+};
+function relocate(){
+ const [stage,slot]=location.hash.slice(1).split("/");
+ const known=rows.find(x=>x.stage===stage&&x.slot===slot);
+ if(!known){reset();apply();view(comparisons.length?"comparison":"browse");return;}
+ reset();$("stage").value=stage;$("search").value=slot;apply();
+ selected=known;offset=Math.floor(filtered.indexOf(known)/limit)*limit;render();view("browse");
+}
+window.addEventListener("hashchange",relocate);
+relocate();
+</script></html>

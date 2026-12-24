@@ -338,5 +338,11 @@ $('seek').oninput=plot;$('plot').onclick=e=>{
 $('metric').onchange=bars;$('fault').onclick=()=>{const m=rec.media;for(let i=1;i<=m.length;i++){const j=(at+i)%m.length;if(m[j].why)return selectWindow(j)}};
 $('freeze').onclick=()=>{const m=rec.media;for(let i=1;i<=m.length;i++){const j=(at+i)%m.length;if(m[j].freeze_observation)return selectWindow(j)}};
 $('run').onchange=()=>show(+$('run').value);$('prev').onclick=()=>show($('run').selectedIndex-1);$('next').onclick=()=>show($('run').selectedIndex+1);
-if(records.length)show(Math.max(0,records.findIndex(r=>r.row.arm==='B3'&&r.row.mode==='relay_tcp'&&r.row.status==='ok')));
+function showSelected(){
+ const requested=location.hash.slice(1);
+ const n=requested?records.findIndex(r=>r.row.slot===requested):-1;
+ if(records.length)show(n>=0?n:Math.max(0,records.findIndex(r=>r.row.arm==='B3'&&r.row.mode==='relay_tcp'&&r.row.status==='ok')));
+}
+window.addEventListener('hashchange',showSelected);
+showSelected();
 </script></html>
