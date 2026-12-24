@@ -18,7 +18,8 @@ def verify_strict(row):
     if (row.get('parallel')!='0' or row.get('wake_status')!='on_time'
             or row.get('entry')!='6445' or row.get('route_before')!=row.get('route_after')
             or int(row.get('rx_bytes') or 0)<=0 or row.get('tx_trace')!='0'
-            or row.get('target_fps')!='50' or row.get('peer_stable')!='1'):
+            or row.get('target_fps')!='50' or row.get('peer_stable')!='1'
+            or int(row.get('overflow') or 0)):
         raise ValueError('Review site, route or wake '+row['run'])
     if row['mode']=='calibrated':
         read = int(row.get('link_bytes') or 0)
@@ -104,7 +105,8 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
             raise ValueError('Incomplete speech observation '+key)
         if [int(t['turn']) for t in by_run[key]] != list(range(1,count+1)):
             raise ValueError('Incomplete turn sequence '+key)
-        context.add(tuple(row[k] for k in ('test','entry','port','browser','material','lip','precision','codec')))
+        context.add(tuple(row[k] for k in ('test','entry','port','browser','material','lip','precision','codec'))
+                    + (row.get('probe_version'),))
         groups[row['arm']].append(row)
         order[row['block']].append(row['arm'])
         sites[row['block']].add(row['site'])

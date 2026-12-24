@@ -29,7 +29,7 @@ function sampleReceiver() {
           delta(a.concealedSamples,last.a.concealedSamples),
           delta(a.removedSamplesForAcceleration,last.a.removedSamplesForAcceleration)
         ]);
-        if(window.trialJitter.length>=900)clearInterval(window.trialTimer);
+        if(window.trialJitter.length>=4100)clearInterval(window.trialTimer);
       }
       last={pc,a,v};
     }catch{last=null;window.trialStatsErrors++;}

@@ -13,8 +13,8 @@ select,button{font:inherit;background:white;color:inherit;border:1px solid #9db4
 button:disabled{opacity:.4}.bar{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 #cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:14px}
 b{display:block;font-size:23px;line-height:1.35;font-variant-numeric:tabular-nums}#cards div{border-left:3px solid #008473;padding-left:12px;color:#426072}#cards b{color:#152e40}
-.hist{display:flex;align-items:stretch;gap:2px;height:92px;background:#f4f8f8}
-.hist button{flex:1;padding:0;min-width:0;border:0;border-radius:1px;position:relative;background:transparent}
+.hist{display:flex;align-items:stretch;gap:2px;height:100px;background:#f4f8f8;overflow-x:auto;padding:3px}
+.hist button{flex:1;padding:0;min-width:5px;border:0;border-radius:1px;position:relative;background:transparent}
 .hist span{position:absolute;bottom:0;left:0;width:100%;background:#188b80}.hist .issue span{background:#d36b35}.hist .issue{border-top:4px solid #d36b35}
 .hist button:hover,.hist button.on{outline:2px solid #11354a;z-index:1;background:#e4edf1}
 #detail{display:flex;flex-wrap:wrap;gap:6px 24px;margin-top:10px}
@@ -24,7 +24,7 @@ canvas{width:100%;height:125px;background:#f4f8f8;cursor:crosshair}input{width:1
 @media(max-width:650px){main,section{padding:11px}h1{font-size:22px}.hist{gap:1px}}
 </style>
 <main>
-<small>4090　／　千问 Flash　／　WebRTC　／　2026.12.24</small>
+<small id="caption">4090　／　千问 Flash　／　WebRTC</small>
 <h1>范晓晴 D 版与 B3 传输回放</h1>
 <p>逐场查看原始观测。完成表示问答脚本执行完毕，画质、冻结和语音仍需单独判定。空值表示缺少有效样本。</p>
 <section>
@@ -45,15 +45,23 @@ canvas{width:100%;height:125px;background:#f4f8f8;cursor:crosshair}input{width:1
 <script>
 const records=/*OBSERVATIONS*/[];
 const $=id=>document.getElementById(id);
+const dates=[...new Set(records.map(r=>r.row.utc?.slice(0,10)).filter(Boolean))].sort();
+if(dates.length)$('caption').textContent+='　／　'+[...new Set([dates[0],dates.at(-1)])].join(' 至 ')+' UTC';
 const fields={framesDecoded:'解码帧数',freezeCount:'冻结次数',video_lost:'视频丢包',audio_lost:'音频丢包',video_kbps:'视频 kbps',rtt_ms:'往返 ms',send_gap_ms:'发送间隔 ms',max_burst_bytes:'最大发送突发 B',nack_requests:'请求补包',history_misses:'缓存未命中',receive_gap_ms:'接收间隔 ms',present_gap_ms:'提交间隔 ms',playout_target_ms:'缓冲目标 ms',video_buffer_ms:'视频缓冲 ms',audio_buffer_ms:'音频缓冲 ms',loop_delay_ms:'循环延迟 ms'};
 const reasons={freezeCount:'冻结',video_lost:'视频丢包',audio_lost:'音频丢包',framesDropped:'丢帧',decode_stall:'解码停顿',presentation:'提交间隔过长',reception:'接收间隔过长',recover_stream:'重新绑定',reconnect_idle:'空闲重连',refresh_requested:'刷新请求'};
 const modes={ordinary:'普通问答',relay:'TURN/UDP',relay_tcp:'TURN/TCP',weak:'TCP 弱网',reconnect:'重连',direct:'自动恢复',tcp_probe:'TCP 序号观测',weak_probe:'弱网序号观测',rate_only:'仅限速',stall_only:'仅停发',calibrated:'校准计时弱网',calibrated_rate:'校准计时仅限速'};
 const states={late:'欢迎语迟到',one_sample:'仅一次声音',no_sound_observed:'观察期无声',incomplete:'计量不全',ok:'完成',wake_audio_missing:'未测到唤醒声音',review:'待复核',guard_stop:'保护中止'};
+Object.assign(modes,{barge:'直接打断追问',media_failure:'媒体故障回切',fallback:'三级回退',extended:'两小时待机',
+  edge:'紧接追问',gap800:'句中停顿 800 ms',gap1000:'句中停顿 1000 ms',gap1200:'句中停顿 1200 ms',
+  onset:'弱起音',idle:'待机',standby:'麦克风恢复',soak:'连续待机',phrases:'打断口令',stops:'连续打断'});
+Object.assign(states,{parallel:'并行',plan_mismatch:'条件不符',environment_review:'环境待核',
+  speech_review:'语音待核',timing_review:'计量待核',unmeasured:'未测量'});
 // Old reports keep their original fields when send-side tracing was off.
 for(const [stream,label] of [['audio','音频'],['video','视频'],['rtx','视频重传']]){
  const prefix='tx_'+stream+'_';
  if(!records.some(r=>r.media.some(w=>w[prefix+'attempts']!=null)))continue;
- for(const [kind,text] of Object.entries({attempts:'发起',completed:'返回成功',pending:'未返回',errors:'报错',cancelled:'取消',gaps:'跳号',late:'迟到或重复',peak_ms:'最长发送 ms'})){
+ for(const [kind,text] of Object.entries({attempts:'发起',completed:'返回成功',pending:'未返回',errors:'报错',cancelled:'取消',gaps:'跳号',late:'迟到或重复',peak_ms:'最长发送 ms',bytes:'本窗字节',total:'累计包数',interval_ms:'最大间隔 ms'})){
+  if(!records.some(r=>r.media.some(w=>w[prefix+kind]!=null)))continue;
   fields[prefix+kind]=label+'发送 · '+text;
   reasons[prefix+kind]=fields[prefix+kind];
  }
@@ -62,11 +70,14 @@ if(records.some(r=>r.row.wake_status)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4 弱网与重传对照';
  fields.nack_rtt_skips='按 RTT 合并重复重传';
  fields.nack_rtt_guard_ms='重复重传等待上限 ms';
+ for(const [k,t] of Object.entries({tcp_sliced_frames:'TCP 分批帧数',feedback_gap_ms:'距上次反馈 ms',
+     playout_target_ms:'成对缓冲目标 ms',playout_held:'暂停升档'}))
+   if(records.some(r=>r.media.some(w=>w[k]!=null)))fields[k]=t;
 }
 const fmt=x=>x==null||x===''?'—':x;
 function add(parent,tag,value){const e=document.createElement(tag);e.textContent=value;$(parent).append(e);return e}
 let rec,at=0;
-records.forEach(({row:r},i)=>$('run').add(new Option([i+1,r.arm,modes[r.mode],states[r.status],r.run.slice(0,12)].join(' · '),i)));
+records.forEach(({row:r},i)=>$('run').add(new Option([r.slot||i+1,r.arm,modes[r.mode]||r.mode,states[r.status]||r.status,r.run.slice(0,12)].join(' · '),i)));
 for(const [k,v] of Object.entries(fields))$('metric').add(new Option(v,k));
 function show(i){
  $('run').selectedIndex=i;rec=records[i];const r=rec.row;
@@ -76,13 +87,29 @@ function show(i){
   $('context').textContent+='　·　以播放通知为零点，播放完成通知 '+fmt(r.done_ms)+
     ' ms，原判定 '+fmt(r.checked_ms)+' ms，首声 '+fmt(r.first_ms)+' ms，第二次声音 '+fmt(r.second_ms)+' ms';
  }
+ if(r.config)$('context').textContent+='　·　'+r.config;
+ if(r.tcp_reason)$('context').textContent+=r.tcp_reason==='consistent'?'　·　TCP 流量匹配':'　·　TCP 归属不明';
+ if(+r.overflow)$('context').textContent+='　·　未记录回调 '+r.overflow;
  $('cards').replaceChildren();
  for(const [name,val] of [['提交 FPS',r.submit_fps],['回调 FPS',r.callback_fps],['冻结 ms',r.freeze_ms],['视频丢包',r.video_lost],['音频丢包',r.audio_lost],['音画 P95 ms',r.av_p95],['异常窗口',rec.media.filter(w=>w.why).length]]){
   const card=add('cards','div',name);const b=document.createElement('b');b.textContent=rec.media.length?fmt(val):'—';card.append(b)
  }
  at=Math.max(0,rec.media.findIndex(w=>w.why));bars();
  const frames=rec.frames;$('seek').disabled=!frames.length;$('seek').max=Math.max(0,frames.length-1);
- $('seek').value=frames.reduce((p,f,i)=>f[2]>frames[p][2]?i:p,0);plot();
+ $('seek').value=frames.reduce((p,f,i)=>f[2]>frames[p][2]?i:p,0);
+ rec.peak=frames.reduce((p,f)=>Math.max(p,f[2]||0,f[3]||0),50);
+ rec.curves=[2,3].map(k=>{
+   if(frames.length<=4200)return null;
+   // Preserve each column's longest interval, not an arbitrary subsample.
+   const peaks=[];
+   frames.forEach((f,i)=>{
+     if(f[k]==null)return;
+     const x=Math.floor(i*2098/(frames.length-1));
+     peaks[x]=Math.max(peaks[x]||0,f[k]);
+   });
+   return peaks;
+ });
+ plot();
 }
 function bars(){
  const m=rec.media,k=$('metric').value,peak=Math.max(0,...m.map(w=>w[k]||0));
@@ -97,10 +124,13 @@ function selectWindow(i){
  at=i;const w=rec.media[i];$('detail').replaceChildren();$('when').textContent='';
  if(!w)return;
  Array.from($('windows').children).forEach((b,n)=>b.classList.toggle('on',n===i));
- $('when').textContent='窗口 '+(i+1)+' · '+w.window_ms+' ms · '+(w.why?w.why.split('|').map(t=>reasons[t]||t).join('、'):'未触发异常标记');
+ const active=$('windows').children[i];
+ if(active)$('windows').scrollLeft=active.offsetLeft-$('windows').offsetLeft-$('windows').clientWidth/2;
+ $('when').textContent='窗口 '+(i+1)+' · '+(w.tx_final?'关停末窗':fmt(w.window_ms)+' ms')+' · '+(w.why?w.why.split('|').map(t=>reasons[t]||t).join('、'):'未触发异常标记');
  for(const [k,v] of Object.entries(fields))add('detail','span',v+'　'+fmt(w[k]));
- const s=rec.tcp.filter(t=>+t.ms<=w.time_ms&&+t.ms>w.time_ms-w.window_ms);
- for(const [k,v] of [['queue','TCP 发送队列峰值 B'],['notsent','未发送峰值 B'],['bytes_retrans','累计重传 B']]){
+ const s=[...rec.tcp,...rec.relay].filter(t=>+t.ms<=w.time_ms&&+t.ms>w.time_ms-(w.window_ms??w.feedback_gap_ms));
+ for(const [k,v] of [['queue','TCP 发送队列峰值 B'],['notsent','未发送峰值 B'],['bytes_retrans','累计重传 B'],
+       ['rwnd_limited','接收窗口受限累计 ms'],['relay_rx_bytes','中继 UDP 队列峰值 B'],['kernel_drops','UDP 内核丢包累计']]){
   const a=s.filter(t=>t[k]!=null&&t[k]!=='').map(t=>+t[k]);add('detail','span',v+'　'+(a.length?Math.max(...a):'—'))
  }
 }
@@ -108,13 +138,16 @@ function plot(){
  const c=$('plot'),g=c.getContext('2d'),f=rec.frames,i=+$('seek').value;
  g.clearRect(0,0,c.width,c.height);
  if(!f.length){$('frame').textContent='缺少逐帧记录';return}
- const top=Math.max(50,...f.map(r=>Math.max(r[2]||0,r[3]||0)));
+ const top=rec.peak;
  const x=j=>j*2098/Math.max(f.length-1,1),y=v=>244-236*Math.max(0,v)/top;
  function line(a,b,u,v,color){g.beginPath();g.strokeStyle=color;g.moveTo(a,b);g.lineTo(u,v);g.stroke()}
  g.lineWidth=2;g.setLineDash([10,6]);line(0,y(20),2100,y(20),'#79909c');g.setLineDash([]);
  for(const [k,color] of [[3,'#ce5c27'],[2,'#068477']]){
   g.beginPath();g.strokeStyle=color;
-  f.forEach((r,j)=>{if(r[k]!=null){if(j&&f[j-1][k]!=null)g.lineTo(x(j),y(r[k]));else g.moveTo(x(j),y(r[k]))}});g.stroke()
+  const peaks=rec.curves[k-2];
+  if(peaks)peaks.forEach((v,x)=>{g.moveTo(x,y(0));g.lineTo(x,y(v));});
+  else f.forEach((r,j)=>{if(r[k]!=null){if(j&&f[j-1][k]!=null)g.lineTo(x(j),y(r[k]));else g.moveTo(x(j),y(r[k]))}});
+  g.stroke()
  }
  line(x(i),0,x(i),250,'#11354a');
  const [n,t,a,b,d,s]=f[i];$('frame').textContent='帧 '+n+'　提交时刻 '+t+' ms　提交间隔 '+fmt(a)+' ms　接收间隔 '+fmt(b)+' ms　解码 '+fmt(d)+' ms　跳过 '+fmt(s)+'　纵轴上限 '+top+' ms';

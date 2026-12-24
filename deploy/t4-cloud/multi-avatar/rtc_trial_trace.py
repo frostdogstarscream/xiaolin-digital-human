@@ -73,6 +73,12 @@ def attributed_flow(samples, wires):
         return [], 'insufficient_samples'
     if len({(x.get('flow'),x.get('since')) for x in rows})!=1 or not rows[0].get('flow'):
         return [], 'flow_changed'
+    # ss can omit the ack field before the connection sends any data.
+    # Reject holes after transfer starts. Never synthesize a zero ACK.
+    while rows and 'bytes_acked' not in rows[0] and not rows[0].get('bytes_sent'):
+        rows.pop(0)
+    if len(rows)<4:
+        return [], 'insufficient_samples'
     if any('bytes_acked' not in x for x in rows):
         return [], 'missing_ack'
     if any(b['ms']<=a['ms'] or b['bytes_acked']<a['bytes_acked'] for a,b in zip(rows,rows[1:])):

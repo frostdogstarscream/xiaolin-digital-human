@@ -11,7 +11,7 @@ def export(root, dest):
         with (root / f'avatar-engine-rtc-{kind}.csv').open(encoding='utf-8-sig', newline='') as f:
             return list(csv.DictReader(f))
 
-    data = {r['run']: dict(row=r, media=[], frames=[], tcp=[]) for r in table('runs')}
+    data = {r['run']: dict(row=r, media=[], frames=[], tcp=[], relay=[]) for r in table('runs')}
     for name in ['media', 'frames']:
         with gzip.open(root / f'{name}.jsonl.gz', 'rt', encoding='utf8') as source:
             for line in source:
@@ -24,6 +24,9 @@ def export(root, dest):
                     target.append(r)
     for r in table('tcp'):
         data[r['run']]['tcp'].append(r)
+    if (root/'avatar-engine-rtc-relay.csv').is_file():
+        for r in table('relay'):
+            data[r['run']]['relay'].append(r)
     for r in table('windows'):
         sample = data[r['run']]['media'][int(r['window'])-1]
         assert str(sample['time_ms']) == r['time_ms']

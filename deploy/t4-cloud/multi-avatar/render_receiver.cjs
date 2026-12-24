@@ -32,7 +32,8 @@ function sampleRender() {
         sum+=lap*lap;count++;
       }
       stats.edges.push(+(sum/count).toFixed(3));
-      if(stats.edges.length>=600)clearInterval(window.renderTimer);
+      // The isolated standby trial spans two hours plus warm-up and follow-ups.
+      if(stats.edges.length>=8200)clearInterval(window.renderTimer);
     }catch{stats.errors++;}
     finally{busy=false;}
   },1000);

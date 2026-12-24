@@ -5,6 +5,37 @@ from rtc_trial_trace import frame_rows, incidents, media_delta, network_summary,
 
 
 class TrialLinkTests(unittest.TestCase):
+    def test_no_hidden_change_of_trial_or_buffer_from_locked_manifest(self):
+        from rtc_trial_dataset import matches_plan
+        slot=dict(build='abc',mode='calibrated',tx_trace='0',yield_repeats='0',config='b4slice')
+        fields=dict(variant='b4slice',mode='calibrated',build='abc')
+        def record(**transport):
+            return dict(fields,result=dict(transport=transport))
+        self.assertTrue(matches_plan(record(trial='b3',slice_tcp=True),slot))
+        for bad in [record(),record(trial='stable',slice_tcp=True),record(trial='b3'),
+                    record(trial='b3',slice_tcp=True,tcp_buffer='hold'),
+                    record(trial='b3',slice_tcp=True,trace_sends=True)]:
+            self.assertFalse(matches_plan(bad,slot))
+        self.assertFalse(matches_plan(record(trial='b3',slice_tcp=True),dict(slot,config='b3')))
+
+    def test_failed_later_wake_is_distinct_from_intro_and_trace_overflow(self):
+        from rtc_trial_dataset import fields_for
+        awake=dict(countAtCheck=3,doneMs=700,checkedMs=1230)
+        path=dict(route='prflx',protocol='udp',peerPort=10347)
+        result=dict(probe=dict(wakeTrace=[awake,dict(awake,countAtCheck=0)]),samePeer=True,
+                    sameRoute=True,routeSample=path,**path)
+        attempt=dict(build='d',variant='A',mode='extended',bench='f',utc='0',entry=6445,route=[12,12],
+                     nic={'WLAN':100000},stats=dict(live_idle=True,trial_idle=True,model='flash'),result=result)
+        slot=dict(slot='S',arm='A',block='extra',model='flash',build='d',mode='extended',
+                  tx_trace='na',yield_repeats='na')
+        row=lambda:fields_for(attempt,slot,{},[],'WLAN')
+        self.assertEqual(row()['status'],'incomplete')
+        result['probe']['wakeTrace'][1]=awake
+        self.assertEqual(row()['wake_checks'],2)
+        self.assertEqual(row()['status'],'ok')
+        result['frameOverflow']=3
+        self.assertEqual(row()['status'],'timing_review')
+
     def test_independent_close_and_active_flow_evidence(self):
         from rtc_trial_dataset import link_evidence
         flow=dict(port=19492,profile='weak',shaped=True,timer='credit16-v1',read=98000,
@@ -140,6 +171,11 @@ class TrialLinkTests(unittest.TestCase):
         wires=[dict(read=820000,closed=True)]
         matched,why=attributed_flow(rows,wires)
         self.assertEqual((len(matched),why),(5,'consistent'))
+        empty=dict(ms=-20,tcp=dict(flow=1,since=20))
+        self.assertEqual(attributed_flow([empty]+rows,wires),(matched,why))
+        self.assertFalse(attributed_flow(rows[:2]+[empty]+rows[2:],wires)[0])
+        self.assertFalse(attributed_flow([dict(ms=-20,tcp=dict(empty['tcp'],bytes_sent=200))]+rows,wires)[0])
+        self.assertFalse(attributed_flow([empty]+rows[:3],wires)[0])
         for update in ({'flow':2},{'bytes_acked':2},{'bytes_acked':5000000}):
             mixed=rows[:-1]+[dict(ms=800,tcp=dict(rows[-1]['tcp'],**update))]
             self.assertFalse(attributed_flow(mixed,wires)[0])

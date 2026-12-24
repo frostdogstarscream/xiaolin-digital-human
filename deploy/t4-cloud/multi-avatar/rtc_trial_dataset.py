@@ -35,7 +35,15 @@ def matches_plan(attempt, slot):
         return False
     trace = attempt['variant'] in ('b4trace', 'b4both', 'b4diag')
     guard = attempt['variant'] in ('b4yield', 'b4both')
+    slice_tcp = attempt['variant'] in ('b4diag','b4slice','b4fused')
+    tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed'}.get(attempt['variant'],'')
     observed = attempt.get('result',{}).get('transport',{}) or {}
+    if slot.get('config') and slot['config']!=attempt['variant']:
+        return False
+    if attempt.get('result') and (
+            slice_tcp!=bool(observed.get('slice_tcp')) or tcp_buffer!=observed.get('tcp_buffer','') or
+            (attempt['variant'].startswith(('b3','b4')) and observed.get('trial')!='b3')):
+        return False
     if observed and (trace != bool(observed.get('trace_sends')) or
                      guard != bool(observed.get('yield_repeats'))):
         return False
@@ -89,9 +97,11 @@ def p95(values):
 def fields_for(attempt,slot,partial,media,interface):
     result=attempt.get('result',{})
     probe=result.get('probe',{})
-    sample=(probe.get('wakeTrace',partial.get('wakes')) or [{}])[0]
+    wakes=probe.get('wakeTrace',partial.get('wakes')) or [{}]
+    sample=wakes[0]
     late=partial.get('late') or []
-    wake=wake_verdict(sample,late)
+    verdicts=[wake_verdict(w,late if i==len(wakes)-1 else []) for i,w in enumerate(wakes)]
+    wake=next((v for v in verdicts if v!='on_time'),verdicts[0])
     status='ok' if result and wake=='on_time' else ('review' if wake=='on_time' else wake)
     stats=attempt.get('stats',{})
     if attempt.get('parallel') or (stats and not stats.get('live_idle')):
@@ -100,6 +110,9 @@ def fields_for(attempt,slot,partial,media,interface):
         status='guard_stop'
     if result and (result.get('shortInputs') or result.get('timingGaps')):
         status='speech_review'
+    overflow=result.get('frameOverflow',partial.get('overflow'))
+    if overflow and status=='ok':
+        status='timing_review'
     if stats.get('model')!=slot['model'] or not matches_plan(attempt,slot):
         if status=='ok':
             status='plan_mismatch'
@@ -125,11 +138,14 @@ def fields_for(attempt,slot,partial,media,interface):
             wire.get('timer') in (None,'ambiguous','mismatch'))):
         if status=='ok':
             status='environment_review'
+    gpu=re.fullmatch(r'(\d+),\s*(\d+)',stats.get('gpu',''))
+    mem=re.fullmatch(r'([0-9.]+)([MG])iB / [\d.]+[MG]iB',stats.get('mem',''))
     return dict(slot=slot['slot'],block=slot['block'],arm=slot['arm'],mode=attempt['mode'],
         utc=attempt['utc'],status=status,build=attempt.get('build'),site=stats.get('live_id'),
         model=stats.get('model'),entry=attempt['entry'],test=attempt['bench'][:16],
         config=attempt['variant'],parallel=int(bool(attempt.get('parallel') or status=='parallel')),
-        browser=result.get('browser'),material=render.get('material'),lip=render.get('backend'),
+        browser=result.get('browser'),probe_version=attempt.get('browser_probe','')[:16],
+        overflow=overflow,material=render.get('material'),lip=render.get('backend'),
         stable=renders.get('lip_stability'),target_fps=renders.get('video_fps'),
         precision=render.get('precision'),codec=render.get('codec'),**path,**wire,
         width=result.get('width'),height=result.get('height'),seconds=seconds,
@@ -145,6 +161,10 @@ def fields_for(attempt,slot,partial,media,interface):
         errors=renders.get('alignment_errors'),gaps=renders.get('speech_gaps'),
         history=result.get('history'),pacing=transport.get('pacing'),playout=transport.get('playout_ms'),
         tx_trace=int(bool(transport.get('trace_sends'))) if result else None,
+        sliced=total('tcp_sliced_frames'),buffer_policy=transport.get('tcp_buffer'),held=total('playout_held'),
+        final_windows=total('tx_final'),feedback_peak=peak('feedback_gap_ms'),
+        tx_video_bytes=total('tx_video_bytes'),tx_rtx_bytes=total('tx_rtx_bytes'),tx_audio_bytes=total('tx_audio_bytes'),
+        audio_interval=peak('tx_audio_interval_ms'),video_interval=peak('tx_video_interval_ms'),
         burst_peak=peak('max_burst_bytes'),nack_requests=total('nack_requests'),
         missed=total('history_misses'),age_512_1023=total('nack_age_512_1023'),
         coalesced=total('nack_coalesced'),rtt_skips=total('nack_rtt_skips'),rtt_peak=peak('rtt_ms'),
@@ -156,6 +176,9 @@ def fields_for(attempt,slot,partial,media,interface):
         metered=result.get('meteredVoice'),shape_checks=len(shapes) if result else None,
         head_tail=sum(bool(s.get('head') and s.get('tail')) for s in shapes) if result else None,
         probe_gaps=len(result['timingGaps']) if 'timingGaps' in result else None,
+        gpu0_used_mib=int(gpu[1]) if gpu else None,gpu0_util=int(gpu[2]) if gpu else None,
+        container_mib=round(float(mem[1])*(1024 if mem[2]=='G' else 1),2) if mem else None,
+        reconnect_ms=result.get('reconnectMs'),wake_checks=len(verdicts) if wakes[0] else None,
         questions=len(result.get('turns',[])),wake_status=wake,play_ms=sample.get('playMs'),
         done_ms=sample.get('doneMs'),checked_ms=sample.get('checkedMs'),count_at_check=sample.get('countAtCheck'),
         first_ms=sample.get('firstMs'),second_ms=sample.get('secondMs'),tail_samples=len(late))
@@ -178,7 +201,8 @@ def collect(source, slots, interface):
     attempts=[json.loads(line) for line in (source/'ab.jsonl').read_text(encoding='utf8').splitlines()]
     if not slots or len(attempts)!=len(slots) or len({s['slot'] for s in slots})!=len(slots):
         raise ValueError('Each attempt must have its own slot, including failures')
-    tables={name:[] for name in ('runs','turns','windows','media','frames','streams','av','late','proxy','tcp','relay')}
+    tables={name:[] for name in ('runs','turns','windows','media','frames','streams','av','late','proxy','tcp',
+                                  'relay','jitter','wake','events')}
     seen=set()
     last={}
     for attempt,slot in zip(attempts,slots):
@@ -211,6 +235,19 @@ def collect(source, slots, interface):
         for w in incidents(media):
             tables['windows'].append(dict(run=run,window=w['window'],time_ms=w['time_ms'],reasons=w['reasons']))
         tables['frames'].extend(dict(run=run,**w) for w in frames)
+        for n,record in enumerate(result.get('jitter') or [],1):
+            keys=('audio_ms','video_ms','audio_jitter_ms','video_jitter_ms','concealed','accelerated')
+            if len(record)==len(keys):
+                tables['jitter'].append(dict(run=run,sample=n,**sequence(dict(zip(keys,record)),*keys)))
+        for n,w in enumerate(result.get('probe',{}).get('wakeTrace') or partial.get('wakes') or [],1):
+            tables['wake'].append(dict(run=run,sample=n,**sequence(w,'playMs','firstMs','secondMs',
+                'doneMs','checkedMs','countAtCheck')))
+        for n,event in enumerate(result.get('eventTrace') or partial.get('events') or [],1):
+            selected=event.get('selected')
+            tables['events'].append(dict(run=run,attempt=n,
+                selected=selected if selected in ('prflx','host','srflx','tcp','tls','udp') else None,
+                **sequence(event,'tier','probe','ms','offerMs','answerMs','readyMs','frameMs','injected',
+                           'failureMs','reflexiveMs','closedMs')))
         for n,v in enumerate(result.get('samples',{}).get('avMs',[]),1):
             tables['av'].append(dict(run=run,sample=n,av_ms=v))
         for w in partial.get('late',[]):
