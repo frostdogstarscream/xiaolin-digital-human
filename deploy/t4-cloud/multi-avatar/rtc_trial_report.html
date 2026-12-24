@@ -88,7 +88,7 @@ const fields={framesDecoded:'解码帧数',freezeCount:'冻结次数',video_lost
 const reasons={freezeCount:'冻结',video_lost:'视频丢包',audio_lost:'音频丢包',framesDropped:'丢帧',decode_stall:'解码停顿',presentation:'提交间隔过长',reception:'接收间隔过长',recover_stream:'重新绑定',reconnect_idle:'空闲重连',refresh_requested:'刷新请求'};
 const modes={ordinary:'普通问答',relay:'TURN/UDP',relay_tcp:'TURN/TCP',weak:'TCP 弱网',reconnect:'重连',direct:'自动恢复',tcp_probe:'TCP 序号观测',weak_probe:'弱网序号观测',rate_only:'仅限速',stall_only:'仅停发',calibrated:'校准计时弱网',calibrated_rate:'校准计时仅限速'};
 const states={late:'欢迎语迟到',one_sample:'仅一次声音',no_sound_observed:'观察期无声',incomplete:'计量不全',ok:'完成',wake_audio_missing:'未测到唤醒声音',review:'待复核',guard_stop:'保护中止'};
-Object.assign(modes,{barge:'直接打断追问',media_failure:'媒体故障回切',fallback:'三级回退',extended:'两小时待机',memory:'内存定位',
+Object.assign(modes,{barge:'直接打断追问',media_failure:'媒体故障回切',fallback:'三级回退',extended:'两小时待机',memory:'内存定位',radio:'直连无线观察',
   edge:'紧接追问',gap800:'句中停顿 800 ms',gap1000:'句中停顿 1000 ms',gap1200:'句中停顿 1200 ms',
   onset:'弱起音',idle:'待机',standby:'麦克风恢复',soak:'连续待机',phrases:'打断口令',stops:'连续打断'});
 Object.assign(states,{parallel:'并行',plan_mismatch:'条件不符',environment_review:'环境待核',
@@ -186,6 +186,8 @@ if(records.some(r=>r.row.meter_result)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.22 直连探测超时';
 }else if(records.some(r=>r.row.recovery_case)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.16 待机线路恢复';
+}else if(records.some(r=>r.row.radio_verdict)){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.26 直连停顿与无线通知';
 }else if(records.some(r=>r.row.nic_verdict)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.14 直连收帧与呈现停顿';
 }else if(records.some(r=>r.row.reader_verified)){
@@ -230,6 +232,8 @@ function show(i){
    const sequence=[...r.clip_order].map(c=>labels[c]||'未知').join(' → ');
    $('context').textContent+='　·　两组录音顺序 '+sequence+'　·　'+(r.order_verified==='1'?'已核对':'待核对');
  }
+ if(r.radio_verdict)$('context').textContent+='　·　无线通知 '+fmt(r.radio_events)+' 条　·　'+
+    (r.radio_verdict==='measured'?'采样完整，通知不代表丢包原因':'无线记录待核');
  if(r.memory_samples)$('context').textContent+='　·　内存定位样本 '+r.memory_samples+' / 6　·　包含分配记录开销，排除在延迟对照之外';
  if(r.clock_result){
    const result={observed:'音画采样可用',off:'未开启音画采样',sparse:'配对比例不足',absent:'未收到时间轴',invalid:'时间轴无效'};
