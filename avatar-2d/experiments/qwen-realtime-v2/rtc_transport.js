@@ -1,6 +1,75 @@
 // Connection policy only. State belongs to one peer, never to an avatar name.
 (function(root){
 'use strict';
+// Keep the three ICE policies local to this page. Never derive UDP from a TLS URL.
+function tiers(config){
+  const select=accept=>(config.iceServers||[]).flatMap(server=>{
+    const urls=[].concat(server.urls).filter(u=>typeof u==='string'&&accept(u));
+    return urls.length?[{...server,urls}]:[];
+  });
+  const stun=select(u=>/^stun:/i.test(u));
+  const udp=select(u=>/^turn:/i.test(u)&&!/[?&]transport=tcp/i.test(u));
+  const tcp=select(u=>/^turns:/i.test(u)||(/^turn:/i.test(u)&&/[?&]transport=tcp/i.test(u)));
+  const relay=iceServers=>({...config,iceTransportPolicy:'relay',iceServers});
+  return [{...config,iceServers:stun,iceTransportPolicy:'all'},
+          udp.length?relay(udp):null,tcp.length?relay(tcp):null];
+}
+
+function routeController(){
+  let tier=0, peer=null, pinned=false, lastProbe=-Infinity, lastSwitch=-Infinity;
+  let successes=0, probing=false;
+  function choose(config,attempt,control,route){
+    const policies=tiers(config);
+    pinned=!!route;
+    if(route && !['tcp','udp','direct'].includes(route))throw Error('Unknown RTC route');
+    if(pinned)tier={direct:0,udp:1,tcp:2}[route];
+    else if(!attempt||control)tier=0;
+    else tier=Math.min(2,tier+1);
+    if(!policies[tier]&&!pinned)tier=policies[2]?2:policies[1]?1:0;
+    if(!policies[tier])throw Error('Requested media route unavailable');
+    return policies[tier];
+  }
+  function attach(pc,now){
+    peer=pc;successes=0;lastProbe=now;
+  }
+  async function check(pc,now,eligible,probe,upgrade){
+    if(pc!==peer||pinned||!tier||probing||now-lastProbe<30000||
+       now-lastSwitch<120000||!eligible())return;
+    lastProbe=now;probing=true;
+    try{
+      const ok=await probe();
+      if(pc!==peer||!eligible())return;
+      successes=ok?successes+1:0;
+      if(successes>=2){
+        successes=0;lastSwitch=now;upgrade();
+      }
+    }catch{if(pc===peer)successes=0;}
+    finally{probing=false;}
+  }
+  return {choose,attach,check,get tier(){return tier;}};
+}
+
+// A STUN response proves UDP reachability to this server, not a working
+// media pair. Only re-elect at standby, keeping the bounded fallback below.
+async function probeUdp(config){
+  const policy=tiers(config)[0];
+  if(!policy.iceServers.length)return false;
+  const pc=new RTCPeerConnection(policy);
+  let timer;
+  try{
+    pc.addTransceiver('audio',{direction:'recvonly'});
+    const result=new Promise(resolve=>{
+      timer=setTimeout(()=>resolve(false),2500);
+      pc.onicecandidate=({candidate:c})=>{
+        if(!c)resolve(false);
+        else if(c.protocol==='udp'&&c.type==='srflx')resolve(true);
+      };
+    });
+    await pc.setLocalDescription(await pc.createOffer());
+    return await result;
+  }finally{clearTimeout(timer);pc.close();}
+}
+
 function routeAttempt(attempt,enabled,controlOnly,route){
   // A control socket can close while media is healthy. Keep both ICE paths
   // on the first retry only. Never reset the actual reconnect counter.
@@ -64,7 +133,7 @@ function waitForCandidates(pc,retry,relayOnly=false){
 }
   // A connected peer can continue receiving complete frames indefinitely
   // while decoding none. freezeCount alone only changes once video resumes.
-  function recoveryPlan(){
+  function recoveryPlan(fast=false){
     let stalled=0,reboundAt=null,lastReconnect=-Infinity;
     function reset(){stalled=0;reboundAt=null;}
     function observe(row,now,idle){
@@ -78,9 +147,9 @@ function waitForCandidates(pc,retry,relayOnly=false){
       // Never replace a playing stream in the middle of a turn. The
       // sender can still refresh video independently during speech.
       if(!idle)return;
-      if(reboundAt===null&&stalled>=3900){
+      if(reboundAt===null&&stalled>=(fast?2400:3900)){
         reboundAt=stalled;row.recover_stream=1;
-      }else if(reboundAt!==null&&stalled-reboundAt>=2900&&now-lastReconnect>=60000){
+      }else if(reboundAt!==null&&stalled-reboundAt>=(fast?1900:2900)&&now-lastReconnect>=60000){
         lastReconnect=now;row.reconnect_idle=1;
       }
     }
@@ -122,7 +191,7 @@ function setPair(pair,target){
     if(prior)tracks.forEach((r,i)=>{try{r.jitterBufferTarget=prior[i];}catch{}});
   }
 }
-function observeBuffer(pc,row,quiet){
+function observeBuffer(pc,row,quiet,graded=false){
   const pair=pairs.get(pc);
   if(!pair?.active||!row)return;
   if(row.window_ms<500||row.window_ms>1800||!(row.framesDecoded>0)){
@@ -135,7 +204,8 @@ function observeBuffer(pc,row,quiet){
   pair.quiet=impaired?0:pair.quiet+1;
   // Wait for a pause between turns before changing either hint. A single
   // delayed callback never raises latency and an external override wins.
-  const next=pair.high>=2?120:pair.quiet>=6?60:pair.target;
+  const next=pair.high>=2?120:pair.quiet>=6?60:
+    graded && pair.target===60 && (row.freezeCount>0||row.receive_gap_ms>=200)?90:pair.target;
   if(quiet && next!==pair.target){
     try{
       if([pair.audio,pair.video].some(r=>r.jitterBufferTarget!==pair.target)||
@@ -166,7 +236,7 @@ function frameStats(){
     }
   };
 }
-const api={routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,frameStats};
+const api={routeController,probeUdp,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,frameStats};
 if(typeof module==='object' && module.exports)module.exports=api;
 else root.AvatarTransport=api;
 })(globalThis);

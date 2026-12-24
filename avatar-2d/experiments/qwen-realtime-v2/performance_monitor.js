@@ -5,6 +5,11 @@
     for(const v of stats.values()){
       if(v.type==='transport' && v.selectedCandidatePairId){
         const pair=stats.get(v.selectedCandidatePairId);
+        const local=pair?.localCandidateId&&stats.get(pair.localCandidateId);
+        if(local?.candidateType==='relay'){
+          if(local.relayProtocol==='udp')row.route_id=2;
+          if(['tcp','tls'].includes(local.relayProtocol))row.route_id=3;
+        }else if(local?.protocol==='udp'&&local.candidateType)row.route_id=1;
         if(Number.isFinite(pair?.currentRoundTripTime))row.rtt_ms=Math.round(1000*pair.currentRoundTripTime);
       }
       if(v.type!=='inbound-rtp'||!['video','audio'].includes(v.kind))continue;
@@ -51,13 +56,13 @@
 
   function watch(demo,video,label,onStall){
     let last=null,active=null,busy=false,shown,cb,frames,epoch=0;
-    const recovery=recoveryPlan();
+    let recovery=recoveryPlan();
     function bind(pc){
       if(cb!=null)video.cancelVideoFrameCallback?.(cb);
       const current=++epoch;
       last=null;active=pc;shown=undefined;
       frames=(typeof module==='object' && module.exports ? require('./rtc_transport.js') : root.AvatarTransport).frameStats();
-      recovery.reset();
+      recovery=recoveryPlan(!!demo.checkRoute);
       function frame(_,meta){
         if(current!==epoch||active!==pc||demo.pc!==pc)return;
         frames.observe(meta);
@@ -89,11 +94,20 @@
         const playing=video.paused||video.ended?null:row;
         const quiet=idle(demo);
         recovery.observe(playing,performance.now(),quiet);
-        observeBuffer(pc,playing,quiet);
+        observeBuffer(pc,playing,quiet,!!demo.checkRoute);
+        if(demo.checkRoute && row){
+          if(snap.route_id)row.route_id=snap.route_id;
+          demo.checkRoute();
+        }
         if(!row)return;
         const videoStatus=row.framesDecoded===0?(row.video_received?'收到包但未解码':'未收到视频'):'';
         label.textContent=['解码 '+(row.decoded_fps??'—')+' fps','呈现 '+(row.presented_fps??'—')+' fps',
           '往返 '+(row.rtt_ms??'—')+' ms','丢包 '+(row.video_lost??'—'),videoStatus].filter(Boolean).join(' · ');
+        if(demo.checkRoute){
+          const path=['探测中','UDP 直连','TURN/UDP','TURN/TCP'][row.route_id||0];
+          label.textContent=path+' · '+label.textContent+' · 接收间隔 '+row.receive_gap_ms+
+            ' ms · 冻结 '+(row.freeze_ms??0)+' ms · 音频丢包 '+(row.audio_lost??0);
+        }
         if(demo.ws?.readyState===1&&demo.ws.bufferedAmount<16384)
           demo.ws.send(JSON.stringify({type:'media_metrics',metrics:row}));
         if(row.recover_stream&&video.srcObject){

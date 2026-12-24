@@ -755,6 +755,7 @@ updateSubtitleBtn();
 /* ================= CONNECTION & STATE HELPERS ================= */
 let reconnectTimer=null,connectDeadline=null,disconnectTimer=null,reconnectAttempts=0,leaving=false;
 let handshakeTimer=null, retryQuota=false, controlOnlyRetry=false;
+const smartRoute=AvatarTransport.routeController();
 function connectionNotice(label,detail,manual=false){
   demo.connectionHint=label;
   stage.classList.remove('media-live');
@@ -769,7 +770,7 @@ function connectionNotice(label,detail,manual=false){
 }
 function releaseMedia(){
   const {ws,pc}=demo;
-  demo.ws=null;demo.pc=null;demo.ready=false;
+  demo.ws=null;demo.pc=null;demo.ready=false;demo.checkRoute=null;
   demo.provider=false;demo.wakeState='off';demo.voiceRows=[];
   demo.userSpeaking=false;demo.speaking=false;demo.thinking=false;demo.coordinating=false;
   clearTimeout(demo.postPlayTimer);
@@ -938,14 +939,24 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
   const attempt=AvatarTransport.routeAttempt(reconnectAttempts,retryConnectedMedia,controlOnlyRetry,route);
+  const control=controlOnlyRetry;
   controlOnlyRetry=false;
-  const policy=AvatarTransport.mediaRoute(config,attempt,route,navigator.userAgent.includes('Firefox/'),preferUdpRelay);
+  const policy=smartRouting?smartRoute.choose(config,reconnectAttempts,control,route):
+    AvatarTransport.mediaRoute(config,attempt,route,navigator.userAgent.includes('Firefox/'),preferUdpRelay);
   const pc=demo.pc=new RTCPeerConnection(policy);
+  if(smartRouting){
+    smartRoute.attach(pc,performance.now());
+    const standby=()=>demo.pc===pc && demo.ws===owner && !leaving && !document.hidden &&
+      !reconnectAttempts && demo.ready && demo.wakeState==='waiting' && !demo.provider &&
+      !retryQuota && pc.connectionState==='connected' && AvatarTransport.idle(demo);
+    demo.checkRoute=()=>smartRoute.check(pc,performance.now(),standby,
+      ()=>AvatarTransport.probeUdp(config),()=>reconnectMedia('UDP 已恢复，重新选择线路',true));
+  }
   // Let the dedicated gateway open its encoder while the browser gathers ICE.
   if(prepareVideo && demo.avatarId==='peizong')send({type:'prepare_video'});
   pc.addEventListener('icecandidateerror',e=>{
@@ -979,7 +990,7 @@ async function connectRtc(prepareVideo=false){
   };
   pc.addTransceiver('audio',{direction:'recvonly'});pc.addTransceiver('video',{direction:'recvonly'});
   await pc.setLocalDescription(await pc.createOffer());
-  const connMs=attempt?18000:10000;
+  const connMs=smartRouting&&smartRoute.tier<2?5500:attempt?18000:10000;
   await AvatarTransport.waitForCandidates(pc,!!attempt,policy.iceTransportPolicy==='relay');
   if(owner!==demo.ws||demo.pc!==pc||leaving)return;
   const response=await fetch('/api/offer',{method:'POST',headers:{'Content-Type':'application/json','X-Demo-Session':demo.session},body:JSON.stringify(pc.localDescription)});

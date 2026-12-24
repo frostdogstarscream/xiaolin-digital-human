@@ -93,3 +93,59 @@ test('callback skips do not count as lost frames and timing resets by peer',()=>
   next.observe({presentedFrames:33});
   assert.equal(next.read().present_gap_ms,0);
 });
+
+const {routeController,recoveryPlan}=require('./rtc_transport.js');
+const ice={iceServers:[{urls:'stun:server'}, {urls:['turn:server?transport=tcp',
+  'turn:server?transport=udp','turns:server'],username:'test'}]};
+
+test('B3 separates direct, UDP relay and TCP/TLS without mutating the config',()=>{
+  const routes=routeController();
+  assert.deepEqual(routes.choose(ice,0,false).iceServers,[{urls:['stun:server']}]);
+  assert.equal(routes.choose(ice,1,true).iceTransportPolicy,'all');
+  const udp=routes.choose(ice,2,false);
+  assert.equal(udp.iceTransportPolicy,'relay');
+  assert.deepEqual(udp.iceServers,[{username:'test',urls:['turn:server?transport=udp']}]);
+  assert.deepEqual(routes.choose(ice,3,false).iceServers[0].urls,['turn:server?transport=tcp','turns:server']);
+  assert.equal(ice.iceServers[1].urls.length,3);
+  assert.equal(routes.choose(ice,1,true,'tcp').iceTransportPolicy,'relay');
+  assert.equal(routes.tier,2);
+  const tls={iceServers:[{urls:'turns:server'}]};
+  assert.throws(()=>routes.choose(tls,0,false,'udp'));
+  assert.deepEqual(routes.choose(tls,1,false).iceServers,[{urls:['turns:server']}]);
+});
+
+test('only two standby probe successes can promote a current unpinned peer',async()=>{
+  const r=routeController(),pc={},other={};
+  r.choose(ice,1,false);r.attach(pc,0);
+  let switches=0,probes=0;
+  const check=(now,ready=true,result=true)=>r.check(pc,now,()=>ready,
+    async()=>{probes++;return result;},()=>switches++);
+  await check(1000);await check(30000,false);assert.equal(probes,0);
+  await check(30000);await check(60000,true,false);await check(90000);
+  assert.equal(switches,0);
+  await check(120000);await check(150000);assert.equal(switches,1);
+  assert.equal(probes,4);
+  await r.check(pc,250000,()=>true,async()=>{r.attach(other,0);return true;},()=>switches++);
+  await r.check(other,300000,()=>true,async()=>true,()=>switches++);
+  assert.equal(switches,1);
+  r.choose(ice,0,false,'tcp');r.attach(pc,0);
+  await check(400000);await check(500000);assert.equal(switches,1);
+});
+
+test('B3 steps to 90ms only in silence, rebind and reconnect respect active speech',()=>{
+  const pc={};
+  for(const kind of ['audio','video'])bindReceiver(pc,{track:{kind},jitterBufferTarget:0},60,true);
+  const sample=()=>({window_ms:1000,framesDecoded:48,freezeCount:1});
+  let row=sample();observeBuffer(pc,row,true,true);assert.equal(row.playout_target_ms,90);
+  row=sample();observeBuffer(pc,row,false,true);assert.equal(row.playout_target_ms,90);
+  row=sample();observeBuffer(pc,row,true,true);assert.equal(row.playout_target_ms,120);
+  const plan=recoveryPlan(true);
+  const tick=(i,idle)=>{
+    const m={window_ms:1000,framesDecoded:0};
+    plan.observe(m,1000*i,idle);return m;
+  };
+  for(let i=1;i<=4;i++)assert.equal(tick(i,false).recover_stream,undefined);
+  assert.equal(tick(5,true).recover_stream,1);
+  assert.equal(tick(6,true).reconnect_idle,undefined);
+  assert.equal(tick(7,true).reconnect_idle,1);
+});

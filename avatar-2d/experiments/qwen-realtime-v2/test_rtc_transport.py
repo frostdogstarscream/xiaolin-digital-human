@@ -39,7 +39,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
     def test_history_changes_only_on_isolated_startup(self):
         with patch.dict(os.environ,{},clear=True):
-            for trial,size in [('',512),('quick',512),('smooth',512),('history',1024),('combo',1024),('stable',1024)]:
+            for trial,size in [('',512),('quick',512),('smooth',512),('history',1024),('combo',1024),('stable',1024),('b3',1024)]:
                 sender=SimpleNamespace(RTP_HISTORY_SIZE=128)
                 policy=TransportPolicy(trial=trial)
                 self.assertEqual(policy.history(sender,dedicated=True),size)
@@ -67,6 +67,14 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         await p(packet(33,999,1))
         self.assertEqual(now[0],.035)
         self.assertEqual(p.snapshot()['pacing_waits'],0)
+        p.fine=True
+        now[0]=.055
+        for i in range(40):await p(packet(22,789,80+i))
+        self.assertAlmostEqual(now[0],.066)
+        self.assertEqual(p.snapshot()['pacing_waits'],7)
+        now[0]=.09
+        for i in range(40):await p(packet(22,790,120+i))
+        self.assertEqual(now[0],.09)
 
     def test_direct_catalog_hint_does_not_override_search_modes(self):
         for model in ('qwen-audio-3.1-realtime-plus','qwen-audio-3.1-realtime-flash','doubao-seeduplex-3.0'):

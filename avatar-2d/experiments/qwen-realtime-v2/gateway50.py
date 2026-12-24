@@ -469,7 +469,7 @@ class Session(VoiceInteraction):
                         opt.r=10
                 self.p,self.release_render=renderer.presenter(opt,callback,aid)
                 if (getattr(self,'acceptance',False) and renderer.backend=='dit-v2'
-                        and getattr(self.gateway.transport, 'trial', '') in ('headstart','combo','stable')):
+                        and getattr(self.gateway.transport, 'trial', '') in ('headstart','combo','stable','b3')):
                     self.p.asr.advance_idle=True
                 player=XiaolinPlayer if (kiosk.PEIZONG or AVATARS==('xiaolin',)) and self.gateway.settings.value['lipsync_backend']=='wav2lip' else HumanPlayer
                 self.player=player(self.p);self.pc=rtc_manager.RTCPeerConnection()
@@ -952,7 +952,7 @@ class Session(VoiceInteraction):
 
     def stability_trial(self):
         return (getattr(self,'acceptance',False)
-                and getattr(getattr(self.gateway,'transport',None),'trial','')=='stable')
+                and getattr(getattr(self.gateway,'transport',None),'trial','') in ('stable','b3'))
 
     async def recognize_wake(self,pcm,timeout):
         if timeout < 2 or not self.stability_trial():
@@ -2057,11 +2057,21 @@ class Gateway:
     async def rtc_config(self,request):
         config = dict(iceServers=cloud_runtime.ice_servers() if cloud_runtime else [])
         config['playoutMs'] = self.transport.playout_ms
-        if self.transport.trial in ('retry','combo','stable'):
+        if self.transport.trial in ('retry','combo','stable','b3'):
             config['retryConnectedMedia'] = True
-        if self.transport.trial=='stable':
+        if self.transport.trial in ('stable','b3'):
             config['preferUdpRelay'] = True
             config['adaptivePlayout'] = True
+        if self.transport.trial=='b3':
+            config['smartRouting'] = True
+            # Only the isolated test service has verified TURN over UDP at
+            # the same port. Do not rewrite credentials or downgrade TLS.
+            for server in config['iceServers']:
+                urls=server['urls']
+                if isinstance(urls,list):
+                    udp=[u.replace('transport=tcp','transport=udp') for u in urls
+                         if u.startswith('turn:') and 'transport=tcp' in u]
+                    server['urls']=list(dict.fromkeys(udp+urls))
         if config['iceServers'] and self.transport.bundle_host:
             config['bundlePolicy'] = 'max-bundle'
         return web.json_response(config)

@@ -25,9 +25,9 @@ class TransportPolicy:
         trial = ''
         if studio and (root/'.validating').is_file() and not (root/'activated.json').exists():
             trial = env.get('AVATAR_RTC_TRIAL', '')
-            if trial not in ('', 'smooth', 'buffer', 'quick', 'headstart', 'history', 'retry', 'combo', 'stable'):
+            if trial not in ('', 'smooth', 'buffer', 'quick', 'headstart', 'history', 'retry', 'combo', 'stable', 'b3'):
                 raise ValueError('Unknown media trial')
-        smooth = trial in ('smooth','combo','stable')
+        smooth = trial in ('smooth','combo','stable','b3')
         return cls(bundle_host=bundle_host, early_render=studio,
                    pacing=smooth or env.get('XIAOLIN_RTP_PACING')=='1',
                    probe=env.get('XIAOLIN_RTP_PROBE')=='1',
@@ -38,7 +38,7 @@ class TransportPolicy:
         # aiortc reads the same ring size for insertion and retransmission.
         # Only a dedicated, isolated trial process can expand this at startup.
         size = configure_history(sender_module, peizong=dedicated)
-        if dedicated and size == 512 and self.trial in ('history', 'combo', 'stable'):
+        if dedicated and size == 512 and self.trial in ('history', 'combo', 'stable', 'b3'):
             sender_module.RTP_HISTORY_SIZE = size = 1024
         return size
 
@@ -63,7 +63,7 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
         await preparation.bind(video)
     if policy.pacing or policy.probe or getattr(player,'trace_sender',False):
         VideoPacer.install(pc, video.sender, enabled=policy.pacing, smooth=policy.smooth,
-                           coalesce=policy.trial=='stable')
+                           coalesce=policy.trial in ('stable','b3'), fine=policy.trial=='b3')
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
         player.prepare_render()
@@ -84,6 +84,7 @@ class VideoPacer:
         self.send, self.ssrc = send, ssrc.to_bytes(4, 'big')
         self.clock, self.sleep = clock, sleep
         self.enabled = enabled
+        self.fine = False
         self.smooth = enabled and smooth
         self._hooks = []
         self.packet_count = 0
@@ -109,13 +110,14 @@ class VideoPacer:
             del pc.video_pacer
 
     @classmethod
-    def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False):
+    def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
         if not callable(getattr(transport, '_send_rtp', None)) or not hasattr(sender, '_ssrc'):
             return
         pacer = cls(transport._send_rtp, sender._ssrc, enabled=enabled, smooth=smooth)
+        pacer.fine = fine
         encode = getattr(sender, '_next_encoded_frame', None)
         if not callable(encode):
             return
@@ -199,7 +201,7 @@ class VideoPacer:
                 # frame. After a late frame do not build up another backlog.
                 if self.smooth:
                     late = max(0., self.start-self.last_frame-.020) if self.last_frame is not None else 0.
-                    self.span = max(0., .008-late)
+                    self.span = max(0., (.011 if self.fine and self.packet_count>=24 else .008)-late)
                 self.last_frame = self.start
                 self.frames += 1
                 self.index = self.burst = 0
@@ -209,7 +211,7 @@ class VideoPacer:
             # each deadline from the frame start, so late wakeups don't add up.
             groups = min(9, (self.count+4)//5) if self.enabled else 0
             if self.smooth:
-                groups = min(groups, 5) if self.count >= 10 else 0
+                groups = min(groups, 8 if self.fine else 5) if self.count >= 10 else 0
             slot = self.index*groups//max(1,self.count)
             target = min(self.span if self.smooth else .015, self.count*.00048)*slot/max(1,groups-1)
             delay = target - (self.clock()-self.start)
