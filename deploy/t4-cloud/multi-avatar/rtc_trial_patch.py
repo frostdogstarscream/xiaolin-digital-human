@@ -1,4 +1,4 @@
-"""Produce a new, non-deployed trial from the exact B4.3 archive."""
+"""Produce a new, non-deployed trial from its exact parent archive."""
 import argparse
 from pathlib import Path
 from zipfile import ZipFile
@@ -7,7 +7,9 @@ from render_variant import write
 from voice_trial_package import GW, PROJECT, digest, manifest
 
 B43 = "24c9dfd369c0e4a943fa90050a68c3ced4e68bb08e7138c62d55c870a29a00fe"
-PATCHES = {"rates": ("rtc_transport.py", "video_policy.py"),
+B416 = "61e5dc727d21b6b9cee882493b1f55cf4b20ee366f8aba36c49d6a8126ce63ba"
+PATCHES = {"probe-deadline": ("rtc_transport.js",),
+           "rates": ("rtc_transport.py", "video_policy.py"),
            "small": ("rtc_transport.py",), "margin": ("adaptive_endpoint.py", "gateway50.py"),
            "relay-start": ("rtc_transport.py", "video_policy.py"),
            "repair": ("rtc_transport.py", "video_policy.py"),
@@ -21,8 +23,9 @@ PATCHES = {"rates": ("rtc_transport.py", "video_policy.py"),
 
 
 def package(base, target, variant):
-    if base.is_symlink() or base.stat().st_size > 2_000_000 or digest(base.read_bytes()) != B43:
-        raise ValueError("B4.3 locked candidate required")
+    parent = B416 if variant == "probe-deadline" else B43
+    if base.is_symlink() or base.stat().st_size > 2_000_000 or digest(base.read_bytes()) != parent:
+        raise ValueError("B4.16 locked candidate required" if parent == B416 else "B4.3 locked candidate required")
     with ZipFile(base) as z:
         files = {k: z.read(k) for k in z.namelist() if k != "SHA256SUMS"}
         if len(files)+1 != len(z.namelist()) or z.read("SHA256SUMS") != manifest(files):

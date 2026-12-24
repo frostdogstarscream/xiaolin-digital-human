@@ -80,8 +80,51 @@ function routeController(){
   return {choose,attach,check,get tier(){return tier;}};
 }
 
-// A short-lived allocation only verifies this gateway's explicit UDP relay.
-// It carries no media and closes before the application retries the real peer.
+// The deadline covers offer creation, description and candidate gathering.
+// A browser promise may never settle. Do not strand an allocation or the
+// route controller's in-flight flag when the application peer is healthy.
+async function candidateProbe(policy,accept){
+  const deadline=performance.now()+2500;
+  const pc=new RTCPeerConnection({...policy,iceCandidatePoolSize:0});
+  let timer,done=false;
+  try{
+    if(performance.now()>=deadline)return false;
+    pc.addTransceiver('audio',{direction:'recvonly'});
+    const remaining=Math.ceil(deadline-performance.now());
+    if(remaining<=0)return false;
+    return await new Promise(resolve=>{
+      let described=false,seen;
+      const finish=result=>{
+        if(done)return;
+        done=true;
+        resolve(result && performance.now()<deadline);
+      };
+      timer=setTimeout(()=>finish(false),remaining);
+      pc.onicecandidate=({candidate})=>{
+        if(done||seen!==undefined)return;
+        if(!candidate)seen=false;
+        else if(accept(candidate))seen=true;
+        if(described&&seen!==undefined)finish(seen);
+      };
+      pc.createOffer()
+        .then(offer=>{
+          if(done||performance.now()>=deadline)return finish(false);
+          return pc.setLocalDescription(offer);
+        })
+        .then(()=>{
+          described=true;
+          if(seen!==undefined)finish(seen);
+        },()=>finish(false));
+    });
+  }finally{
+    done=true;
+    clearTimeout(timer);
+    pc.onicecandidate=null;
+    pc.close();
+  }
+}
+
+// Only a disposable allocation with explicit UDP URLs can vote for TURN/UDP.
 async function probeUdpRelay(config){
   const policy=tiers(config)[1];
   if(!policy)return false;
@@ -90,23 +133,8 @@ async function probeUdpRelay(config){
     return urls.length?[{...server,urls}]:[];
   });
   if(!policy.iceServers.length)return false;
-  policy.iceCandidatePoolSize=0;
-  const pc=new RTCPeerConnection(policy);
-  let timer,closed=false;
-  try{
-    pc.addTransceiver('audio',{direction:'recvonly'});
-    return await new Promise(resolve=>{
-      timer=setTimeout(()=>resolve(false),2500);
-      pc.onicecandidate=({candidate:c})=>{
-        if(!c)resolve(false);
-        else if(c.type==='relay' && c.protocol==='udp' &&
-                (c.relayProtocol==null || c.relayProtocol==='udp'))resolve(true);
-      };
-      pc.createOffer().then(offer=>closed?null:pc.setLocalDescription(offer)).catch(()=>resolve(false));
-    });
-  }finally{
-    closed=true;clearTimeout(timer);pc.onicecandidate=null;pc.close();
-  }
+  return candidateProbe(policy,c=>c.type==='relay' && c.protocol==='udp' &&
+    (c.relayProtocol==null || c.relayProtocol==='udp'));
 }
 
 // A STUN response proves UDP reachability to this server, not a working
@@ -114,20 +142,7 @@ async function probeUdpRelay(config){
 async function probeUdp(config){
   const policy=tiers(config)[0];
   if(!policy.iceServers.length)return false;
-  const pc=new RTCPeerConnection(policy);
-  let timer;
-  try{
-    pc.addTransceiver('audio',{direction:'recvonly'});
-    const result=new Promise(resolve=>{
-      timer=setTimeout(()=>resolve(false),2500);
-      pc.onicecandidate=({candidate:c})=>{
-        if(!c)resolve(false);
-        else if(c.protocol==='udp'&&c.type==='srflx')resolve(true);
-      };
-    });
-    await pc.setLocalDescription(await pc.createOffer());
-    return await result;
-  }finally{clearTimeout(timer);pc.close();}
+  return candidateProbe(policy,c=>c.protocol==='udp'&&c.type==='srflx');
 }
 
 function routeAttempt(attempt,enabled,controlOnly,route){
