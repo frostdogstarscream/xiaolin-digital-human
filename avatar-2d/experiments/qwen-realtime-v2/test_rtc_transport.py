@@ -11,6 +11,24 @@ from peizong_search import instructions
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    def test_only_isolated_slice_may_probe_udp_relay(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            env={'AVATAR_RTC_TRIAL':'b3','AVATAR_RTC_RELAY_RECOVERY':'1','AVATAR_RTC_SLICE':'1'}
+            def policy(studio=True,**extra):
+                return TransportPolicy.resolve(bundle_host=None,studio=studio,env={**env,**extra},root=root)
+            self.assertNotIn('relay_recovery',policy().summary())
+            (root/'.validating').touch()
+            self.assertEqual(policy().summary()['relay_recovery'],True)
+            self.assertFalse(policy(False).relay_recovery)
+            self.assertFalse(policy(AVATAR_RTC_TRIAL='stable').relay_recovery)
+            for key,value in [('SLICE','0'),('BUFFER','align'),('REPAIR_METER','1'),('RELAY_START','5m'),
+                              ('YIELD','1'),('TX_TRACE','1'),('SMALL','1'),('RELAY_RECOVERY','auto')]:
+                with self.assertRaises(ValueError):
+                    policy(**{'AVATAR_RTC_'+key:value})
+            (root/'activated.json').touch()
+            self.assertNotIn('relay_recovery',policy().summary())
+
     def test_tcp_buffer_policy_is_absent_outside_inactive_b3(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)

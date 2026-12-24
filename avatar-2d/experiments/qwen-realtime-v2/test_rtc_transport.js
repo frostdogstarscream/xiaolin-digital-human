@@ -211,6 +211,71 @@ test('only two standby probe successes can promote a current unpinned peer',asyn
   await check(400000);await check(500000);assert.equal(switches,1);
 });
 
+test('a TCP standby needs two votes for the same route, then one relay retry',async()=>{
+  const r=routeController(),pc={},picked=[];
+  r.choose(ice,0,false);r.choose(ice,1,false);r.choose(ice,2,false);r.attach(pc,0);
+  const poll=(now,direct,relay)=>r.check(pc,now,()=>true,async()=>direct,
+    tier=>picked.push(tier),async()=>relay);
+  await poll(30000,true,false);await poll(60000,false,true);
+  assert.deepEqual(picked,[]);
+  await poll(125000,false,true); // stale observation cannot count
+  assert.deepEqual(picked,[]);
+  await poll(156000,false,true);
+  assert.deepEqual(picked,[1]);
+  const policy=r.choose(ice,1,true,null,true);
+  assert.equal(r.tier,1);
+  assert.deepEqual(policy.iceServers[0].urls,['turn:server?transport=udp']);
+  r.choose(ice,2,false);assert.equal(r.tier,2);
+  r.attach(pc,160000);
+  await poll(195000,false,true);await poll(250000,false,true);
+  assert.deepEqual(picked,[1]); // switch cooldown
+  await poll(281000,true,true);await poll(312000,true,true);
+  assert.deepEqual(picked,[1,0]);
+  r.choose(ice,1,true);assert.equal(r.tier,0);
+});
+
+test('no TCP promotion on a stale peer, interrupted probe, user pin or failed allocation',async()=>{
+  const r=routeController(),pc={},other={};
+  r.choose(ice,1,false);r.choose(ice,2,false);r.attach(pc,0);
+  let ready=true,called=0,upgrades=0;
+  const poll=(time,relay)=>r.check(pc,time,()=>ready,async()=>false,
+      ()=>upgrades++,async()=>{called++;return relay();});
+  await poll(30000,()=>true);
+  await poll(61000,()=>{ready=false;return true;});
+  ready=true;await poll(93000,()=>true);await poll(125000,()=>false);
+  await poll(156000,()=>{r.attach(other,156000);return true;});
+  assert.equal(called,5);assert.equal(upgrades,0);
+  r.choose(ice,0,false,'tcp');r.attach(pc,180000);
+  await poll(220000,()=>true);assert.equal(called,5);
+  r.choose(ice,1,true,'direct',true);assert.equal(r.tier,0);
+  r.choose(ice,1,false);r.attach(pc,230000);await poll(270000,()=>true);
+  assert.equal(called,5);assert.equal(upgrades,0);
+});
+
+test('probe uses explicit UDP URLs, closes every peer, never accepts TCP relay candidates',async t=>{
+  const {probeUdpRelay}=require('./rtc_transport.js');
+  let closed=0,config,type;
+  const original=global.RTCPeerConnection;
+  t.after(()=>{if(original)global.RTCPeerConnection=original;else delete global.RTCPeerConnection;});
+  global.RTCPeerConnection=class {
+    constructor(policy){config=policy;}
+    addTransceiver(kind,opt){assert.equal(kind,'audio');assert.equal(opt.direction,'recvonly');}
+    async createOffer(){if(type==='error')throw Error('failed');return {};}
+    async setLocalDescription(){
+      this.onicecandidate({candidate:{type:'relay',protocol:'udp',relayProtocol:type}});
+      this.onicecandidate({candidate:null});
+    }
+    close(){closed++;}
+  };
+  for(type of ['tcp','udp','error']){
+    assert.equal(await probeUdpRelay(ice),type==='udp');
+    assert.equal(config.iceTransportPolicy,'relay');assert.equal(config.iceCandidatePoolSize,0);
+    assert.deepEqual(config.iceServers,[{username:'test',urls:['turn:server?transport=udp']}]);
+  }
+  assert.equal(await probeUdpRelay({iceServers:[{urls:['turn:a','turns:a','turn:a?transport=tcp']}]}),false);
+  assert.equal(closed,3);
+});
+
 test('B3 steps to 90ms only in silence, rebind and reconnect respect active speech',()=>{
   const pc={};
   for(const kind of ['audio','video'])bindReceiver(pc,{track:{kind},jitterBufferTarget:0},60,true);

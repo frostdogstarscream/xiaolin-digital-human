@@ -755,6 +755,7 @@ updateSubtitleBtn();
 /* ================= CONNECTION & STATE HELPERS ================= */
 let reconnectTimer=null,connectDeadline=null,disconnectTimer=null,reconnectAttempts=0,leaving=false;
 let handshakeTimer=null, retryQuota=false, controlOnlyRetry=false;
+let relayRetry=false;
 const smartRoute=AvatarTransport.routeController();
 function connectionNotice(label,detail,manual=false){
   demo.connectionHint=label;
@@ -781,9 +782,10 @@ function releaseMedia(){
   $('#avatar').srcObject=null;
   stage.classList.remove('media-live');
 }
-function reconnectMedia(reason,controlLost=false){
+function reconnectMedia(reason,controlLost=false,recoveredRelay=false){
   if(leaving||reconnectTimer)return;
   controlOnlyRetry=controlLost && !retryQuota && demo.ready && demo.pc?.connectionState==='connected';
+  relayRetry=controlOnlyRetry && recoveredRelay===true;
   clearTimeout(handshakeTimer);
   clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
   releaseMedia();
@@ -939,14 +941,16 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
   const attempt=AvatarTransport.routeAttempt(reconnectAttempts,retryConnectedMedia,controlOnlyRetry,route);
   const control=controlOnlyRetry;
+  const recovered=relayRecovery===true && relayRetry;
   controlOnlyRetry=false;
-  const policy=smartRouting?smartRoute.choose(config,reconnectAttempts,control,route):
+  relayRetry=false;
+  const policy=smartRouting?smartRoute.choose(config,reconnectAttempts,control,route,recovered):
     AvatarTransport.mediaRoute(config,attempt,route,navigator.userAgent.includes('Firefox/'),preferUdpRelay);
   const pc=demo.pc=new RTCPeerConnection(policy);
   if(smartRouting){
@@ -955,7 +959,9 @@ async function connectRtc(prepareVideo=false){
       !reconnectAttempts && demo.ready && demo.wakeState==='waiting' && !demo.provider &&
       !retryQuota && pc.connectionState==='connected' && AvatarTransport.idle(demo);
     demo.checkRoute=()=>smartRoute.check(pc,performance.now(),standby,
-      ()=>AvatarTransport.probeUdp(config),()=>reconnectMedia('UDP 已恢复，重新选择线路',true));
+      ()=>AvatarTransport.probeUdp(config),
+      tier=>reconnectMedia(tier===1?'尝试 UDP 中继':'UDP 已恢复，重新选择线路',true,tier===1),
+      relayRecovery===true?()=>AvatarTransport.probeUdpRelay(config):null);
   }
   // Let the dedicated gateway open its encoder while the browser gathers ICE.
   if(prepareVideo && demo.avatarId==='peizong')send({type:'prepare_video'});

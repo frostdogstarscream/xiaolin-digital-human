@@ -17,12 +17,13 @@ function tiers(config){
 
 function routeController(){
   let tier=0, peer=null, pinned=false, lastProbe=-Infinity, lastSwitch=-Infinity;
-  let successes=0, probing=false;
-  function choose(config,attempt,control,route){
+  let successes=0, probing=false, lastTarget=null;
+  function choose(config,attempt,control,route,recoveredRelay=false){
     const policies=tiers(config);
     pinned=!!route;
     if(route && !['tcp','udp','direct'].includes(route))throw Error('Unknown RTC route');
     if(pinned)tier={direct:0,udp:1,tcp:2}[route];
+    else if(recoveredRelay===true && attempt===1 && control && tier===2)tier=policies[1]?1:2;
     else if(!attempt||control)tier=0;
     else tier=Math.min(2,tier+1);
     if(!policies[tier]&&!pinned)tier=policies[2]?2:policies[1]?1:0;
@@ -30,23 +31,64 @@ function routeController(){
     return policies[tier];
   }
   function attach(pc,now){
-    peer=pc;successes=0;lastProbe=now;
+    peer=pc;successes=0;lastTarget=null;lastProbe=now;
   }
-  async function check(pc,now,eligible,probe,upgrade){
+  async function check(pc,now,eligible,probe,upgrade,probeRelay=null){
     if(pc!==peer||pinned||!tier||probing||now-lastProbe<30000||
        now-lastSwitch<120000||!eligible())return;
+    if(probeRelay && now-lastProbe>60000)successes=0;
     lastProbe=now;probing=true;
     try{
-      const ok=await probe();
-      if(pc!==peer||!eligible())return;
-      successes=ok?successes+1:0;
+      let next=null;
+      try{if(await probe())next=0;}
+      catch(error){if(!probeRelay)throw error;}
+      if(pc!==peer)return;
+      if(!eligible()){if(probeRelay)successes=0;return;}
+      // A binding response and a relay allocation are different signals.
+      // Never use one vote of each to tear down the current connection.
+      if(next===null && tier===2 && probeRelay){
+        next=(await probeRelay())?1:null;
+        if(pc!==peer)return;
+        if(!eligible()){successes=0;return;}
+      }
+      successes=next===null?0:next===lastTarget?successes+1:1;
+      lastTarget=next;
       if(successes>=2){
-        successes=0;lastSwitch=now;upgrade();
+        successes=0;lastSwitch=now;upgrade(next);
       }
     }catch{if(pc===peer)successes=0;}
     finally{probing=false;}
   }
   return {choose,attach,check,get tier(){return tier;}};
+}
+
+// A short-lived allocation only verifies this gateway's explicit UDP relay.
+// It carries no media and closes before the application retries the real peer.
+async function probeUdpRelay(config){
+  const policy=tiers(config)[1];
+  if(!policy)return false;
+  policy.iceServers=policy.iceServers.flatMap(server=>{
+    const urls=server.urls.filter(u=>/^turn:[^?]+\?transport=udp$/i.test(u));
+    return urls.length?[{...server,urls}]:[];
+  });
+  if(!policy.iceServers.length)return false;
+  policy.iceCandidatePoolSize=0;
+  const pc=new RTCPeerConnection(policy);
+  let timer,closed=false;
+  try{
+    pc.addTransceiver('audio',{direction:'recvonly'});
+    return await new Promise(resolve=>{
+      timer=setTimeout(()=>resolve(false),2500);
+      pc.onicecandidate=({candidate:c})=>{
+        if(!c)resolve(false);
+        else if(c.type==='relay' && c.protocol==='udp' &&
+                (c.relayProtocol==null || c.relayProtocol==='udp'))resolve(true);
+      };
+      pc.createOffer().then(offer=>closed?null:pc.setLocalDescription(offer)).catch(()=>resolve(false));
+    });
+  }finally{
+    closed=true;clearTimeout(timer);pc.onicecandidate=null;pc.close();
+  }
 }
 
 // A STUN response proves UDP reachability to this server, not a working
@@ -267,7 +309,7 @@ function frameStats(){
     }
   };
 }
-const api={routeController,probeUdp,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,frameStats};
+const api={routeController,probeUdp,probeUdpRelay,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,frameStats};
 if(typeof module==='object' && module.exports)module.exports=api;
 else root.AvatarTransport=api;
 })(globalThis);

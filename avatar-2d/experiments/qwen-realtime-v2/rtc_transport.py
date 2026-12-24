@@ -27,6 +27,7 @@ class TransportPolicy:
     small_tcp: bool = False
     relay_start: bool = False
     repair_meter: bool = False
+    relay_recovery: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -45,6 +46,10 @@ class TransportPolicy:
             raise ValueError('Isolate the TCP queue trial')
         start = env.get('AVATAR_RTC_RELAY_START','') if trial=='b3' else ''
         meter = env.get('AVATAR_RTC_REPAIR_METER','') if trial=='b3' else ''
+        recovery = env.get('AVATAR_RTC_RELAY_RECOVERY','') if trial=='b3' else ''
+        if recovery and (recovery!='1' or env.get('AVATAR_RTC_SLICE')!='1' or meter or start or buffer
+                         or any(env.get(k)=='1' for k in ('AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
+            raise ValueError('Isolate the relay recovery trial')
         if meter and (meter!='1' or env.get('AVATAR_RTC_SLICE')!='1' or start or buffer
                       or any(env.get(k)=='1' for k in ('AVATAR_RTC_SMALL','AVATAR_RTC_TX_TRACE'))):
             raise ValueError('Isolate the TCP repair trial')
@@ -63,6 +68,7 @@ class TransportPolicy:
                    tcp_buffer='hold' if buffer=='1' else buffer,
                    relay_start=bool(start),
                    repair_meter=bool(meter),
+                   relay_recovery=bool(recovery),
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -80,6 +86,7 @@ class TransportPolicy:
                     **({'small_tcp': True} if self.small_tcp else {}),
                     **({'relay_start': '5m'} if self.relay_start else {}),
                     **({'repair_meter': True} if self.repair_meter else {}),
+                    **({'relay_recovery': True} if self.relay_recovery else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
                     **({'yield_repeats': True} if self.yield_repeats else {}),
                     **({'trace_sends': True} if self.trace_sends else {}))

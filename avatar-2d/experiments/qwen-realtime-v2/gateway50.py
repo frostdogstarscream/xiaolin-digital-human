@@ -2080,6 +2080,8 @@ class Gateway:
             config['adaptivePlayout'] = True
         if self.transport.trial=='b3':
             config['smartRouting'] = True
+            if self.transport.relay_recovery:
+                config['relayRecovery'] = True
             if self.transport.tcp_buffer:
                 config['tcpBuffer'] = self.transport.tcp_buffer
             # Only the isolated test service has verified TURN over UDP at
