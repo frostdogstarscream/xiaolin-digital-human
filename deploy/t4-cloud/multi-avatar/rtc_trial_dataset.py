@@ -38,13 +38,19 @@ def matches_plan(attempt, slot):
     trace = attempt['variant'] in ('b4trace', 'b4both', 'b4diag')
     guard = attempt['variant'] in ('b4yield', 'b4both', 'b4rtt')
     meter = attempt['variant'] in ('b4observe', 'b4rtt')
+    recovery = attempt['variant']=='b4upgrade'
     grace = attempt['variant']=='b4grace'
-    slice_tcp = meter or grace or attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
+    slice_tcp = recovery or meter or grace or attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
     tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed','b4align':'align'}.get(attempt['variant'],'')
     if tcp_buffer=='align' or slot.get('tcp_buffer')=='align':
         if slot.get('tcp_buffer')!=tcp_buffer:
             return False
     observed = attempt.get('result',{}).get('transport',{}) or {}
+    if recovery or 'relay_recovery' in slot or 'relay_recovery' in observed:
+        if slot.get('relay_recovery')!=str(int(recovery)):
+            return False
+        if attempt.get('result') and observed.get('relay_recovery',False) is not recovery:
+            return False
     if meter and slot.get('repair_meter')!='1' or not meter and slot.get('repair_meter')=='1':
         return False
     if attempt.get('result') and observed.get('repair_meter',False) is not meter:

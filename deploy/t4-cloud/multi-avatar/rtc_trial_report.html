@@ -143,7 +143,9 @@ function renderEvents(rec){
  if(check?.reason)$('voicePanel').open=true;
 }
 Object.assign(modes,{long:'长问题',dialogue:'连续交谈',basic:'普通三问'});
-if(records.some(r=>r.row.nic_verdict)){
+if(records.some(r=>r.row.recovery_case)){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.16 待机线路恢复';
+}else if(records.some(r=>r.row.nic_verdict)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.14 直连收帧与呈现停顿';
 }else if(records.some(r=>r.row.reader_verified)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.12 中继读取与背压诊断';
@@ -181,6 +183,13 @@ function show(i){
  }
  if(r.config)$('context').textContent+='　·　'+r.config;
  if(r.tcp_reason)$('context').textContent+=r.tcp_reason==='consistent'?'　·　TCP 流量匹配':'　·　TCP 归属不明';
+ if(r.recovery_case){
+   const verdict=r.recovery_issues?'待查 '+r.recovery_issues:'线路记录完整';
+   const label={stay:'保持 TCP',recover:'恢复 UDP 中继',rollback:'重试失败后回退',direct:'恢复 UDP 直连'}[r.recovery_case];
+   const time=r.recovery_ms?'　·　切换至出画 '+r.recovery_ms+' ms':'';
+   $('context').textContent+='　·　'+label+'　·　直连 / 中继探测 '+r.recovery_probes+' / '+r.recovery_allocation+
+     '　·　成功 '+r.recovery_votes+' 次'+time+'　·　'+verdict+'。含浏览器故障注入，问答从线路观察期后开始。';
+ }
  if(+r.overflow)$('context').textContent+='　·　未记录回调 '+r.overflow;
  $('cards').replaceChildren();
  const cards=[['提交 FPS',r.submit_fps],['回调 FPS',r.callback_fps],['冻结 ms',r.freeze_ms],['视频丢包',r.video_lost],['音频丢包',r.audio_lost],['音画 P95 ms',r.av_p95],['异常窗口',rec.media.filter(w=>w.why).length]];
