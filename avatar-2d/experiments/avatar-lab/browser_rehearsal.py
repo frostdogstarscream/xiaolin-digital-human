@@ -10,9 +10,9 @@ DEST = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/playwright")
 DEST.mkdir(parents=True, exist_ok=True)
 
 
-async def local_qa(check, dims=(1440, 940)):
+async def local_qa(check, dims=(1440, 940), factory=Loopback):
     with tempfile.TemporaryDirectory() as base:
-        app = Loopback(Path(base) / "state")
+        app = factory(Path(base) / "state")
         try:
             url = await app.start()
             async with async_playwright() as pw:
@@ -261,12 +261,17 @@ async def desktop(p, shot, app):
     assert await p.locator("#gates button").count() == 0
     assert len(app.host.views()) == 3
     assert (await state("amber"))["current"] == 1 and (await state("cyan"))["revision"] == 2
-    assert not app.api.leases
+    assert all(not item["sessions"] for item in app.host.views())
+    if isinstance(app, Loopback):
+        assert not app.api.leases
     print("desktop", [(r["role"], r["current"], r["revision"], r["sessions"]) for r in app.host.views()])
     await p.click("#exit")
     await accept()
     await verify("h1", "工作台已关闭")
-    assert app.stop.is_set()
+    if isinstance(app, Loopback):
+        assert app.stop.is_set()
+    else:
+        await app.verify_exit()
 
 
 async def phone(p, shot, app):
@@ -325,10 +330,10 @@ async def phone(p, shot, app):
     print("mobile and 15 widths OK")
 
 
-async def run_all():
-    await local_qa(examine)
-    await local_qa(desktop)
-    await local_qa(phone, (390, 844))
+async def run_all(factory=Loopback):
+    await local_qa(examine, factory=factory)
+    await local_qa(desktop, factory=factory)
+    await local_qa(phone, (390, 844), factory=factory)
 
 
 if __name__ == "__main__":
