@@ -29,6 +29,7 @@ from transformers import AutoFeatureExtractor, WhisperModel
 cv2.setNumThreads(1)
 from server import webrtc
 from idle_scheduler import IdleScheduler
+from lip_stability import LipStability, speech_weights, stabilize_lip_line
 try:
     from render50_dit_v2 import render, LEFT_HIST_CHUNKS
 except ImportError:
@@ -414,6 +415,7 @@ class Presenter(previous.Presenter):
         self._instruments.clear()
         self.pending_audio.clear()
         self._alpha_cache.clear()
+        self._lip_filter = None
         self._pending_bundle = self._ema_pred = None
         self.transitions = self.idle_scheduler = None
         self.output._player = None
@@ -426,6 +428,7 @@ class Presenter(previous.Presenter):
     def _apply_bundle_locked(self, bundle: AvatarBundle):
         self.assets = bundle
         self.model = bundle.model
+        self._lip_filter = LipStability.for_bundle(bundle, self.batch_size, self.opt.r)
         self.idle_scheduler = IdleScheduler(bundle.idle_plan["segments"], self._distance)
         self.transitions = None
         if bundle.transition_plan:
@@ -446,6 +449,7 @@ class Presenter(previous.Presenter):
             idle_segment_switches=0,
             video_fps=50,
             lipsync_model=bundle.lipsync_model,
+            lip_stability=self._lip_filter is not None,
             material_version=bundle.transition_plan["version"] if bundle.transition_plan else None,
             transition_frames=self.stats.get("transition_frames", 0),
             actions_completed={name: 0 for name in bundle.transition_plan["entries"]} if bundle.transition_plan else {},
@@ -475,6 +479,8 @@ class Presenter(previous.Presenter):
             return True
 
     def _compute_speech_weights(self, B: int, pcm_window: np.ndarray, packets) -> list[float]:
+        if self._lip_filter is not None:
+            return speech_weights(pcm_window, self.chunk, LEFT_HIST_CHUNKS, B)
         n_chunks = len(pcm_window) // self.chunk
         weights = []
         for i in range(B):
@@ -531,7 +537,13 @@ class Presenter(previous.Presenter):
                 crops.append(cv2.resize(fr[by1:by2, bx1:bx2], (256, 256), interpolation=cv2.INTER_LINEAR))
 
         with torch.inference_mode():
-            w_batch = self.assets.whisper_50hz.extract_batch_windows(pcm_window, batch_size=B, center_start=LEFT_HIST_CHUNKS)
+            if self._lip_filter is not None and B == 4:
+                w_batch = self._lip_filter.extract(self.assets.whisper_50hz, pcm_window, LEFT_HIST_CHUNKS)
+            else:
+                if self._lip_filter is not None:
+                    self._lip_filter.reset()
+                w_batch = self.assets.whisper_50hz.extract_batch_windows(pcm_window, batch_size=B, center_start=LEFT_HIST_CHUNKS)
+            sw = None
             if self.assets.w_closed_t is not None:
                 sw = self._compute_speech_weights(B, pcm_window, packets)
                 sw_t = torch.tensor(sw, device=self.assets.device, dtype=self.assets.dtype).view(B, 1, 1, 1)
@@ -545,7 +557,10 @@ class Presenter(previous.Presenter):
                 outs = []
                 for i in range(B):
                     cur = pred_t[i : i + 1]
-                    ema_cur = cur if (ema_cur is None or not isinstance(ema_cur, torch.Tensor)) else (a_ema * cur + (1.0 - a_ema) * ema_cur)
+                    # Keep the original detail during full-strength speech.
+                    transition = self._lip_filter is not None and sw is not None and 0.0 < sw[i] < 0.99
+                    alpha = 0.68 if transition else a_ema
+                    ema_cur = cur if (ema_cur is None or not isinstance(ema_cur, torch.Tensor)) else (alpha * cur + (1.0 - alpha) * ema_cur)
                     outs.append(ema_cur)
                 self._ema_pred = ema_cur
                 pred_t = torch.cat(outs, dim=0)
@@ -558,6 +573,8 @@ class Presenter(previous.Presenter):
             else:
                 pred = (pred_t.float() * 255.0).byte().permute(0, 2, 3, 1).cpu().numpy()
 
+        if self._lip_filter is not None and sw is not None:
+            stabilize_lip_line(pred, sw)
         self.stats["inference_seconds"] += time.perf_counter() - started
         self.stats["inference_frames"] += B
         return pred
@@ -567,6 +584,8 @@ class Presenter(previous.Presenter):
         frame = self.assets.frame(name, index)
         if prediction is None or env_alpha <= 1e-3:
             self._ema_pred = None
+            if self._lip_filter is not None:
+                self._lip_filter.reset()
             return frame
 
         frame = frame.copy()

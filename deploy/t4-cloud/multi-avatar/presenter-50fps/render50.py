@@ -65,6 +65,8 @@ def _prime_render_thread(self):
     pred = self._infer(tokens, pcm)
     self._compose(tokens[0], pred[0])
     self._ema_pred = None
+    if getattr(self, "_lip_filter", None) is not None:
+        self._lip_filter.reset()
     self._speech_recent = 0
     self.stats['render_warmup_ms'] = round((time.monotonic()-start)*1000, 1)
 
@@ -108,6 +110,8 @@ def render(self, quit_event):
                     self._active_audio = None
                     self._speech_recent = 0
                     self._ema_pred = None
+                    if self._lip_filter is not None:
+                        self._lip_filter.reset()
                     clear_queue(self.asr.output_queue)
                     clear_queue(self.asr.feat_queue)
                     self.asr.frames = [np.zeros(self.chunk, np.float32) for _ in range(LEFT_HIST_CHUNKS + self.opt.r)]

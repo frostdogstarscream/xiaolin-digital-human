@@ -25,7 +25,7 @@ def sources(*, peizong):
         QWEN + "cloud_runtime.py": cloud + "cloud_runtime.py",
         PRESENTER + "encoder50.py": app + PRESENTER + "encoder50.py",
     }
-    for name in ("engine50.py", "render50.py"):
+    for name in ("engine50.py", "render50.py", "lip_stability.py"):
         files[PRESENTER + name] = cloud + "multi-avatar/" + PRESENTER + name
     for name in GATEWAY + (("peizong_library.py",) if peizong else ()):
         files[QWEN + name] = app + QWEN + name

@@ -99,6 +99,7 @@ class LayoutTests(unittest.TestCase):
             "role_profiles.py", "seed_events.py", "playback_commands.py", "voice_engine.py", "voice_input.py", "voice_policy.py", "realtime_models.py", "kiosk_page.py",
         )}
         extra.add("avatar-2d/experiments/presenter-v2-1080/engine_baseline.py")
+        extra.add("deploy/t4-cloud/multi-avatar/presenter-50fps/lip_stability.py")
         # The tools path of this kiosk is a symlink to its read-only runtime volume.
         self.assertFalse(any(name.startswith("avatar-2d/tools/") for name in sources))
         self.assertEqual(set(sources.values()), original | extra)
