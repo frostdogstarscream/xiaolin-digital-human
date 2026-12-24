@@ -55,6 +55,34 @@ def network_summary(tcp, relay):
                 kernel_drops_peak=peak(relay,'kernel_drops'))
 
 
+def attributed_flow(samples, wires):
+    """Keep only a single new socket whose TCP payload matches the scoped link.
+
+    A last snapshot can precede close or include data stranded in the proxy's
+    receive queue. A small mismatch is expected. A missing counter stays unknown.
+    """
+    if len(wires)!=1 or not wires[0].get('closed'):
+        return [], 'no_closed_proxy'
+    received=wires[0].get('read',0)
+    if received<262144:
+        return [], 'insufficient_traffic'
+    if any(x.get('ambiguous') for x in samples):
+        return [], 'multiple_candidates'
+    rows=[dict(ms=x['ms'],**x['tcp']) for x in samples if x.get('tcp')]
+    if len(rows)<4:
+        return [], 'insufficient_samples'
+    if len({(x.get('flow'),x.get('since')) for x in rows})!=1 or not rows[0].get('flow'):
+        return [], 'flow_changed'
+    if any('bytes_acked' not in x for x in rows):
+        return [], 'missing_ack'
+    if any(b['ms']<=a['ms'] or b['bytes_acked']<a['bytes_acked'] for a,b in zip(rows,rows[1:])):
+        return [], 'counter_reset'
+    if (not .90*received<=rows[-1]['bytes_acked']<=1.10*received or
+            rows[-1]['bytes_acked']-rows[0]['bytes_acked']<received*.65):
+        return [], 'byte_mismatch'
+    return rows, 'consistent'
+
+
 def incidents(windows):
     for i, row in enumerate(windows, 1):
         flags = []

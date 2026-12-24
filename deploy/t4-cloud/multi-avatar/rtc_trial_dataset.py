@@ -13,7 +13,7 @@ import subprocess
 from pathlib import Path
 
 from rtc_trial_link import LINK_MODES
-from rtc_trial_trace import frame_rows, incidents, media_delta
+from rtc_trial_trace import frame_rows, incidents, media_delta, network_summary
 
 
 def wake_verdict(sample, tail):
@@ -33,7 +33,7 @@ def matches_plan(attempt, slot):
         return False
     if slot['build'] == 'FROZEN_B' or slot['yield_repeats'] == 'manifest':
         return False
-    trace = attempt['variant'] in ('b4trace', 'b4both')
+    trace = attempt['variant'] in ('b4trace', 'b4both', 'b4diag')
     guard = attempt['variant'] in ('b4yield', 'b4both')
     observed = attempt.get('result',{}).get('transport',{}) or {}
     if observed and (trace != bool(observed.get('trace_sends')) or
@@ -161,12 +161,24 @@ def fields_for(attempt,slot,partial,media,interface):
         first_ms=sample.get('firstMs'),second_ms=sample.get('secondMs'),tail_samples=len(late))
 
 
+def link_samples(attempt):
+    """Ignore captures made before flow attribution, retain only counters."""
+    reason = attempt.get('tcp_reason')
+    valid = ('consistent', 'no_closed_proxy', 'insufficient_traffic', 'multiple_candidates',
+             'insufficient_samples', 'flow_changed', 'missing_ack', 'counter_reset', 'byte_mismatch')
+    if reason not in valid:
+        reason = None
+    tcp = attempt.get('attributed_tcp', []) if reason == 'consistent' else []
+    relay = attempt.get('relay_samples', [])
+    return tcp, relay, dict(tcp_reason=reason, **network_summary(tcp, relay))
+
+
 def collect(source, slots, interface):
     """source is an isolated output directory. Never export raw probes or errors."""
     attempts=[json.loads(line) for line in (source/'ab.jsonl').read_text(encoding='utf8').splitlines()]
     if not slots or len(attempts)!=len(slots) or len({s['slot'] for s in slots})!=len(slots):
         raise ValueError('Each attempt must have its own slot, including failures')
-    tables={name:[] for name in ('runs','turns','windows','media','frames','streams','av','late','proxy','tcp')}
+    tables={name:[] for name in ('runs','turns','windows','media','frames','streams','av','late','proxy','tcp','relay')}
     seen=set()
     last={}
     for attempt,slot in zip(attempts,slots):
@@ -179,6 +191,9 @@ def collect(source, slots, interface):
         seen.add(run)
         path=source/(run+'.partial')
         partial=json.loads(path.read_text(encoding='utf8')) if path.is_file() else {}
+        # Legacy runner aliases apply to the scenario, never to its file key.
+        if attempt['mode'] in ('guard','brief'):
+            attempt = dict(attempt,mode={'guard':'tcp_probe','brief':'weak_probe'}[attempt['mode']])
         result=attempt.get('result',{})
         history=attempt.get('stats',{}).get('media',[])
         media=media_delta(history,last.get(key,[]))
@@ -187,7 +202,8 @@ def collect(source, slots, interface):
         row=fields_for(attempt,slot,partial,media,interface)
         if len(result.get('parts',[]))!=row['questions'] and row['status']=='ok':
             row['status']='timing_review'
-        tables['runs'].append(dict(run=run,frames=len(frames),**row))
+        tcp, relay, link = link_samples(attempt)
+        tables['runs'].append(dict(run=run,frames=len(frames),**row,**link))
         for n,w in enumerate(media,1):
             clean={k:v for k,v in w.items() if type(v) in (int,float)
                    and k not in ('window','turn_id','release_id','ssrc','user_id','session_id')}
@@ -218,9 +234,11 @@ def collect(source, slots, interface):
                     ('elapsed_ms','read','written','drained','pauses','hold_ms','drain_ms'), point,strict=True))))
         # The old sampler cannot identify the test socket. Only import
         # explicitly attributed samples collected by a scoped probe.
-        for t in attempt.get('attributed_tcp',[]):
+        for u in relay:
+            tables['relay'].append(dict(run=run,**sequence(u,'ms','relay_rx_bytes','kernel_drops')))
+        for t in tcp:
             tables['tcp'].append(dict(run=run,**sequence(t,'ms','queue','notsent','bytes_retrans',
-                'rwnd_limited','rtt','bytes_sent','bytes_acked')))
+                'rwnd_limited','rtt','bytes_sent','bytes_acked','snd_wnd','unacked','lost','cwnd')))
     return tables
 
 

@@ -128,6 +128,27 @@ class TrialLinkTests(unittest.TestCase):
             self.assertNotIn('tcp',sampler.sample(5))
             self.assertEqual(sampler.sample(9)['tcp']['since'],4)
 
+    def test_tcp_attribution_requires_new_single_growing_flow_and_matching_bytes(self):
+        from rtc_trial_trace import attributed_flow
+        from rtc_trial_sampler import tcp_counters
+        raw=('0 44 host:6478 peer:80 ino:88 sk:a\n  cubic rtt:2/1 bytes_acked:1496\n'
+             '  13  30300 host:6478 peer:81 ino:89 sk:b\n  cubic rtt:4/1 bytes_acked:870000')
+        parsed=tcp_counters(raw)
+        self.assertEqual(parsed['89']['queue'],30300)
+        self.assertEqual(parsed['88']['bytes_acked'],1496)
+        rows=[dict(ms=i*200,tcp=dict(flow=1,since=20,bytes_acked=i*200000)) for i in range(5)]
+        wires=[dict(read=820000,closed=True)]
+        matched,why=attributed_flow(rows,wires)
+        self.assertEqual((len(matched),why),(5,'consistent'))
+        for update in ({'flow':2},{'bytes_acked':2},{'bytes_acked':5000000}):
+            mixed=rows[:-1]+[dict(ms=800,tcp=dict(rows[-1]['tcp'],**update))]
+            self.assertFalse(attributed_flow(mixed,wires)[0])
+        self.assertFalse(attributed_flow(rows+[dict(ambiguous=True)],wires)[0])
+        self.assertFalse(attributed_flow(rows,wires*2)[0])
+        self.assertFalse(attributed_flow(rows,[dict(read=5000000,closed=True)])[0])
+        self.assertFalse(attributed_flow(rows,[dict(read=820000,closed=False)])[0])
+        self.assertFalse(attributed_flow(rows[:1],wires)[0])
+
     def test_turn_interleaving_partial_frames_padding_and_rollover(self):
         from rtc_trial_sequences import TurnFrames
         reader = TurnFrames()
@@ -200,6 +221,22 @@ class TimerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(link_options('tcp_probe')['shape'])
         with self.assertRaises(ValueError):
             link_options('unknown')
+
+    def test_reports_exclude_unattributed_tcp_and_keep_socket_specific_udp(self):
+        from rtc_trial_dataset import link_samples
+        relay = [dict(ms=300,relay_rx_bytes=43,kernel_drops=0)]
+        tcp = [dict(ms=300,queue=124,bytes_sent=20000,notsent=52)]
+        for why in (None,'multiple_candidates','missing_ack','unexpected'):
+            t,u,summary = link_samples(dict(tcp_reason=why,tcp=tcp,attributed_tcp=tcp,relay_samples=relay))
+            self.assertFalse(t)
+            self.assertEqual(u,relay)
+            self.assertIsNone(summary['tcp_queue_peak'])
+            self.assertEqual(summary['kernel_drops_peak'],0)
+            self.assertEqual(summary['relay_rx_peak'],43)
+        t,u,summary = link_samples(dict(tcp_reason='consistent',attributed_tcp=tcp,tcp=[]))
+        self.assertEqual(t,tcp)
+        self.assertEqual(summary['tcp_queue_peak'],124)
+        self.assertIsNone(summary['kernel_drops_peak'])
 
     async def test_small_blocks_carry_only_unused_wait_credit(self):
         from rtc_trial_link import wait_until

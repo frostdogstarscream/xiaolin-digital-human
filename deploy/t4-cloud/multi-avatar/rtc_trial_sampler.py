@@ -7,10 +7,10 @@ from pathlib import Path
 def tcp_counters(text):
     """Parse ss -tinHe rows without retaining endpoints."""
     entries = {}
-    for item in re.split(r'\n(?=\d)', text.strip()):
+    for item in re.split(r'\n(?=\s*\d+\s+\d+\s+)', text.strip()):
         inode = re.search(r'\bino:(\d+)', item)
         h = item.split()
-        if not inode or len(h) < 3 or not h[1].isdigit():
+        if not inode or len(h) < 3 or not h[0].isdigit() or not h[1].isdigit():
             continue
         counters = {'queue': int(h[1])}
         for k in ('bytes_sent', 'bytes_acked', 'bytes_retrans', 'notsent', 'cwnd',
@@ -59,4 +59,6 @@ class TurnSampler:
             socket = next(iter(active))
             index, since = self.flow[socket]
             row['tcp'] = dict(current[socket], flow=index, since=since)
+        elif active:
+            row['ambiguous'] = True
         return row
