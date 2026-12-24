@@ -27,6 +27,22 @@ def export(root, dest):
     if (root/'avatar-engine-rtc-relay.csv').is_file():
         for r in table('relay'):
             data[r['run']]['relay'].append(r)
+    # Keep browser, server, route and interruption counters independent.
+    # A skipped request must never shift a later sound to the previous turn.
+    for kind, columns in {
+        'checks': 'reason min_observations complete_summary split_count',
+        'turns': 'turn firstMs asrMs modelMs renderMs browserMs',
+        'interrupt': 'interruption start_to_notice_ms residual_ms follow_delay_ms follow_first_ms',
+        'idle': 'interval seconds decoded freezes dropped lost',
+        'events': 'attempt selected tier probe ms frameMs failureMs closedMs',
+        'voice': 'server_index requests pcm_arrival_ms playback stop_to_play_ms browser tail_to_reply_ms',
+        'wake': 'sample playMs firstMs secondMs doneMs checkedMs countAtCheck',
+    }.items():
+        if (root/f'avatar-engine-rtc-{kind}.csv').is_file():
+            for r in table(kind):
+                selected = {k:r[k] for k in columns.split() if r.get(k)}
+                if selected:
+                    data[r['run']].setdefault(kind, []).append(selected)
     for r in table('windows'):
         sample = data[r['run']]['media'][int(r['window'])-1]
         assert str(sample['time_ms']) == r['time_ms']
