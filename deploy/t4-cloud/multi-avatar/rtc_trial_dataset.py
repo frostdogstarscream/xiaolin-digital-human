@@ -41,13 +41,19 @@ def matches_plan(attempt, slot):
     recovery = attempt['variant']=='b4upgrade'
     grace = attempt['variant']=='b4grace'
     rates = attempt['variant']=='b4rates'
+    clock = attempt['variant']=='b4clock'
     main = attempt['variant'] in ('b4compat','b4main')
-    slice_tcp = rates or main or recovery or meter or grace or attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
+    slice_tcp = clock or rates or main or recovery or meter or grace or attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
     tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed','b4align':'align'}.get(attempt['variant'],'')
     if tcp_buffer=='align' or slot.get('tcp_buffer')=='align':
         if slot.get('tcp_buffer')!=tcp_buffer:
             return False
     observed = attempt.get('result',{}).get('transport',{}) or {}
+    if clock or 'media_clock' in slot or 'media_clock' in observed:
+        if slot.get('media_clock')!=str(int(clock)):
+            return False
+        if attempt.get('result') and observed.get('media_clock',False) is not clock:
+            return False
     if rates or 'rate_meter' in slot or 'rate_meter' in observed:
         if slot.get('rate_meter')!=str(int(rates)):
             return False
@@ -311,7 +317,8 @@ def collect(source, slots, interface):
         export_voice(tables, run, attempt)
         for n,w in enumerate(media,1):
             clean={k:v for k,v in w.items() if type(v) in (int,float)
-                   and k not in ('window','turn_id','release_id','ssrc','user_id','session_id')}
+                   and k not in ('window','turn_id','release_id','ssrc','user_id','session_id',
+                                 'clock_video_phase','clock_audio_phase')}
             tables['media'].append(dict(run=run,window=n,**clean))
         for w in incidents(media):
             tables['windows'].append(dict(run=run,window=w['window'],time_ms=w['time_ms'],reasons=w['reasons']))
@@ -363,7 +370,7 @@ def collect(source, slots, interface):
 def write_tables(tables, dest):
     dest.mkdir(parents=True,exist_ok=False)
     for name,items in tables.items():
-        if name in ('frames','media'):
+        if name in ('frames','media','clocks'):
             body=''.join(json.dumps(w,allow_nan=False,separators=(',',':'))+'\n' for w in items)
             (dest/(name+'.jsonl.gz')).write_bytes(gzip.compress(body.encode(),mtime=0))
         else:

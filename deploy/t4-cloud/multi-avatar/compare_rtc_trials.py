@@ -49,6 +49,7 @@ SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'grace': ('b4early','b4grace'),
             'pressure': ('b4slice','b4slice'),
             'receiver': ('b4slice','b4slice'),
+            'clock': ('b4slice','b4clock'),
             'main': ('b4slice','b4main'), 'rates': ('b4slice','b4rates'),
             'relay-start': ('b4slice', 'b4start'), 'align': ('b4slice','b4align')}
 
@@ -63,6 +64,22 @@ def verify_switch(row, switch, enabled):
             or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
         raise ValueError('Unverified runtime switch '+row['run'])
+    if switch=='clock':
+        if (row.get('clock_result')!=('observed' if enabled else 'off')
+                or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'
+                or row.get('relay_start') or row.get('repair_meter') or row.get('meter_result')):
+            raise ValueError('Unexpected clock trace state '+row['run'])
+        if enabled:
+            joined,total=int(row.get('clock_joined') or 0),int(row.get('clock_total') or 0)
+            if (joined<100 or not joined<=total or joined*10<total*9 or
+                    total!=int(row.get('frames') or 0) or
+                    not math.isfinite(float(row.get('clock_signed_ms') or 'nan')) or
+                    not 0<=float(row.get('clock_abs_p95_ms') or 'nan')<120000):
+                raise ValueError('Incomplete playback clock trace '+row['run'])
+        elif row.get('clock_joined') or row.get('clock_measured'):
+            raise ValueError('Unexpected receiver clock trace '+row['run'])
+    elif row.get('clock_result'):
+        raise ValueError('Unexpected media clock group '+row['run'])
     if switch=='rates':
         if (row.get('meter_result')!=('observed' if enabled else 'off')
                 or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'

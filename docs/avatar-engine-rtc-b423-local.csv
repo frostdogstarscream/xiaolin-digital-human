@@ -1,0 +1,7 @@
+attempt,browser,video_delay_ms,card_errors,clock_result,clock_total,clock_measured,clock_joined,clock_coverage,clock_voiced,clock_signed_ms,clock_abs_p95_ms,clock_level_p95_ms,clock_source_p95_ms,clock_no_bracket,old_signed_ms,energy_correlation,tap_offset_ms
+1,148.0.3967.70,0,0,observed,447,447,446,0.99776,288,-104.22,356.67,366.67,13.9,1,-60,0.9557,27
+2,148.0.3967.70,160,1,observed,438,438,437,0.99772,300,113.8,128.2,128.3,14.2,1,-68.5,0.9909,31
+3,148.0.3967.70,-160,0,observed,447,447,441,0.98658,301,-199.4,210.7,210.6,14.0,6,-52.0,0.9907,31
+4,148.0.3967.70,-160,0,observed,446,446,437,0.97982,302,-210.6,222.3,222.9,14.3,9,-54.0,0.9908,27
+5,148.0.3967.70,160,0,observed,435,435,431,0.9908,295,108.4,135.4,132.4,14.1,4,-81.0,0.9933,31
+6,148.0.3967.70,0,0,observed,447,447,446,0.99776,307,-37.1,47.1,46.9,14.1,1,-33.0,0.99,31

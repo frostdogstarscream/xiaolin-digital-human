@@ -30,6 +30,7 @@ class TransportPolicy:
     relay_recovery: bool = False
     main_trial: bool = False
     rate_meter: bool = False
+    media_clock: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -51,6 +52,11 @@ class TransportPolicy:
         recovery = env.get('AVATAR_RTC_RELAY_RECOVERY','') if trial=='b3' else ''
         main = env.get('AVATAR_RTC_MAIN','') if trial=='b3' else ''
         rates = env.get('AVATAR_RTC_RATE_METER','') if trial=='b3' else ''
+        clock = env.get('AVATAR_RTC_MEDIA_CLOCK','') if trial=='b3' else ''
+        if clock and (clock!='1' or env.get('AVATAR_RTC_SLICE')!='1' or main or recovery or meter
+                      or rates or start or buffer or any(env.get(k)=='1' for k in (
+                          'AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
+            raise ValueError('Isolate audio and video clock observations')
         if rates and (rates!='1' or env.get('AVATAR_RTC_SLICE')!='1' or main or recovery or meter
                       or start or buffer or any(env.get(k)=='1' for k in (
                           'AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
@@ -80,7 +86,7 @@ class TransportPolicy:
                    relay_start=bool(start),
                    repair_meter=bool(meter),
                    relay_recovery=bool(recovery),
-                   main_trial=bool(main), rate_meter=bool(rates),
+                   main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -99,6 +105,7 @@ class TransportPolicy:
                     **({'relay_start': '5m'} if self.relay_start else {}),
                     **({'repair_meter': True} if self.repair_meter else {}),
                     **({'rate_meter': True} if self.rate_meter else {}),
+                    **({'media_clock': True} if self.media_clock else {}),
                     **({'main_kbps': 6800} if self.main_trial else {}),
                     **({'relay_recovery': True} if self.relay_recovery else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
@@ -309,6 +316,7 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
                            coalesce=policy.trial in ('stable','b3'), fine=policy.trial=='b3',
                            slice_tcp=policy.slice_tcp, small_tcp=policy.small_tcp, startup=startup,
                            repair_meter=policy.repair_meter, rate_meter=policy.rate_meter,
+                           media_clock=policy.media_clock,
                            trace_sends=policy.trace_sends, yield_repeats=policy.yield_repeats)
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
@@ -362,6 +370,84 @@ class SendCounters:
         self.reset()
 
 
+class PlayoutClock:
+    """Relate two 20 ms encoders to their original RTP clocks, without payloads.
+
+    Only for short 50 Hz validation trials. The 24 low bits cover 186 s
+    at 90 kHz. Stop accepting that mapping before the first ambiguity.
+    """
+    MASK = (1 << 24) - 1
+    STEPS = {'audio': 960, 'video': 1800}
+    MAX_UNITS = 6000
+
+    def __init__(self):
+        self.sources = {}
+        self.origins = {}
+        self.pending = {}
+        self.count = dict.fromkeys(self.STEPS, 0)
+        self.invalid = 0
+
+    def attach(self, pacer, pc, video):
+        audio = [s for s in pc.getSenders() if s.transport is video.transport and
+                 getattr(getattr(s, 'track', None), 'kind', None) == 'audio']
+        if len(audio) != 1:
+            return
+        senders = {'audio': audio[0], 'video': video}
+        ids = [getattr(s, '_ssrc', None) for s in senders.values()]
+        if (not all(type(v) is int and 0 <= v < 2**32 for v in ids)
+                or len(set(ids)) != 2 or getattr(video, '_rtx_ssrc', None) in ids
+                or not all(callable(getattr(s, '_next_encoded_frame', None)) for s in senders.values())):
+            return
+        for kind, sender in senders.items():
+            self.sources[sender._ssrc.to_bytes(4, 'big')] = kind
+            self._observe_encoder(pacer, sender, kind)
+        send = pacer.send
+
+        async def observe_rtp(packet):
+            if self.pending and len(packet) >= 12 and packet[0] >> 6 == 2 and not 192 <= packet[1] <= 223:
+                stream = self.sources.get(bytes(packet[8:12]))
+                if stream in self.pending:
+                    self.packet(stream, int.from_bytes(packet[4:8], 'big'))
+            return await send(packet)
+
+        pacer._hook(pacer, "send", observe_rtp)
+
+    def _observe_encoder(self, pacer, sender, kind):
+        encode = sender._next_encoded_frame
+
+        async def measure(codec):
+            frame = await encode(codec)
+            if frame and frame.payloads:
+                self.encoded(kind, getattr(frame, 'timestamp', None))
+            return frame
+
+        pacer._hook(sender, '_next_encoded_frame', measure)
+
+    def encoded(self, kind, stamp):
+        if (type(stamp) is not int or self.count[kind] >= self.MAX_UNITS
+                or stamp != self.count[kind] * self.STEPS[kind] or kind in self.pending):
+            self.invalid += 1
+            return
+        self.pending[kind] = stamp
+
+    def packet(self, kind, stamp):
+        source = self.pending.pop(kind)
+        origin = (stamp - source) & self.MASK
+        if self.origins.setdefault(kind, origin) != origin:
+            self.invalid += 1
+        self.count[kind] += 1
+
+    def snapshot(self):
+        row = dict(clock_bound=int(len(self.sources) == 2), clock_faults=self.invalid)
+        for kind, count in self.count.items():
+            row['clock_' + kind + '_units'] = count
+            # Report only the first few windows. The offline join discards
+            # phase values before writing the public, relative measurements.
+            if kind in self.origins and count < 250:
+                row['clock_' + kind + '_phase'] = self.origins[kind]
+        return row
+
+
 class VideoPacer:
     """Pace only the original video SSRC, without queuing frames or touching PTS."""
 
@@ -378,7 +464,7 @@ class VideoPacer:
         self.slice_tcp = self.slicing = False
         self.small_tcp = self.small_frame = False
         self.startup = None
-        self.rate_probe = None
+        self.rate_probe = self.media_clock = None
         self.initial_frames = self.initial_bytes = self.first_rtp_size = 0
         self.tcp_until = 0.
         self.repeat_delay = self.feedback_until = 0.
@@ -397,7 +483,7 @@ class VideoPacer:
         if self.startup and (encoder := self.startup()) is not None:
             encoder.release(3)
         self.startup = None
-        self.rate_probe = None
+        self.rate_probe = self.media_clock = None
         for owner, name, existed, original, installed in reversed(self._hooks):
             if vars(owner).get(name) is installed:
                 if existed:
@@ -411,7 +497,7 @@ class VideoPacer:
     @classmethod
     def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False,
                 yield_repeats=False, slice_tcp=False, small_tcp=False, startup=False, repair_meter=False,
-                rate_meter=False):
+                rate_meter=False, media_clock=False):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -513,6 +599,9 @@ class VideoPacer:
                     return result
                 return await retransmit(seq)
             pacer._hook(sender, "_retransmit", observe_nack)
+        if media_clock and pacer.slice_tcp:
+            pacer.media_clock = PlayoutClock()
+            pacer.media_clock.attach(pacer, pc, sender)
         pacer._hook(transport, "_send_rtp", pacer)
         pc.video_pacer = pacer
         if pacer.startup:
@@ -577,6 +666,8 @@ class VideoPacer:
                 row['relay_start_frames'] = encoder.frames
                 row['relay_start_exit'] = encoder.reason
                 row['relay_target_bps'] = encoder.target_bitrate
+        if self.media_clock:
+            row.update(self.media_clock.snapshot())
         if self.tx:
             for name, counters in self.tx.values():
                 counters.snapshot(row, name)
