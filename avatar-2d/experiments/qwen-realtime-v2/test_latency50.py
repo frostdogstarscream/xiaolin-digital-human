@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import gateway50 as gw
 from capabilities import Settings
@@ -251,6 +251,24 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.queued.is_set())
         self.assertFalse(self.s.wake_pending.data)
 
+    async def test_delayed_provider_preserves_speech_after_welcome_echo_tail(self):
+        await self.trigger()
+        self.recognized.set_result(True)
+        await asyncio.wait_for(self.queued.wait(),1)
+        frame = dict(id=self.s.response, generation=1)
+        with patch.object(gw, 'write_playback'):
+            await self.s.playback(dict(frame, status='start'))
+            await self.s.audio(packet(1900))
+            await self.s.playback(dict(frame, end=True))
+        await self.s.audio(packet(2100))  # still inside the echo shield
+        self.s.last_playback_ended_at -= gw.ECHO_TAIL_SECONDS + .1
+        await self.s.audio(packet(2500))
+        await self.s.audio(packet(2700))
+        self.connected.set()
+        await self.s.wake_task
+        self.assertEqual(self.sent,[packet(2500),packet(2700)])
+        self.assertFalse(self.s.wake_pending.data)
+
     async def test_speech_before_welcome_playback_wins(self):
         await self.trigger()
         self.recognized.set_result(True)
@@ -368,6 +386,131 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         self.provider.receive=AsyncMock(side_effect=[*events,asyncio.CancelledError()])
         await self.s.receive_provider()
         self.assertIs(self.s.provider,self.provider)
+
+    async def start_playback_job(self):
+        self.s.begin_turn(skip_log=True)
+        await self.s._play_cached_welcome(self.s.turn, gw.WELCOME_RESPONSES[0])
+        return dict(id=self.s.response, generation=1)
+
+    async def test_slow_socket_preserves_order_and_exact_playhead(self):
+        frame = await self.start_playback_job()
+        blocked = asyncio.Event()
+        async def slow(event):
+            if event['type'] == 'playing':
+                await blocked.wait()
+            self.events.append(event)
+        self.s.ws.send_json = slow
+        with patch.object(gw, 'write_playback') as write:
+            try:
+                self.s._schedule_playback(dict(frame, status='start'))
+                await asyncio.sleep(0)
+                for _ in range(48):
+                    self.s._schedule_playback(frame)
+                self.s._schedule_playback(dict(frame, end=True))
+                self.s._schedule_playback(dict(frame, end=True))
+                await asyncio.sleep(0)
+                self.assertEqual(self.s.jobs[frame['id']]['exact_played_ms'], 1000)
+                self.assertFalse(self.s.playback_active)
+                self.assertEqual(len(self.s.background), 1)
+                self.assertFalse(any(e['type']=='playback_done' for e in self.events))
+            finally:
+                blocked.set()
+                await asyncio.gather(*list(self.s.background))
+            write.assert_called_once()
+        kinds = [e['type'] for e in self.events]
+        self.assertEqual(kinds.count('playback_done'), 1)
+        self.assertEqual(kinds[-1], 'playback_done')
+        self.assertLess(kinds.index('playing'), kinds.index('subtitle_progress'))
+        self.assertEqual(self.events[-2]['played_ms'], 1000)
+
+    async def test_normal_frame_clock_skips_per_packet_tasks(self):
+        frame = await self.start_playback_job()
+        with patch.object(self.s, 'background_task', wraps=self.s.background_task) as task:
+            for i in range(50):
+                event = dict(frame, status='start') if i==0 else frame
+                self.s._schedule_playback(event)
+                await asyncio.sleep(0)
+                self.assertEqual(self.s.jobs[frame['id']]['exact_played_ms'], (i+1)*20)
+            self.assertLessEqual(task.call_count, 5)
+            self.assertEqual([e['played_ms'] for e in self.events if e['type']=='playing_progress'],
+                             [20,260,500,740,980])
+
+    async def test_interrupt_during_subtitle_cannot_end_new_playback(self):
+        frame = await self.start_playback_job()
+        await self.s.playback(dict(frame, status='start'))
+        async def replace(event):
+            self.events.append(event)
+            if event['type']=='subtitle_progress':
+                self.s.clear_local()
+                self.s.begin_turn(skip_log=True)
+                self.s.playback_active=True
+        self.s.ws.send_json=replace
+        with patch.object(gw, 'write_playback') as write:
+            await self.s.playback(dict(frame, end=True))
+            self.assertTrue(self.s.playback_active)
+            self.assertEqual(self.events[-1]['type'],'subtitle_progress')
+            write.assert_not_called()
+
+    async def test_cold_welcome_cannot_release_successor(self):
+        self.gateway.welcome_cache.clear()
+        async def change_owner(*args, **kwargs):
+            self.s.begin_turn()
+            self.s.response = 'replacement'
+            self.s.idle.clear()
+            return packet()
+        self.gateway.get_welcome_pcm = change_owner
+        await self.s._play_cached_welcome(self.s.begin_turn(skip_log=True))
+        self.assertFalse(self.s.idle.is_set())
+        self.assertFalse(self.queued.is_set())
+
+    async def test_duplicate_start_and_post_eof_audio_are_ignored(self):
+        self.s.begin_turn()
+        start = dict(type='response.created', response={'id':'unique'})
+        delta = dict(type='response.audio.delta', response_id='unique',
+                     delta=base64.b64encode(packet()).decode())
+        end = dict(type='response.audio.done', response_id='unique')
+        self.s.p.enqueue_stream=Mock()
+        await self.inject_events(start, delta, start, end, delta, end)
+        job = self.s.jobs['unique']
+        self.assertEqual(job['audio_bytes'], len(packet()))
+        self.assertTrue(job.get('audio_done'))
+        calls = self.s.p.enqueue_stream.call_args_list
+        self.assertEqual(sum(c.kwargs['start'] for c in calls),1)
+        self.assertEqual(sum(c.kwargs['end'] for c in calls),1)
+        self.assertTrue(calls[-1].kwargs['end'])
+        self.assertEqual(sum(e['type']=='response_started' for e in self.events),1)
+
+    async def test_pcm_split_preserves_all_samples_and_one_terminal_frame(self):
+        for count in (480, 960, 1001):
+            with self.subTest(samples=count):
+                rid = str(count)
+                self.s.begin_turn()
+                self.s.p.enqueue_stream = Mock()
+                raw = struct.pack('<'+'h'*count, *range(count))
+                pieces = [raw[:2], raw[2:958], raw[958:]]
+                await self.inject_events(
+                    dict(type='response.created', response={'id':rid}),
+                    *(dict(type='response.audio.delta', response_id=rid,
+                           delta=base64.b64encode(piece).decode()) for piece in pieces),
+                    dict(type='response.done', response={'id':rid,'status':'completed'}))
+                expected, _ = gw.audioop.ratecv(raw,2,1,24000,16000,None)
+                calls = self.s.p.enqueue_stream.call_args_list
+                wave = gw.np.concatenate([c.args[0] for c in calls])
+                self.assertEqual((wave*32768).astype('<i2').tobytes(), expected)
+                self.assertEqual(sum(c.kwargs['end'] for c in calls),1)
+                self.assertTrue(calls[-1].kwargs['end'])
+                self.assertGreater(len(calls[-1].args[0]),0)
+
+    async def test_short_reply_starts_and_ends_in_one_callback(self):
+        frame = await self.start_playback_job()
+        with patch.object(gw, 'write_playback') as write:
+            await self.s.playback(dict(frame, status='start',end=True,played_ms=12))
+            await self.s.playback(dict(frame, status='start',end=True,played_ms=12))
+            write.assert_called_once()
+        self.assertEqual([e['type'] for e in self.events[-4:]],
+                         ['playing','subtitle_progress','playing_progress','playback_done'])
+        self.assertEqual(self.events[-2]['played_ms'],12)
+        self.assertFalse(self.s.playback_active)
 
     async def test_seed_reference_after_playback_is_not_an_interrupt(self):
         self.s.awake = True

@@ -1,4 +1,5 @@
 """Provider-scoped microphone event ownership. Never infer the active input from arrival order."""
+from collections import deque
 
 
 def input_key(event):
@@ -52,6 +53,38 @@ def remember_job(jobs, job):
     if len(jobs) > 128:
         for rid in list(jobs)[:-64]:
             jobs.pop(rid, None)
+
+
+class PlaybackClock:
+    """Count every sent audio frame even while the browser control socket is slow."""
+
+    def __init__(self):
+        self.frames = 0
+        self.last_notice = -999.
+        self.finished = False
+        self.notices = deque()
+        self.sender = None
+
+    def advance(self, job, event, chunk):
+        start = event.get('status') == 'start'
+        if self.finished or (start and self.frames) or (not self.frames and not start):
+            return False
+        self.frames += 1
+        self.finished = bool(event.get('end'))
+        played = float(event.get('played_ms', self.frames * chunk / 16))
+        job['exact_played_ms'] = played
+        due = self.finished or played - self.last_notice >= 240
+        if due:
+            self.last_notice = played
+        # Only adjacent, ordinary progress updates can replace each other.
+        # Never coalesce a start, motion transition or terminal callback.
+        ordinary = not (start or self.finished or event.get('motion_start'))
+        if ordinary and not due:
+            return False
+        if self.notices and self.notices[-1][3] and (ordinary or self.finished):
+            self.notices.pop()
+        self.notices.append((event, played, due, ordinary))
+        return True
 
 
 class TurnWatch:

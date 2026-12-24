@@ -401,9 +401,42 @@ class Session:
             # The peer can close after the check while the final event is being sent.
             # The socket and the monitor share a single cleanup task.
             return
+    def _owns_playback(self,job):
+        return (not self.closed and self.p is not None and self.response==job['id']
+                and self.jobs.get(job['id']) is job and self.turn is job['turn']
+                and not job.get('cancelled') and not job['turn'].get('cancelled')
+                and self.p.generation==job['generation'])
+
     def _schedule_playback(self,event):
-        if not self.closed:
-            self.background_task(self.playback(event))
+        job=self.jobs.get(event.get('id'))
+        if not job or event.get('generation')!=job['generation'] or not self._owns_playback(job):
+            return
+        clock=job.get('playback_clock')
+        if clock is None:
+            clock=job['playback_clock']=turn_manager.PlaybackClock()
+        if not clock.advance(job,event,getattr(self.p,'chunk',320) or 320):
+            return
+        if event.get('status')=='start':
+            self.playback_active=True
+            job['first_play_at']=time.monotonic()
+        if event.get('end'):
+            # Echo protection follows the audio track, not socket backpressure.
+            self.playback_active=False
+            self.wake_activity=self.last_playback_ended_at=time.monotonic()
+            job['ended_at']=self.last_playback_ended_at
+        if clock.sender is None:
+            clock.sender=self.background_task(self._send_playback(job,clock))
+        return clock.sender
+
+    async def _send_playback(self,job,clock):
+        try:
+            while clock.notices and self._owns_playback(job):
+                event,played_ms,due,_=clock.notices.popleft()
+                await self._playback_notice(job,event,played_ms,due)
+        finally:
+            clock.notices.clear()
+            clock.sender=None
+
     async def offer(self,data):
         if (not isinstance(data,dict) or data.get("type","offer")!="offer"
                 or not isinstance(data.get("sdp"),str) or not data["sdp"].strip()):
@@ -492,16 +525,17 @@ class Session:
         return timing
 
     async def playback(self,event):
-        if self.closed:return
-        job=self.jobs.get(event.get('id'))
-        if not job or job.get('cancelled') or event.get('generation')!=self.p.generation:return
+        sender=self._schedule_playback(event)
+        if sender is not None:
+            await sender
+
+    async def _playback_notice(self,job,event,played_ms,due):
         if event.get('motion_start') and self.actions.started(event):
             aid=job['turn'].get('avatar_id','xiaolin')
             if not self.validation:self.gateway.router.store_for(aid).audit(job['turn']['id'],'gesture_started',gesture=event['motion_start'])
             await self.emit('gesture',gesture=event['motion_start'])
+            if not self._owns_playback(job):return
         if event.get('status')=='start':
-            self.playback_active=True
-            job['first_play_at']=time.monotonic();job['last_progress_ms']=-999.0
             parts=render_timing(job,event)
             job['track_at']=event.get('_track_at',job['first_play_at'])
             parts.update(trim_ms=job.get('trim_ms',0),lead_ms=job.get('lead_ms'),
@@ -517,19 +551,17 @@ class Session:
                 trace.playback(job['first_play_at'],dict(parts,
                     pcm_to_play_ms=round((job['first_play_at']-job['first_pcm_at'])*1000,3)))
             await self.emit('playing',response_id=job['id'],timing=self.playback_timing(job),pcm_to_play_ms=(job['first_play_at']-job['first_pcm_at'])*1000,total_ms=round(job.get('enqueued_ms',0)))
+            if not self._owns_playback(job):return
         if 'first_play_at' in job:
-            frames=job.get('subtitle_frames',0)+1
-            job['subtitle_frames']=frames
-            chunk_samples=getattr(self.p,'chunk',320) or 320
-            played_ms=float(event['played_ms']) if 'played_ms' in event else (frames*chunk_samples*1000.0/16000.0)
-            job['exact_played_ms']=played_ms
             total_ms=round(max(job.get('queued_samples',0)*1000.0/16000.0,job.get('enqueued_ms',0.0)))
-            if (frames==1 and 'played_ms' not in event) or (played_ms-job.get('last_progress_ms',-999.0)>=240.0) or event.get('end'):
+            if due:
                 job['last_progress_ms']=played_ms
                 played_round=round(played_ms)
                 await self.emit('subtitle_progress',response_id=job['id'],seconds=played_round/1000.0,
                     played_ms=played_round,total_ms=total_ms,final=bool(job.get('audio_done')))
+                if not self._owns_playback(job):return
                 await self.emit('playing_progress',response_id=job['id'],played_ms=played_round,total_ms=total_ms)
+                if not self._owns_playback(job):return
             if (not job['turn'].get('mid_gesture_done') and self.gateway.settings.enabled('gestures')
                     and played_ms>=8500 and (total_ms-played_ms>=4000 or not job.get('audio_done'))
                     and self._can_request_motion()):
@@ -539,11 +571,9 @@ class Session:
                     self.p.request_motion(mid_g)
                     await self.emit('gesture',gesture=mid_g)
                 except Exception:pass
-        if event.get('end'):
-            self.wake_activity=time.monotonic()
-            self.playback_active=False;self.last_playback_ended_at=time.monotonic()
-            job['ended_at']=time.monotonic()
+        if event.get('end') and self._owns_playback(job):
             await self.emit('playback_done',response_id=job['id'],total_ms=round(job.get('enqueued_ms',0)))
+            if not self._owns_playback(job):return
             fields={k:v for k,v in job.items() if k in ('id','first_pcm_at','created_at','first_play_at','ended_at','audio_bytes','delta_count')}
             if 'first_play_at' in job:fields.update(self.playback_timing(job))
             turn=job['turn']
@@ -879,10 +909,12 @@ class Session:
                 except Exception as error:
                     pcm=None
                     await self.report_error('welcome_cache','欢迎语暂不可用，可直接提问。',exc=error,level='warn')
-            if turn.get('cancelled') or self.turn is not turn:return
+            if not self._owns_playback(job):return
             if pcm:
                 await self.emit('assistant_text',response_id=response_id,text=phrase)
+                if not self._owns_playback(job):return
                 await self.emit('subtitle_cue',response_id=response_id,start=0,duration=len(pcm)/32000.0,text=phrase)
+                if not self._owns_playback(job):return
                 job['first_pcm_at']=time.monotonic()
                 job['audio_bytes']=len(pcm)
                 step=3200
@@ -898,8 +930,9 @@ class Session:
                 self.playback_active=False;turn['completed']=True
                 await self.emit('playback_done',response_id=response_id,total_ms=0)
         finally:
-            self.idle.set()
-            self.wake_activity=time.monotonic()
+            if self.turn is turn and self.response==response_id:
+                self.idle.set()
+                self.wake_activity=time.monotonic()
     async def _feed_fay_frame(self,raw):
         started,utterance=self.fay_voice.feed(raw)
         if started:
@@ -1020,16 +1053,18 @@ class Session:
         if self.collecting_wake or (self.awake and self.turn and self.turn.get('welcome_only')):
             job=self.jobs.get(self.response)
             started=bool(self.awake and job and job['turn'] is self.turn and job.get('first_play_at') and not job.get('cancelled'))
-            if not started:
-                # Keep a follow-up spoken during ASR or connection. Once playback starts,
-                # the normal echo shield takes over instead of retaining speaker output.
+            # The cached greeting can finish before the model connects. Resume
+            # buffering after its echo tail until _drain_wake_audio takes over.
+            after_greeting=(started and self.collecting_wake and job['turn'].get('welcome_only')
+                            and job.get('ended_at') and not self._is_speaking_window())
+            if not started or after_greeting:
                 if self.collecting_wake:
                     if self.seed_live() and len(raw)+len(self.wake_pending.data)>self.wake_pending.limit:
                         await self.sleep_voice()
                         await self.emit('error',message='连接等待过长，请重新唤醒并提问。')
                         return
                     self.wake_pending.append(raw)
-                if (self.awake and self.turn and self.turn.get('welcome_only') and not self.turn.get('cancelled')
+                if (not started and self.awake and self.turn and self.turn.get('welcome_only') and not self.turn.get('cancelled')
                         and not self.turn.get('completed') and db>=cfg.get('listen_db_threshold',-40)):
                     await self.interrupt(source='new_input')
                     self.last_playback_ended_at=0.
@@ -1254,6 +1289,52 @@ class Session:
         job['enqueued_ms']=enqueued_ms+(len(raw)/32.0)
         if not job['started'] and turn['gesture']!='idle':turn['motion_enqueued']=True
         job['started']=True
+    async def _provider_audio(self,job,event):
+        if job.get('audio_done') or job.get('audio_capped') or job.get('tool_tag_leaked'):
+            return
+        raw=base64.b64decode(event['delta'],validate=True)
+        if len(raw)%2:raise RuntimeError('Invalid provider PCM')
+        if job['audio_bytes']+len(raw)>MAX_AUDIO_BYTES or self.p.asr.queue.qsize()>MAX_QUEUE_FRAMES:
+            job['audio_capped']=True
+            self.dlog.log_event('audio_cap','单轮语音超长已温和截断收尾',level='warn',
+                session_id=self.id,turn_id=job['turn']['id'],mode='qwen_realtime',
+                audio_bytes=job['audio_bytes'],queue_frames=self.p.asr.queue.qsize())
+            self.finish_audio(job)
+            return
+        if not raw:return
+        if 'first_pcm_at' not in job:
+            job['first_pcm_at']=time.monotonic()
+            job['first_chunk_ms']=round(len(raw)/48,2)
+            if (AVATARS==('xiaolin',) and job['turn'].get('model')=='qwen-audio-3.1-realtime-flash'
+                    and job['turn'].get('source') in ('voice','text','wake_question')
+                    and self.gateway.settings.value.get('lipsync_backend')=='wav2lip'):
+                raw,job['trim_ms'],job['lead_ms']=initial_pcm(raw,self.timing_mode!='base')
+                # 240 ms yields 11 queued frames plus one retained for finish_audio.
+                job['burst_head']=self.timing_mode=='fast' and len(raw)>=240*48
+            elif (job['turn'].get('model')==SEED_MODEL and AVATARS==('xiaolin',)
+                    and self.gateway.settings.value.get('lipsync_backend')=='wav2lip'):
+                # Only advance unrendered idle pairs when a complete 12-frame
+                # burst exists. Keep every sample and the original resampler.
+                job['burst_head']=(os.getenv('XIAOLIN_SEED_BURST')=='1'
+                    and self.timing_mode=='fast' and len(raw)>=260*48)
+            trace=job['turn'].get('trace')
+            if trace:
+                trace.data['tool_used']=bool(job['turn'].get('loops'))
+                trace.finish('first_pcm',job['first_pcm_at'],event)
+        job['audio_bytes']+=len(raw);job['delta_count']+=1
+        if 'first_sound_at' not in job and audioop.rms(raw,2)>160:
+            job['first_sound_at']=time.monotonic()
+            if job['turn'].get('trace'):job['turn']['trace'].arrival('voiced_pcm',event)
+        converted,job['rate_state']=audioop.ratecv(raw,2,1,24000,16000,job['rate_state'])
+        job['pending']+=converted
+        # The presenter attaches the end marker to a non-empty final frame.
+        # Keep 1..320 samples, including at exact multiples of 20 ms.
+        count=max(0,(len(job['pending'])-1)//640)*640
+        if count:
+            self.enqueue(job,job['pending'][:count])
+            job['pending']=job['pending'][count:]
+        await self.emit('audio_progress',response_id=job['id'],seconds=job['audio_bytes']/48000)
+
     def finish_audio(self,job):
         if not job.get('audio_done') and not job.get('cancelled') and job.get('audio_bytes'):
             self.enqueue(job,job['pending'],end=True);job['pending']=b'';job['audio_done']=True
@@ -1410,6 +1491,8 @@ class Session:
                 elif kind=='response.created':
                     created_at=time.monotonic()
                     cand_id=event['response']['id']
+                    if cand_id in self.jobs or cand_id in self.blocked:
+                        continue
                     if time.monotonic()<self.cancel_guard_until and (not self.turn or self.turn.get('cancelled')):
                         self.blocked.add(cand_id)
                         try:await provider.send('response.cancel')
@@ -1506,46 +1589,7 @@ class Session:
                         else:
                             raise RuntimeError('模型请求了未授权工具：'+str(fn_name))
                     elif kind=='response.audio.delta':
-                        if job.get('audio_capped') or job.get('tool_tag_leaked'):
-                            continue
-                        raw=base64.b64decode(event['delta'],validate=True)
-                        if len(raw)%2:raise RuntimeError('Invalid provider PCM')
-                        if job['audio_bytes']+len(raw)>MAX_AUDIO_BYTES or self.p.asr.queue.qsize()>MAX_QUEUE_FRAMES:
-                            job['audio_capped']=True
-                            self.dlog.log_event('audio_cap','单轮语音超长已温和截断收尾',level='warn',
-                                session_id=self.id,turn_id=job['turn']['id'],mode='qwen_realtime',
-                                audio_bytes=job['audio_bytes'],queue_frames=self.p.asr.queue.qsize())
-                            self.finish_audio(job)
-                            continue
-                        if not raw:continue
-                        if 'first_pcm_at' not in job:
-                            job['first_pcm_at']=time.monotonic()
-                            if (AVATARS==('xiaolin',) and job['turn'].get('model')=='qwen-audio-3.1-realtime-flash'
-                                    and job['turn'].get('source') in ('voice','text','wake_question')
-                                    and self.gateway.settings.value.get('lipsync_backend')=='wav2lip'):
-                                job['first_chunk_ms']=round(len(raw)/48,2)
-                                raw,job['trim_ms'],job['lead_ms']=initial_pcm(raw,self.timing_mode!='base')
-                                # 240 ms yields 11 queued frames plus one retained for finish_audio.
-                                job['burst_head']=self.timing_mode=='fast' and len(raw)>=240*48
-                            elif (job['turn'].get('model')==SEED_MODEL and AVATARS==('xiaolin',)
-                                    and self.gateway.settings.value.get('lipsync_backend')=='wav2lip'):
-                                job['first_chunk_ms']=round(len(raw)/48,2)
-                                # Only advance unrendered idle pairs when a complete 12-frame
-                                # burst exists. Keep every sample and the original resampler.
-                                job['burst_head']=(os.getenv('XIAOLIN_SEED_BURST')=='1'
-                                    and self.timing_mode=='fast' and len(raw)>=260*48)
-                            trace=job['turn'].get('trace')
-                            if trace:
-                                trace.data['tool_used']=bool(job['turn'].get('loops'))
-                                trace.finish('first_pcm',job['first_pcm_at'],event)
-                        job['audio_bytes']+=len(raw);job['delta_count']+=1
-                        if 'first_sound_at' not in job and audioop.rms(raw,2)>160:
-                            job['first_sound_at']=time.monotonic()
-                            if job['turn'].get('trace'):job['turn']['trace'].arrival('voiced_pcm',event)
-                        converted,job['rate_state']=audioop.ratecv(raw,2,1,24000,16000,job['rate_state']);job['pending']+=converted
-                        count=max(0,(len(job['pending'])-1)//640)*640
-                        if count:self.enqueue(job,job['pending'][:count]);job['pending']=job['pending'][count:]
-                        await self.emit('audio_progress',response_id=rid,seconds=job['audio_bytes']/48000)
+                        await self._provider_audio(job,event)
                     elif kind=='response.audio.done':
                         if not job.get('tool_tag_leaked'):self.finish_audio(job)
                     elif kind=='response.audio_transcript.delta':

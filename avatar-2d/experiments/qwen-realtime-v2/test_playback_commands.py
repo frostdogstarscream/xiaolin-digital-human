@@ -290,7 +290,8 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(watch.inspect(s,watch.since+30))
             self.assertIsNone(watch.followup)
 
-    async def paused_stop(self, change=None, *, enabled=True, title='审核过的主题'):
+    async def paused_stop(self, change=None, *, enabled=True, title='审核过的主题',
+                          incoming=(), dial_ok=True):
         self.make_session()
         s = self.s
         self.cfg.update(revision=17)
@@ -302,11 +303,17 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
         self.old.voiced_blocks = 0
         self.old.new_kiosk_connection = Mock(return_value=self.fresh)
         async def swap(old, fresh, valid):
-            self.assertIsNone(s.commands.probe)
+            self.assertTrue(s.commands.holding_followup(s))
             self.assertTrue(valid())
+            for level in incoming:
+                await s.audio(sample(level))
+            old.append_pcm.assert_not_called()
+            fresh.append_pcm.assert_not_called()
             if change:
                 change(s)
                 self.assertFalse(valid())
+                return False
+            if not dial_ok:
                 return False
             s.provider = fresh
             return True
@@ -333,9 +340,24 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
                        lambda s:s.gateway.settings.value.update(revision=18),
                        lambda s:setattr(s.gateway.router,'m31',object()),
                        lambda s:s.turn_watch.mark_stop(s,100.)):
-            await self.paused_stop(change)
+            await self.paused_stop(change, incoming=(900,1700))
             self.assertIs(self.s.provider,self.old)
             self.fresh.append_pcm.assert_not_called()
+            self.old.append_pcm.assert_not_called()
+
+    async def test_speech_during_silent_renewal_reaches_only_winning_link(self):
+        levels = (0,450,1800,0,2100)
+        for adopted in (True,False):
+            await self.paused_stop(incoming=levels, dial_ok=adopted)
+            winner, other = (self.fresh,self.old) if adopted else (self.old,self.fresh)
+            winner.append_pcm.assert_called_once_with(
+                b''.join(sample(level) for level in levels),history=True)
+            other.append_pcm.assert_not_called()
+            self.assertIsNone(self.s.commands.probe)
+            self.assertIsNone(self.s.turn_watch.followup)
+        await self.paused_stop(incoming=(0,0,0))
+        self.fresh.append_pcm.assert_not_called()
+        self.old.append_pcm.assert_not_called()
 
     async def waiting_phrase(self, command, outcome):
         self.make_session()

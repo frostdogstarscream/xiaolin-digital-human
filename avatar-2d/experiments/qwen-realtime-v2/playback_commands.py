@@ -222,23 +222,40 @@ class PlaybackCommands:
         fresh = old.new_kiosk_connection(catalog_topic=topic)
         if fresh is None:
             return
-        # In silence, normal intake resumes and the first voiced packet
-        # disqualifies the speculative connection. If the next phrase is
-        # already buffered, keep it in this same probe until the dial ends.
-        # No part of a question may go to two connections.
-        owner = probe if holding else None
-        self.probe = owner
+        # Speech can begin just after the echo window, while the new link
+        # is dialing. Don't let the cancelled provider finalize that prefix.
+        # Discard only the already rejected echo, not an accepted onset.
+        if not holding:
+            probe.tail.clear()
+            probe.speech.clear()
+            probe.continuation_floor = session.gateway.settings.value.get('listen_db_threshold', -40)
         sent, marker = old.voiced_blocks, turn.get('_listen_after_stop')
         def valid():
-            return (self.probe is owner and probe.current(session)
+            return (self.probe is probe and probe.current(session)
                     and old.voiced_blocks == sent and turn.get('_listen_after_stop') is marker
                     and session.gateway.router.m31 is library
                     and session.gateway.settings.value.get('revision') == revision)
         adopted = await session.lifetime.replace_for_question(old, fresh, valid)
-        if adopted and holding:
+        if adopted:
             probe.provider = fresh
         prefix = 'held_' if holding else 'stop_'
         session.lifetime.counts[prefix + ('renewed' if adopted else 'retained')] += 1
+        if not holding and valid() and probe.speech.is_set():
+            self._forward_onset(session, probe, probe.continuation_floor)
+            session.lifetime.counts['stop_dial_speech'] += 1
+
+    @staticmethod
+    def _forward_onset(session, probe, listen_db):
+        # A single delivery to the current owner, including on dial failure.
+        # A short noise must not arm the 240 ms follow-up watchdog.
+        session.last_playback_ended_at = 0.
+        pcm = probe.tail.take()
+        probe.provider.append_pcm(pcm, history=True)
+        now = time.monotonic()
+        for i in range(0, len(pcm), 640):
+            block = pcm[i:i+640]
+            if db_from_rms(audioop.rms(block, 2)) >= max(-34, listen_db):
+                session.turn_watch.after_stop_audio(session, now, len(block))
 
     async def _handle_audio(self, session, probe, pcm, text, quiet):
         action = playback_command(text, session.current_wake_spec(), probe.job.get('text'), quiet=quiet)
@@ -261,17 +278,8 @@ class PlaybackCommands:
                 return
             await self._renew_after_stop(session, probe, holding=True)
             if self.probe is probe and probe.current(session):
-                # A short onset is ordinary live speech. Count it toward the
-                # existing 240 ms check; a short noise must not arm a timeout.
-                session.last_playback_ended_at = 0.
-                pcm = probe.tail.take()
-                probe.provider.append_pcm(pcm, history=True)
+                self._forward_onset(session, probe, listen_db)
                 counts['stop_onsets_preserved'] += 1
-                now = time.monotonic()
-                for i in range(0, len(pcm), 640):
-                    block = pcm[i:i+640]
-                    if db_from_rms(audioop.rms(block, 2)) >= max(-34, listen_db):
-                        session.turn_watch.after_stop_audio(session, now, len(block))
             return
         if not probe.provider or not probe.current(session) or self.probe is not probe:
             return
