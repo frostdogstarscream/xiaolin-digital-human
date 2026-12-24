@@ -50,6 +50,9 @@ async function instrument(p,mode){
 async function exerciseFallback(page,connectedFailure=false){
   await page.addInitScript(failAfterConnect=>{
     const Peer=window.RTCPeerConnection;
+    // The fault injector shadows connectionState for one synchronous event.
+    // The real close may happen inside that event, before the shadow is removed.
+    const nativeState=Object.getOwnPropertyDescriptor(Peer.prototype,'connectionState')?.get;
     window.trialEvents=[];
     const fetchOffer=window.fetch.bind(window);
     window.fetch=async (url,...args)=>{
@@ -72,16 +75,17 @@ async function exerciseFallback(page,connectedFailure=false){
         const probe=this.getTransceivers().length===1;
         const event={tier,probe,ms:Math.round(performance.now())};
         trialEvents.push(event);
+        const close=this.close.bind(this);
+        this.close=()=>{
+          const result=close();
+          const state=nativeState?nativeState.call(this):this.connectionState;
+          if(state==='closed')event.closedMs??=Math.round(performance.now());
+          return result;
+        };
         if(!failAfterConnect&&trialEvents.length<=2){
           event.injected=true;
           throw new DOMException('Synthetic negotiation failure','OperationError');
         }
-        const close=this.close.bind(this);
-        this.close=()=>{
-          const result=close();
-          if(this.connectionState==='closed')event.closedMs??=Math.round(performance.now());
-          return result;
-        };
         this.addEventListener('icecandidate',({candidate:c})=>{
           if(c?.protocol==='udp'&&c.type==='srflx')event.reflexiveMs??=Math.round(performance.now());
         });
@@ -121,8 +125,8 @@ async function exerciseFallback(page,connectedFailure=false){
         qwenDemo.ready&&qwenDemo.listening&&qwenDemo.wakeState==='waiting',null,{timeout:115000});
       return result;
     }
-    await page.waitForFunction(()=>trialEvents.some(r=>r.selected==='tcp') &&
-      trialEvents.some(r=>r.tier===1&&!r.probe&&r.selected==='prflx') &&
+    await page.waitForFunction(()=>trialEvents.some(r=>r.selected==='tcp'&&r.frameMs&&r.closedMs) &&
+      trialEvents.some(r=>r.tier===1&&!r.probe&&r.selected==='prflx'&&r.frameMs) &&
       qwenDemo.ready&&qwenDemo.listening&&qwenDemo.wakeState==='waiting',null,{timeout:115000});
     return result;
   };

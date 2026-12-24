@@ -115,3 +115,30 @@ test('failed wake keeps its original count and distinguishes late, silent and un
   assert.equal(wakeVerdict({...sample,countAtCheck:2}),'on_time');
   assert.equal(wakeVerdict({}),'unmeasured');
 });
+
+test('verify actual peer closure during a shadowed failure, never assume close succeeded',async()=>{
+  class Peer extends EventTarget {
+    get connectionState(){return this.state;}
+    getConfiguration(){return {iceServers:[]};}
+    getTransceivers(){return [];}
+    async setLocalDescription(){}
+    close(){if (!this.ignoreClose)this.state='closed';}
+  }
+  const scripts=[];
+  const context={RTCPeerConnection:Peer,fetch(){},performance:{now:()=>151},DOMException};
+  context.window=context;
+  await instrument({goto:async()=>{},addInitScript:(fn,arg)=>scripts.push({fn,arg})},'media_failure');
+  require('node:vm').runInNewContext('('+scripts[1].fn.toString()+')(true)',context);
+  for(const ignore of [false,true]){
+    const peer=new context.RTCPeerConnection();
+    peer.ignoreClose=ignore;
+    peer.state='connected';
+    await peer.setLocalDescription({});
+    Object.defineProperty(peer,'connectionState',{value:'failed',configurable:true});
+    peer.close();
+    assert.equal(peer.connectionState,'failed');
+    delete peer.connectionState;
+    assert.equal(peer.connectionState,ignore?'connected':'closed');
+    assert.equal(context.trialEvents.at(-1).closedMs,ignore?undefined:151);
+  }
+});
