@@ -1,0 +1,3 @@
+run,interval,seconds,decoded,freezes,dropped,lost
+fad2aa3abcd6-idle,1,47,2350,0,0,0
+a2c120c72fb8-extended,1,7200,359981,9,0,9360

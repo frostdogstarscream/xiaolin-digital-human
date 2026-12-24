@@ -1,0 +1,11 @@
+kind,batch,mode,arm,position,count,over3s,flagged,slower,sound_median,sound_p95,stop_median,stop_p95,model_median,model_p95,render_median,render_p95,after_notice_median,after_notice_p95,create_median,create_p95,after_create_median,after_create_p95,residual_median,residual_p95
+position,rtc-b49,extended,A,1,1,0,0,,2000,2000,750,750,824,824,196,196,228,228,148,148,676,676,2,2
+position,rtc-b49,extended,A,2,5,0,0,,2010,2280,732,763,797,1125,211,268,239,469,160,469,655,668,0,1
+position,rtc-b49,idle,A,1,1,0,0,,1860,1860,762,762,643,643,238,238,217,217,146,146,497,497,0,0
+position,rtc-b49,idle,A,2,5,0,0,,1879,2420,719,804,680,1155,223,252,236,337,197,230,570,925,0,0
+paired,rtc-b49,extended,A,1,1,,0,0,-280,-280,57,57,-301,-301,-27,-27,-11,-11,-321,-321,21,21,2,2
+paired,rtc-b49,extended,A,2,1,,0,1,209,209,8,8,162,162,60,60,-20,-20,18,18,145,145,-1,-1
+paired,rtc-b49,extended,A,3,1,,0,1,80,80,23,23,201,201,7,7,-150,-150,-32,-32,232,232,-1,-1
+paired,rtc-b49,idle,A,1,1,,0,1,60,60,61,61,-6,-6,24,24,-19,-19,-51,-51,45,45,0,0
+paired,rtc-b49,idle,A,2,1,,0,1,79,79,44,44,41,41,16,16,-22,-22,-61,-61,102,102,0,0
+paired,rtc-b49,idle,A,3,1,,0,0,-290,-290,11,11,-302,-302,32,32,-31,-31,-19,-19,-284,-284,0,0

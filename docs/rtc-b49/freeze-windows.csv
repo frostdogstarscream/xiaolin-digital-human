@@ -1,0 +1,9 @@
+run,slot,arm,mode,category,prior_loss,next_loss,window,time_ms,window_ms,freezeCount,freeze_ms,route_id,send_gap_ms,receive_gap_ms,present_gap_ms,decode_peak_ms,rtt_ms,audio_lost,video_lost,audio_buffer_ms,video_buffer_ms,playout_target_ms,framesDropped,nackCount
+a2c120c72fb8-extended,W02,A,extended,with_loss,1,1,1148,1798146351214,1001,1,233,1,22.0,236,234,2,129,26,541,83,128,120,0,12
+a2c120c72fb8-extended,W02,A,extended,no_loss_receive_gap,0,0,1436,1798146639222,1000,1,221,1,22.3,341,221,2,21,0,0,183,81,90,0,0
+a2c120c72fb8-extended,W02,A,extended,no_loss_receive_gap,0,0,2465,1798147668253,1001,1,268,1,21.9,267,268,2,21,0,0,56,129,90,0,0
+a2c120c72fb8-extended,W02,A,extended,no_loss_receive_gap,0,0,2466,1798147669228,1000,2,521,1,20.9,263,263,2,440,0,0,171,47,120,0,0
+a2c120c72fb8-extended,W02,A,extended,no_loss_receive_gap,0,0,2695,1798147898258,1000,1,239,1,22.0,264,243,2,223,0,0,176,77,90,0,0
+a2c120c72fb8-extended,W02,A,extended,with_loss,1,1,5364,1798150567293,1001,1,300,1,21.0,426,300,2,83,17,270,90,109,120,0,7
+a2c120c72fb8-extended,W02,A,extended,no_loss_receive_gap,0,0,6355,1798151558299,998,1,283,1,21.6,407,287,2,21,0,0,226,79,90,0,0
+a2c120c72fb8-extended,W02,A,extended,with_loss,1,1,7166,1798152370360,1001,1,208,1,26.8,312,213,2,20,33,779,78,131,120,0,18

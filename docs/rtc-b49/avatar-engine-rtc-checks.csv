@@ -1,0 +1,3 @@
+run,slot,scenario,min_observations,exit_code,complete_summary,summary_count,reason,trial_idle,site_idle,site,snapshot
+fad2aa3abcd6-idle,W01,idle,6,0,1,6,,True,True,d3268c36bbea,aae7b59d6bf734b9
+a2c120c72fb8-extended,W02,extended,6,0,1,6,,True,True,d3268c36bbea,aae7b59d6bf734b9

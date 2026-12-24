@@ -1,0 +1,78 @@
+{
+  "samples": 243,
+  "span_ms": 7260016,
+  "longest_gap_ms": 30823,
+  "connected_samples": 242,
+  "standby_samples": 239,
+  "error_samples": 0,
+  "missing_error_status": 0,
+  "max_read_ms": 1064,
+  "standby_span_ms": 7139905,
+  "disconnected_or_missing_during_session": 0,
+  "mic_stalls": 0,
+  "missing_mic_count": 0,
+  "standby_provider_samples": 0,
+  "missing_provider_status": 0,
+  "missing_wake_status": 0,
+  "mic_standby_delta": 228472960,
+  "gpu0_used_mib": {
+    "missing": 0,
+    "high": 1276,
+    "low": 969,
+    "early_n": 21,
+    "early_median": 1276,
+    "late_n": 21,
+    "late_median": 1276,
+    "median_difference": 0
+  },
+  "gpu0_util": {
+    "missing": 0,
+    "high": 43,
+    "low": 0,
+    "early_n": 21,
+    "early_median": 2,
+    "late_n": 21,
+    "late_median": 2,
+    "median_difference": 0
+  },
+  "container_mib": {
+    "missing": 0,
+    "high": 1431.552,
+    "low": 1216.512,
+    "early_n": 21,
+    "early_median": 1352.704,
+    "late_n": 21,
+    "late_median": 1423.36,
+    "median_difference": 70.656
+  },
+  "audio_queue": {
+    "missing": 0,
+    "high": 36,
+    "low": 0,
+    "early_n": 21,
+    "early_median": 0,
+    "late_n": 21,
+    "late_median": 0,
+    "median_difference": 0
+  },
+  "model_connects": {
+    "missing": 0,
+    "high": 2,
+    "low": 0,
+    "early_n": 21,
+    "early_median": 1,
+    "late_n": 21,
+    "late_median": 1,
+    "median_difference": 0
+  },
+  "wake_detections": {
+    "missing": 0,
+    "high": 2,
+    "low": 0,
+    "early_n": 21,
+    "early_median": 1,
+    "late_n": 21,
+    "late_median": 1,
+    "median_difference": 0
+  }
+}

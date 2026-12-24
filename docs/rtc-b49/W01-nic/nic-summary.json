@@ -1,0 +1,32 @@
+{
+  "clock": {
+    "before_ms": [
+      165,
+      271
+    ],
+    "after_ms": [
+      163,
+      269
+    ],
+    "offset_ms": 217,
+    "uncertainty_ms": 54
+  },
+  "receiver_samples": 116,
+  "receiver_intervals": 115,
+  "paired_windows": 105,
+  "media_windows": 105,
+  "errin": 0,
+  "errout": 0,
+  "dropin": 0,
+  "dropout": 0,
+  "other": {
+    "n": 105,
+    "rx_kbps": 11153.6,
+    "tx_kbps": 23.5
+  },
+  "burst": {
+    "n": 0,
+    "rx_kbps": null,
+    "tx_kbps": null
+  }
+}

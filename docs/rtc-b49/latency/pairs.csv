@@ -1,0 +1,7 @@
+batch,slot,mode,arm,status,pair,first,repeat,clean,sound,stop,model,render,after_notice,create,after_create,residual
+rtc-b49,W01,idle,A,ok,1,1860,1800,1,60,61,-6,24,-19,-51,45,0
+rtc-b49,W01,idle,A,ok,2,1879,1800,1,79,44,41,16,-22,-61,102,0
+rtc-b49,W01,idle,A,ok,3,2130,2420,1,-290,11,-302,32,-31,-19,-284,0
+rtc-b49,W02,extended,A,ok,1,2000,2280,1,-280,57,-301,-27,-11,-321,21,2
+rtc-b49,W02,extended,A,ok,2,1990,1781,1,209,8,162,60,-20,18,145,-1
+rtc-b49,W02,extended,A,ok,3,2090,2010,1,80,23,201,7,-150,-32,232,-1
