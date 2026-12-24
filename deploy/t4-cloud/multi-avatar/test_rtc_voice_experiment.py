@@ -61,6 +61,16 @@ class VoiceAuditTests(unittest.TestCase):
                 self.plan[col] = hashlib.sha256(name.encode()).hexdigest()
             self.attempt.update(bench=self.plan['question_file'], browser_probe=self.plan['browser_file'])
             ve.validate_artifacts(src,[self.plan],[self.attempt])
+            probe=src/'sealed/rtc_trial_voice.py'
+            probe.write_bytes(b'meter')
+            plan=dict(self.plan,voice_file=hashlib.sha256(b'meter').hexdigest())
+            attempt=dict(self.attempt,voice_probe=plan['voice_file'])
+            ve.validate_artifacts(src,[plan],[attempt])
+            with self.assertRaises(ValueError):
+                ve.validate_artifacts(src,[plan],[self.attempt])
+            probe.write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                ve.validate_artifacts(src,[plan],[attempt])
             for case in ([],[dict(self.attempt,build='other')],[dict(self.attempt,mode='idle')],
                          [dict(self.attempt,browser_probe='other')],[dict(self.attempt,variant='b4margin')]):
                 with self.assertRaises(ValueError):

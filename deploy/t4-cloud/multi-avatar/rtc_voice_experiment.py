@@ -17,8 +17,11 @@ def validate_artifacts(source, slots, attempts):
         ('sha256', 'B.zip'), ('question_file', 'sealed/peizong_voice_test.cjs'),
         ('browser_file', 'sealed/rtc_trial_browser.cjs'))}
     expected['build'] = (source / 'B.id').read_text(encoding='ascii').strip()
+    if any('voice_file' in p or p.get('config')=='b4grace' for p in slots):
+        expected['voice_file'] = hashlib.sha256((source/'sealed/rtc_trial_voice.py').read_bytes()).hexdigest()
     for p, w in zip(slots, attempts):
-        if (p['status'] != 'locked' or any(p[k] != v for k, v in expected.items())
+        if (p['status'] != 'locked' or any(p.get(k) != v for k, v in expected.items())
+                or w.get('voice_probe') != expected.get('voice_file')
                 or any(w.get(key) != p[target] for key, target in (
                     ('variant', 'config'), ('mode', 'mode'), ('build', 'build'),
                     ('bench', 'question_file'), ('browser_probe', 'browser_file')))):
