@@ -113,6 +113,7 @@ class PerformanceMonitor:
                          'presentation_stalled' if safe.get('presented_fps')==0 else 'receiving')
         if isinstance(getattr(pc,'video_pacer',None),VideoPacer):
             safe.update(pc.video_pacer.snapshot())
+            pc.video_pacer.observe_path(safe)
         if self.probe:
             safe.update(self.probe.snapshot())
         recover_video(self,pc,now,safe)

@@ -37,6 +37,45 @@ class PacingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(retry.await_count,36)
         pc.video_pacer.detach(pc)
 
+    async def test_tcp_repeat_guard_requires_recent_high_rtt_and_local_pressure(self):
+        for route,rtt,enabled,expected in [(1,900,True,0),(2,900,True,0),
+                                           (3,90,True,0),(3,900,False,0),(3,900,True,1)]:
+            retry, pc = AsyncMock(), Obj()
+            history = {i: Obj(sequence_number=i) for i in range(40)}
+            sender = Obj(transport=Obj(_send_rtp=AsyncMock()), _ssrc=44,
+                         _next_encoded_frame=AsyncMock(), _retransmit=retry,
+                         _RTCRtpSender__rtp_history=history)
+            VideoPacer.install(pc, sender, coalesce=True, yield_repeats=enabled)
+            now = [0.]
+            pacer = pc.video_pacer
+            pacer.clock = lambda: now[0]
+            pacer.observe_path(dict(route_id=route,rtt_ms=rtt))
+            await sender._retransmit(0)
+            now[0] = .11
+            await sender._retransmit(0)  # no burst
+            for seq in range(1,34):
+                await sender._retransmit(seq)
+            now[0] = .25
+            await sender._retransmit(1)
+            self.assertEqual(retry.await_count, 36-expected)
+            row = pacer.snapshot()
+            self.assertEqual(row.get('nack_rtt_skips',0), expected)
+            self.assertEqual(row.get('nack_rtt_guard_ms',0), 800*expected)
+            history[1] = Obj(sequence_number=1)
+            await sender._retransmit(1)  # same sequence after replacement
+            self.assertEqual(retry.await_count,37-expected)
+            for t in (2.,3.):
+                now[0] = t
+                if t==3.:
+                    pacer.observe_path(dict(route_id=3,rtt_ms=500))
+                    pacer.observe_path(dict(route_id=1,rtt_ms=500))
+                for seq in range(32):
+                    await sender._retransmit(seq)
+                now[0] += .11
+                await sender._retransmit(1)
+                self.assertEqual(pacer.snapshot().get('nack_rtt_skips',0),0)
+            pc.video_pacer.detach(pc)
+
     async def test_only_same_packet_repeats_inside_one_frame_are_coalesced(self):
         for enabled in (False, True):
             retry, pc = AsyncMock(), Obj()

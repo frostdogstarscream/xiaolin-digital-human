@@ -20,6 +20,7 @@ class TransportPolicy:
     smooth: bool = False
     trial: str = ''
     trace_sends: bool = False
+    yield_repeats: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -35,7 +36,8 @@ class TransportPolicy:
                    probe=env.get('XIAOLIN_RTP_PROBE')=='1',
                    playout_ms=(90 if trial=='buffer' else 60) if studio else None,
                    smooth=smooth, trial=trial,
-                   trace_sends=trial=='b3' and env.get('AVATAR_RTC_TX_TRACE')=='1')
+                   trace_sends=trial=='b3' and env.get('AVATAR_RTC_TX_TRACE')=='1',
+                   yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
         # aiortc reads the same ring size for insertion and retransmission.
@@ -48,6 +50,7 @@ class TransportPolicy:
     def summary(self):
         return dict(pacing=self.pacing, playout_ms=self.playout_ms,
                     smooth=self.smooth, trial=self.trial,
+                    **({'yield_repeats': True} if self.yield_repeats else {}),
                     **({'trace_sends': True} if self.trace_sends else {}))
 
 
@@ -98,7 +101,7 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     if policy.pacing or policy.probe or getattr(player,'trace_sender',False):
         VideoPacer.install(pc, video.sender, enabled=policy.pacing, smooth=policy.smooth,
                            coalesce=policy.trial in ('stable','b3'), fine=policy.trial=='b3',
-                           trace_sends=policy.trace_sends)
+                           trace_sends=policy.trace_sends, yield_repeats=policy.yield_repeats)
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
         player.prepare_render()
@@ -156,6 +159,8 @@ class VideoPacer:
         self.smooth = enabled and smooth
         self._hooks = []
         self.tx = None
+        self.yield_repeats = False
+        self.repeat_delay = self.feedback_until = 0.
         self.packet_count = 0
         self.last_seq = None
         self.timestamp = self.last_frame = None
@@ -179,7 +184,8 @@ class VideoPacer:
             del pc.video_pacer
 
     @classmethod
-    def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False):
+    def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False,
+                yield_repeats=False):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -187,6 +193,7 @@ class VideoPacer:
             return
         pacer = cls(transport._send_rtp, sender._ssrc, enabled=enabled, smooth=smooth)
         pacer.fine = fine
+        pacer.yield_repeats = yield_repeats and coalesce
         if trace_sends:
             streams = {'video': sender._ssrc, 'rtx': getattr(sender, '_rtx_ssrc', None)}
             for other in pc.getSenders():
@@ -240,7 +247,15 @@ class VideoPacer:
                         pressure_until = now + .300
                     previous = recent.get(slot)
                     interval = .080 if now < pressure_until else .020
+                    # A second NACK can arrive before the first repair reaches
+                    # the receiver. Extend only the repeat guard on a busy TCP
+                    # relay, with both fresh RTT and a local NACK burst.
+                    if (pacer.yield_repeats and now < pressure_until
+                            and now < pacer.feedback_until):
+                        interval = max(interval, pacer.repeat_delay)
                     if previous and previous[0] is packet and now - previous[1] < interval:
+                        if now - previous[1] >= .080:
+                            pacer.yielded += 1
                         pacer.duplicates += 1
                         if now - previous[1] >= .020:
                             pacer.pressure_skips += 1
@@ -253,7 +268,17 @@ class VideoPacer:
         pacer._hook(transport, "_send_rtp", pacer)
         pc.video_pacer = pacer
 
+    def observe_path(self, row):
+        if not self.yield_repeats:
+            return
+        self.feedback_until = self.repeat_delay = 0.
+        rtt = row.get('rtt_ms', 0)
+        if row.get('route_id') == 3 and rtt >= 160:
+            self.feedback_until = self.clock() + 1.8
+            self.repeat_delay = min(rtt, 800) / 1000
+
     def reset_stats(self):
+        self.yielded = 0
         self.peak = self.waits = self.frames = self.duplicates = 0
         self.pressure_skips = 0
         self.requests = self.misses = self.late = self.extended = self.peak_burst = 0
@@ -267,6 +292,10 @@ class VideoPacer:
                    nack_age_512_1023=self.extended, max_burst_bytes=self.peak_burst,
                    pacing_waits=self.waits, max_pacing_ms=round(self.longest*1000, 2),
                    max_pacing_oversleep_ms=round(self.oversleep*1000, 2))
+        if self.yield_repeats:
+            row['nack_rtt_skips'] = self.yielded
+            row['nack_rtt_guard_ms'] = (round(self.repeat_delay * 1000)
+                                        if self.clock() < self.feedback_until else 0)
         if self.tx:
             for name, counters in self.tx.values():
                 counters.snapshot(row, name)

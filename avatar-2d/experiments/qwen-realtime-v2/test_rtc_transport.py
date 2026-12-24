@@ -77,6 +77,23 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             (root/'activated.json').touch()
             self.assertFalse(policy().trace_sends)
 
+    def test_yield_requires_isolated_b3_and_explicit_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {'AVATAR_RTC_TRIAL': 'b3', 'AVATAR_RTC_YIELD': '1'}
+            def policy(studio=True):
+                return TransportPolicy.resolve(bundle_host=None, studio=studio, root=root, env=env)
+            self.assertFalse(policy().yield_repeats)
+            (root/'.validating').touch()
+            self.assertTrue(policy().summary()['yield_repeats'])
+            self.assertFalse(policy().trace_sends)
+            self.assertFalse(policy(False).yield_repeats)
+            env['AVATAR_RTC_TRIAL'] = 'stable'
+            self.assertFalse(policy().yield_repeats)
+            env['AVATAR_RTC_TRIAL'] = 'b3'
+            (root/'activated.json').touch()
+            self.assertFalse(policy().yield_repeats)
+
     @staticmethod
     def install_trace(send, enabled=True):
         async def encode(codec):
