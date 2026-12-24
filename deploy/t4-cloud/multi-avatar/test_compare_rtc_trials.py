@@ -18,12 +18,22 @@ class MatchedTrials(unittest.TestCase):
                      freeze_ms='0',video_lost='0',audio_lost='0',dropped='0',nack_requests='0',
                      missed='0',age_512_1023='0',parallel='0',observed='6',metered='6',
                      shape_checks='6',head_tail='6',mbps='7.5',seconds='60',concealed='300',
+                     ice='prflx',relay='',protocol='udp',
                      probe_gaps='0',av_p95='90')
             self.runs.append(row)
             for j in range(1,7):
                 self.turns.append(dict(run=str(i),turn=str(j),firstMs='2100',asrMs='750',
                     modelMs='800',renderMs='310',browserMs='240',input_wait_ms='60',lookahead_ms='160',stop_to_created_ms='100',
                     infer_batch_ms='40',rtc_queue_ms='50',created_to_pcm_ms='700'))
+
+    def test_notice_offset_is_signed_but_elapsed_time_must_be_positive(self):
+        self.turns[0]['browserMs']='-16'
+        s=summarize(self.runs,self.turns,'A','B',['1'])
+        self.assertEqual(s['results']['A']['late_notices'],1)
+        self.assertEqual(s['results']['A']['browserMs']['low'],-16)
+        self.turns[0]['firstMs']='-16'
+        with self.assertRaises(ValueError):
+            summarize(self.runs,self.turns,'A','B',['1'])
 
     def test_keep_freeze_and_latency_outlier(self):
         self.runs[1].update(freezes='1',freeze_ms='660')
@@ -51,3 +61,28 @@ class MatchedTrials(unittest.TestCase):
                 summarize([dict(self.runs[0],**{key:val})]+self.runs[1:],self.turns,'A','B',['1'])
         with self.assertRaises(ValueError):
             summarize(self.runs,self.turns[:-1],'A','B',['1'])
+
+    def test_overlapping_blocks_cannot_skip_a_failed_or_non_control_neighbor(self):
+        self.runs[0]['block']='0'
+        def compare():
+            return summarize(self.runs,self.turns,'A','B',['1'],previous_control=True)
+        self.assertEqual(compare()['results']['A']['n'],12)
+        self.runs.insert(1,dict(self.runs[0],run='attempt',status='guard_stop'))
+        with self.assertRaises(ValueError):compare()
+        self.runs[1].update(status='ok',arm='C')
+        with self.assertRaises(ValueError):compare()
+
+    def test_flash_tcp_cannot_be_pooled_with_other_models_or_udp_turn(self):
+        turns=[t for t in self.turns if int(t['turn'])<=3]
+        for r in self.runs:
+            r.update(mode='relay_tcp',model='qwen-audio-3.1-realtime-flash',ice='relay',relay='tcp',
+                     observed='3',metered='3',shape_checks='3',head_tail='3')
+        def compare():
+            return summarize(self.runs,turns,'A','B',['1'],mode='relay_tcp',model='flash')
+        self.assertEqual(compare()['results']['A']['n'],6)
+        self.runs[0]['relay']='udp'
+        with self.assertRaises(ValueError):compare()
+        self.runs[0].update(relay='tcp',model='qwen-audio-3.1-realtime-plus')
+        with self.assertRaises(ValueError):compare()
+        with self.assertRaises(ValueError):
+            observed(self.runs,turns,'A','B',['1'],model='flash',mode='relay_tcp')

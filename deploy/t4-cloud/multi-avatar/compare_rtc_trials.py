@@ -1,4 +1,4 @@
-"""Summarize matched Plus transport trials. Keep all freeze and tail samples."""
+"""Summarize matched transport trials. Keep models and media paths separate."""
 import argparse
 from collections import defaultdict
 import csv
@@ -8,17 +8,32 @@ from pathlib import Path
 from statistics import median
 
 
-def distribution(values):
+def distribution(values, *, signed=False):
     values = sorted(map(float, values))
-    if not values or not all(math.isfinite(v) and v >= 0 for v in values):
+    if not values or not all(math.isfinite(v) and (signed or v >= 0) for v in values):
         raise ValueError("Missing or invalid metric")
     return dict(median=round(median(values), 3), p95=values[math.ceil(.95*len(values))-1],
                 low=values[0], high=values[-1])
 
 
-def summarize(runs, turns, reference, candidate, blocks):
+def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='ordinary',
+              previous_control=False):
+    if mode not in ('ordinary','relay','relay_tcp') or model not in ('flash','plus'):
+        raise ValueError('Unsupported comparison')
+    count = 6 if mode=='ordinary' else 3
+    path = {'ordinary':('prflx',''), 'relay':('relay','udp'), 'relay_tcp':('relay','tcp')}[mode]
     if reference == candidate or not blocks:
         raise ValueError("Distinct arms and at least one block required")
+    if previous_control:
+        # A B1 B1 A B2 B2 A shares a single middle A. Only admit the
+        # immediately preceding window of this mode, including failed runs.
+        if len(blocks)!=1:
+            raise ValueError("Only one block can share a previous control")
+        windows=[r for r in runs if r['mode']==mode]
+        start=next((i for i,r in enumerate(windows) if r['block']==blocks[0]),0)
+        if not start or windows[start-1]['arm']!=reference:
+            raise ValueError("No adjacent control")
+        runs=[dict(windows[start-1],block=blocks[0]),*windows[start:]]
     order = defaultdict(list)
     sites = defaultdict(set)
     context = set()
@@ -28,7 +43,7 @@ def summarize(runs, turns, reference, candidate, blocks):
     for t in turns:
         by_run[t['run']].append(t)
     for row in runs:
-        if row['block'] not in blocks or row['mode'] != 'ordinary' or row['arm'] not in (reference,candidate):
+        if row['block'] not in blocks or row['mode'] != mode or row['arm'] not in (reference,candidate):
             continue
         key = row['run']
         if key in seen or row['status'] != 'ok' or row['route_ok'] != '1':
@@ -36,14 +51,15 @@ def summarize(runs, turns, reference, candidate, blocks):
         seen.add(key)
         if ((row['width'],row['height'],row['stable']) != ('1080','1920','True')
                 or row['released'] != 'True' or int(row['restarts']) or not int(row['windows'])
-                or row['model'] != 'qwen-audio-3.1-realtime-plus'):
+                or row['model'] != 'qwen-audio-3.1-realtime-'+model
+                or (row['ice'],row['relay']) != path or row['protocol']!='udp'):
             raise ValueError('Unexpected stream '+key)
         if (int(row['aligned']) <= 0 or row['speech'] != row['aligned']
                 or int(row['gaps']) or int(row['errors'])):
             raise ValueError('Alignment fault '+key)
-        if any(int(row[field]) != 6 for field in ('observed','metered','shape_checks','head_tail')):
+        if any(int(row[field]) != count for field in ('observed','metered','shape_checks','head_tail')):
             raise ValueError('Incomplete speech observation '+key)
-        if [int(t['turn']) for t in by_run[key]] != list(range(1,7)):
+        if [int(t['turn']) for t in by_run[key]] != list(range(1,count+1)):
             raise ValueError('Incomplete turn sequence '+key)
         context.add(tuple(row[k] for k in ('test','entry','port','browser','material','lip','precision','codec')))
         groups[row['arm']].append(row)
@@ -63,7 +79,9 @@ def summarize(runs, turns, reference, candidate, blocks):
         summary = dict(n=len(samples),build=windows[0]['build'])
         for field in ('firstMs','asrMs','modelMs','renderMs','browserMs','input_wait_ms',
                       'lookahead_ms','infer_batch_ms','rtc_queue_ms','stop_to_created_ms','created_to_pcm_ms'):
-            summary[field] = distribution(t[field] for t in samples)
+            # WebSocket notices can arrive later than the first RTP audio.
+            summary[field] = distribution((t[field] for t in samples),signed=field=='browserMs')
+        summary['late_notices'] = sum(float(t['browserMs'])<0 for t in samples)
         for field in ('decode_fps','submit_fps','callback_fps','av_ms','av_p95','detail','mbps',
                       'burst_peak','max_gap_ms'):
             summary[field] = distribution(r[field] for r in windows)
@@ -78,7 +96,7 @@ def summarize(runs, turns, reference, candidate, blocks):
         raise ValueError('Non-positive reference duration')
     change = {field:{which:round((results[candidate][field][which]/results[reference][field][which]-1)*100,2)
                      for which in ('median','p95')} for field in ('firstMs','renderMs')}
-    return dict(results=results,percent=change,
+    return dict(model=model,mode=mode,results=results,percent=change,
                 latency_review=any(x>5 for row in change.values() for x in row.values()))
 
 
@@ -87,12 +105,15 @@ def read(folder, name):
         return list(csv.DictReader(f))
 
 
-def observed(runs, turns, reference, candidate, blocks):
+def observed(runs, turns, reference, candidate, blocks, *, model='plus', mode='ordinary'):
     """Account for failed sessions as well as slow turns in incomplete blocks."""
     summary = {}
     for arm in (reference, candidate):
         windows = [row for row in runs if row['arm']==arm and row['block'] in blocks
-                   and row['mode']=='ordinary']
+                   and row['mode']==mode]
+        if any(row['model']!='qwen-audio-3.1-realtime-'+model
+               for row in windows if row['status']=='ok'):
+            raise ValueError('Mixed models')
         valid = {row['run'] for row in windows if row['status']=='ok'}
         values = [row['firstMs'] for row in turns if row['run'] in valid]
         summary[arm] = dict(attempts=len(windows), completed=len(valid), n=len(values),
@@ -107,9 +128,16 @@ if __name__=='__main__':
     parser.add_argument('reference')
     parser.add_argument('candidate')
     parser.add_argument('blocks',nargs='+')
+    parser.add_argument('--model',choices=['plus','flash'],default='plus')
+    parser.add_argument('--mode',choices=['ordinary','relay','relay_tcp'],default='ordinary')
+    parser.add_argument('--previous-control',action='store_true',
+                        help='Use the adjacent closing control of the preceding block as the opening control.')
     parser.add_argument('--observed',action='store_true',
                         help='Descriptive only. Include incomplete blocks and report failed attempts.')
     args=parser.parse_args()
+    if args.observed and args.previous_control:
+        parser.error('Overlapping controls are only supported in a matched comparison')
     report = observed if args.observed else summarize
+    extra={} if args.observed else dict(previous_control=args.previous_control)
     print(json.dumps(report(read(args.folder,'runs'),read(args.folder,'turns'),
-                            args.reference,args.candidate,args.blocks),indent=2))
+                            args.reference,args.candidate,args.blocks,model=args.model,mode=args.mode,**extra),indent=2))

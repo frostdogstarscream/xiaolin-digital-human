@@ -38,7 +38,7 @@ function prepare(folder,omitted=false){
     clips.intro=Buffer.concat([Buffer.alloc(130*32),intro.subarray(320*32)]).toString('base64');
   }
   return (browser, origin, mode='dialogue')=>{
-    assert.ok(['basic','ordinary','edge','direct','dialogue','phrases','stops','relay','busy',
+    assert.ok(['basic','ordinary','edge','direct','dialogue','phrases','stops','relay','relay_tcp','busy',
       'soak','idle','standby','extended','long','onset','reconnect',
       'gap400','gap600','gap800','gap1000','gap1200'].includes(mode),'Unknown trial mode');
     if(mode==='onset'){
@@ -129,6 +129,22 @@ async function exercise(browser,origin,clips,mode='dialogue'){
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
   try{
     await page.addInitScript(syntheticMic);
+    if(mode==='relay_tcp'){
+      // Exercise the original TCP-only fallback without rewriting any TURN credentials.
+      await page.addInitScript(()=>{
+        const Peer=window.RTCPeerConnection;
+        window.RTCPeerConnection=class extends Peer {
+          constructor(config){
+            const iceServers=(config.iceServers||[]).flatMap(s=>{
+              const urls=[].concat(s.urls).filter(u=>/^turns?:/i.test(u)&&/[?&]transport=tcp(?:&|$)/i.test(u));
+              return urls.length?[{...s,urls}]:[];
+            });
+            if(!iceServers.length)throw Error('No TCP relay configured');
+            super({...config,iceServers,iceTransportPolicy:'relay'});
+          }
+        };
+      });
+    }
     await page.goto(origin+(mode==='relay'?'/?rtc_route=udp':'/'),{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>window.qwenDemo?.listening && qwenDemo.mic && qwenDemo.ready &&
       qwenDemo.wakeState==='waiting' && document.querySelector('#avatar').videoWidth===1080,null,{timeout:40000});
@@ -415,9 +431,9 @@ async function exercise(browser,origin,clips,mode='dialogue'){
     else if(mode==='phrases')assert.ok(turns.length>=7,'Missing interrupted answers or follow-ups');
     else if(mode==='dialogue')assert.ok(turns.length>=10,'Missing browser audio observations');
     else assert.equal(turns.length,['soak','standby'].includes(mode)?9:standbyMode||mode==='ordinary'?6:3,'Expected one observed response for each ordinary question');
-    if(mode==='relay'){
+    if(mode==='relay'||mode==='relay_tcp'){
       assert.equal(after.type,'relay');
-      assert.equal(after.relay,'udp');
+      assert.equal(after.relay,mode==='relay'?'udp':'tcp');
     }
     const diff=k=>after[k]-before[k];
     const metrics=await page.evaluate(()=>window.probe);
