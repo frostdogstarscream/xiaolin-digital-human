@@ -33,6 +33,33 @@ def attach_clocks(data,path):
                 raise ValueError("Missing media clock frames")
 
 
+def attach_resources(data,root):
+    from rtc_standby_probe import SAMPLE_FIELDS, decode_sample
+    from rtc_standby_summary import stats
+    for record in data.values():
+        slot=record['row'].get('slot','')
+        # A row from an imported trial is not an arbitrary file name.
+        if not slot.isascii() or not slot.isalnum():
+            continue
+        folder=root/(slot+'-resources')
+        if not folder.is_dir():
+            continue
+        rows=[]
+        with (folder/'resources.csv').open(encoding='utf8',newline='') as handle:
+            table=csv.DictReader(handle)
+            if tuple(table.fieldnames or ())!=SAMPLE_FIELDS:
+                raise ValueError('Unexpected resource fields')
+            for raw in table:
+                if len(rows)>=512 or None in raw or None in raw.values():
+                    raise ValueError('Invalid resource record')
+                row={k:json.loads(v) for k,v in raw.items() if v!=''}
+                rows.append(decode_sample(json.dumps(row),rows[-1]['elapsed_ms'] if rows else -1))
+        totals=stats(rows)
+        if json.loads((folder/'resource-summary.json').read_bytes())!=totals:
+            raise ValueError('Resource summary does not match the samples')
+        record['resources']=rows
+
+
 def export(root, dest):
     def table(kind):
         with (root / f'avatar-engine-rtc-{kind}.csv').open(encoding='utf-8-sig', newline='') as f:
@@ -53,6 +80,7 @@ def export(root, dest):
                     if coincidence:
                         r['freeze_observation'] = coincidence
                     target.append(r)
+    attach_resources(data,root)
     if (root/'clocks.jsonl.gz').is_file():
         attach_clocks(data,root/'clocks.jsonl.gz')
     for r in table('tcp'):

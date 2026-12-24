@@ -120,3 +120,25 @@ class StandbyDiagnostics(unittest.TestCase):
         self.assertEqual(s['disconnected_or_missing_during_session'],1)
         self.assertEqual(s['mic_stalls'],1)
         self.assertNotIn('median_difference',s['container_mib'])
+
+    def test_local_chart_only_accepts_validated_samples(self):
+        from rtc_trial_report import attach_resources
+        probe=self.root/'test.jsonl'
+        rows=[dict(elapsed_ms=i*30000,mic_bytes=i*32000,gpu0_used_mib=1234,
+                   rtc_connected=1,container_mib=0.5+i) for i in range(4)]
+        del rows[2]['gpu0_used_mib']
+        probe.write_text(''.join(json.dumps(r)+'\n' for r in rows),encoding='utf8')
+        target=self.root/'W01-resources'
+        export(probe,target)
+        table={k:dict(row=dict(slot=k)) for k in ('W01','X00','./W01')}
+        attach_resources(table,self.root)
+        self.assertEqual(table['W01']['resources'],rows)
+        self.assertNotIn('resources',table['X00'])
+        self.assertNotIn('resources',table['./W01'])
+        csv_file=target/'resources.csv'
+        body=csv_file.read_text(encoding='utf8')
+        for invalid in (body.replace('0.5','-0.5'),body.replace('0.5','500.5'),
+                        body.replace('gpu0_used_mib','extra'),body.replace('1234','false')):
+            csv_file.write_text(invalid,encoding='utf8')
+            with self.assertRaises(ValueError):
+                attach_resources(table,self.root)
