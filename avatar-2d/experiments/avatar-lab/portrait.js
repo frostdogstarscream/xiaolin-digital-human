@@ -6,7 +6,9 @@
       if (this.shadowRoot) return;
       const root = this.attachShadow({mode:"open"});
       const cyan = this.getAttribute("look") === "cyan";
-      const shell = cyan ? ["#83e0e0","#439aba","#276084"] : ["#ffd791","#ef995d","#b95537"];
+      const iris = this.getAttribute("look") === "iris";
+      const shell = cyan ? ["#83e0e0","#439aba","#276084"] :
+        iris ? ["#d2c2ff","#9484df","#5e52ad"] : ["#ffd791","#ef995d","#b95537"];
       const ink = "#143244";
       root.innerHTML = `<style>:host{display:block}svg{display:block;width:100%;height:100%;overflow:visible}</style>
         <svg viewBox="0 0 320 310" role="img" aria-label="虚构角色口型">

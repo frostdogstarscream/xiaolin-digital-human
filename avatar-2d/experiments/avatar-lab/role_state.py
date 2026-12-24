@@ -114,6 +114,21 @@ class State:
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM events WHERE role=? ORDER BY id DESC LIMIT ?", (role, limit))]
 
+    def history(self, role, limit=32):
+        info = self.row(role)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Invalid history size")
+        numbers = {r[0] for r in self.db.execute(
+            "SELECT version FROM versions WHERE role=? ORDER BY version DESC LIMIT ?", (role, limit))}
+        numbers.update(info[k] for k in ("current", "previous", "staged") if info[k])
+        result = []
+        for version in sorted(numbers, reverse=True):
+            spec, _ = self.version(role, version)
+            result.append(dict(version=version, digest=self.digest(spec)[:12], name=spec.name,
+                               model=spec.model, voice=spec.voice, look=spec.look,
+                               articles=len(spec.articles), tools=len(spec.tools)))
+        return result
+
     def next_version(self, role):
         return self.db.execute("SELECT COALESCE(MAX(version),0)+1 FROM versions WHERE role=?",
                                (role,)).fetchone()[0]

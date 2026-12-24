@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
+<title>数字人工作台 · 离线空间</title>
+<link rel="icon" href="/mark.svg">
+<link rel="stylesheet" href="/studio.css">
+<script defer src="/portrait.js"></script>
+<script defer src="/stage.js"></script>
+<script defer src="/studio.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">跳到主要内容</a>
+<div id="layout">
+  <div id="veil" hidden></div>
+  <aside id="rail" aria-label="离线空间">
+    <div class="brand">
+      <img src="/mark.svg" width="38" height="38" alt="">
+      <div>数字人工作台<small>AVATAR STUDIO</small></div>
+      <button id="hideRail" class="icon mobile" aria-label="关闭导航" data-icon="x"></button>
+    </div>
+    <div class="overline">工作区</div>
+    <nav id="nav" aria-label="工作区"></nav>
+    <div class="roles-title"><div class="overline">虚构角色</div>
+      <button id="new" class="icon" aria-label="新建虚构角色" title="新建虚构角色" data-icon="plus"></button>
+    </div>
+    <div id="roles"></div>
+    <footer>
+      <div><b>离线工作区</b><span>数据仅存于本机</span></div>
+      <button class="icon" id="exit" aria-label="退出工作台" title="退出工作台" data-icon="exit"></button>
+    </footer>
+  </aside>
+  <main id="main">
+    <header>
+      <button id="openRail" class="icon mobile" data-icon="menu" aria-label="打开角色与导航" aria-expanded="false"></button>
+      <div class="breadcrumb"><span>工作区</span><i data-icon="arrow"></i><strong id="section">交互预览</strong></div>
+      <div class="local"><i data-icon="local"></i>仅限本机</div>
+      <button id="refresh" aria-label="刷新状态" title="刷新状态" data-icon="reload" class="icon"></button>
+    </header>
+    <section id="content" tabindex="-1">
+      <div class="start">正在载入本地角色…</div>
+    </section>
+  </main>
+</div>
+<dialog id="dialog" aria-labelledby="dialogHeading">
+  <h2 id="dialogHeading"></h2>
+  <p id="dialogBody"></p>
+  <form method="dialog" class="actions">
+    <button value="no" autofocus>取消</button>
+    <button value="yes" class="primary" id="dialogAction">确认</button>
+  </form>
+</dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<noscript>请在开启 JavaScript 的本机浏览器使用离线工作台。</noscript>
+</body>
+</html>

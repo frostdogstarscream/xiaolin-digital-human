@@ -1,0 +1,337 @@
+"""Opt-in UI acceptance with Playwright and Edge, isolated from all business services."""
+
+from pathlib import Path
+import sys
+import asyncio, tempfile
+from web_host import Loopback
+from playwright.async_api import async_playwright
+
+DEST = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/playwright")
+DEST.mkdir(parents=True, exist_ok=True)
+
+
+async def local_qa(check, dims=(1440, 940)):
+    with tempfile.TemporaryDirectory() as base:
+        app = Loopback(Path(base) / "state")
+        try:
+            url = await app.start()
+            async with async_playwright() as pw:
+                b = await pw.chromium.launch(
+                    channel="msedge",
+                    headless=True,
+                    args=["--disable-background-networking", "--no-first-run"],
+                )
+                ctx = await b.new_context(
+                    viewport=dict(width=dims[0], height=dims[1]), locale="zh-CN", reduced_motion="reduce"
+                )
+                page = await ctx.new_page()
+                page.set_default_timeout(4600)
+                errors = []
+                external = []
+                seen = []
+                responses = []
+                page.on("pageerror", lambda e: errors.append(str(e)[:193].replace(app.proof, "_")))
+                page.on(
+                    "console",
+                    lambda m: (
+                        errors.append(m.text[:179].replace(app.proof, "_"))
+                        if m.type == "error"
+                        else None
+                    ),
+                )
+                page.on(
+                    "response",
+                    lambda resp: responses.append(
+                        (resp.url.split(app.origin)[-1].split("#")[0], resp.status)
+                    ),
+                )
+
+                async def guard(rt):
+                    if not rt.request.url.startswith(app.origin + "/"):
+                        external.append(rt.request.resource_type)
+                        return await rt.abort()
+                    seen.append(rt.request.url.split(app.origin)[-1].split("#")[0])
+                    await rt.continue_()
+
+                await ctx.route("**/*", guard)
+                await page.goto(url)
+
+                async def capture(label, w=None, h=860, full=True):
+                    if w:
+                        await page.set_viewport_size(dict(width=w, height=h))
+                    await page.wait_for_timeout(170)
+                    await page.screenshot(
+                        path=DEST / ("avatar-e-" + label + ".png"), full_page=full, animations="disabled"
+                    )
+                    overflow = await page.evaluate("document.documentElement.scrollWidth - innerWidth")
+                    assert overflow <= 0, (label, overflow)
+
+                try:
+                    await check(page, capture, app)
+                    print(
+                        "requests",
+                        len(seen),
+                        "external",
+                        len(external),
+                        "errors",
+                        len(errors),
+                        "http",
+                        [(u, s) for u, s in responses if s >= 400][:8],
+                    )
+                    assert not external and not errors and all(code < 400 for _, code in responses)
+                except Exception as e:
+                    print(
+                        type(e).__name__,
+                        str(e)[:482].replace(app.proof, "_"),
+                        "errors",
+                        errors,
+                        "recent",
+                        responses[-6:],
+                    )
+
+                    await capture("failed")
+                    raise RuntimeError("Edge failure") from None
+                finally:
+                    await b.close()
+        finally:
+            await app.close()
+
+
+async def examine(p, shot, app):
+    await p.wait_for_selector("#question")
+    await shot("preview")
+    await p.locator('[data-ask="0"]').click()
+    await p.get_by_text("已写入当前访客记忆").wait_for()
+    await shot("chat", 1280, 820)
+    assert await p.evaluate(
+        "document.querySelector('#thread').scrollHeight - document.querySelector('#thread').scrollTop-document.querySelector('#thread').clientHeight<8"
+    )
+    await p.locator("#edit").click()
+    await p.wait_for_selector("#editor")
+    await shot("form")
+    await p.locator('[data-view="versions"]').click()
+    await p.wait_for_selector("#entries tr")
+    await shot("versions")
+    await p.locator('[data-view="gates"]').click()
+    await p.locator("#run").click()
+    await p.locator(".step.done").first.wait_for(timeout=12000)
+    await shot("gates")
+    await p.locator('[data-role="studio-cyan"]').click()
+    await p.wait_for_selector("#question")
+    await shot("cyan", 1024, 768)
+    await shot("mobile", 390, 844)
+    await shot("small", 320, 702)
+
+
+async def desktop(p, shot, app):
+    async def ready(s):
+        await p.locator(s).first.wait_for(state="visible", timeout=4800)
+
+    async def verify(s, t):
+        await p.locator(s).filter(has_text=t).first.wait_for()
+
+    async def closeNav(v):
+        await p.click('[data-view="' + v + '"]')
+
+    async def accept():
+        await p.click("#dialogAction")
+
+    async def navigate(id):
+        await p.click('[data-role="studio-' + id + '"]')
+
+    async def state(name):
+        return next(v for v in app.host.views() if v["role"] == "studio-" + name)
+
+    await ready("#question")
+    assert await p.evaluate("location.hash==='' && location.search===''")
+    await p.click(".play")
+    await p.wait_for_timeout(350)
+    assert int(await p.locator(".scene studio-portrait").get_attribute("data-frame")) > 3
+    await p.click(".play")
+    await p.locator(".line input").fill("31564")
+    await ready('.scene studio-portrait[data-frame="59"]')
+    await p.click('[data-motion="wave"]')
+    await p.wait_for_timeout(560)
+    await shot("motion")
+    await p.click('[data-ask="0"]')
+    await verify("#status", "已写入")
+    await verify("#thread", "上午九点")
+    await p.click("#recall")
+    await verify("#thread", "记忆检索")
+    await p.click('[data-tool="schedule"]')
+    await verify("#thread", "上午十点")
+    await p.select_option("#identity", "kiosk")
+    await verify("#status", "已关闭")
+    assert not await p.locator("#recall,[data-tool]").count()
+    await p.click('[data-ask="0"]')
+    await verify("#status", "未写入")
+    await p.select_option("#identity", "guest")
+    await ready("#recall")
+    assert await p.locator("[data-tool]").count() == 1
+    await p.click("#recall")
+    await verify("#thread", "没有找到")
+    await navigate("cyan")
+    await verify("h1", "青蓝")
+    await p.select_option("#identity", "host")
+    await ready('[data-tool="consult"]')
+    await p.click('[data-ask="0"]')
+    await verify("#thread", "下午三点")
+    await verify("#status", "已写入")
+    assert "上午九点" not in await p.inner_text("#thread")
+    await p.click('[data-tool="consult"]')
+    await verify("#thread", "咨询台")
+    await shot("cyan-chat")
+    await navigate("amber")
+    await verify("h1", "琥珀")
+    await p.click("#edit")
+    await ready("#editor")
+    await p.fill('[name="name"]', "改名试验")
+    await closeNav("gates")
+    await p.click("button[value=no]")
+    assert await p.input_value('[name="name"]') == "改名试验"
+    await p.fill('[name="name"]', "琥珀")
+    await p.locator("#articles textarea").first.fill("星图馆今晚七点开放。")
+    await p.select_option('[name="model"]', "seed-replay")
+    await p.select_option('[name="voice"]', "soft")
+    await p.select_option('[name="look"]', "iris")
+    await p.locator('[name="mouth"]').fill("132")
+    await p.locator('[name="speed"]').fill("118")
+    await p.check('input[name="fay_dialogue"]')
+    await p.click("#editor [type=submit]")
+    await ready("#activate")
+    cand = await state("amber")
+    assert cand["current"] == 1 and cand["next"]["articles"][0][1] == "星图馆今晚七点开放。"
+    assert cand["next"]["mouth"] == 132 and cand["next"]["speed"] == 118
+    await shot("candidate", 1360, 968)
+    await p.click("#activate")
+    await accept()
+    await ready("#rollback")
+    await p.click("#preview")
+    await verify(".heading", "豆包")
+    await p.click('[data-ask="0"]')
+    await verify("#thread", "今晚七点")
+    await verify("#status", "已写入")
+    await shot("iris-test")
+    await closeNav("versions")
+    await p.click("#rollback")
+    await accept()
+    await verify(".version", "v1")
+    await p.click("#preview")
+    await p.click('[data-ask="0"]')
+    await verify("#thread", "上午九点")
+    await verify("#status", "已写入")
+    await p.click("#toggle")
+    await accept()
+    await verify(".empty", "已停用")
+    assert not (await state("amber"))["running"] and (await state("cyan"))["running"]
+    await p.click("#toggle")
+    await ready("#question")
+    await p.click("#new")
+    await ready("#editor")
+    await p.fill('[name="role"]', "studio-iris")
+    await p.fill('[name="name"]', "鸢尾")
+    await p.fill('[name="wake"]', "你好鸢尾")
+    await p.fill('[name="intro"]', "我是自然馆的虚构讲解员。")
+    await p.fill('[name="tool-guide"]', "请从北门进入。")
+    await p.click("#addArticle")
+    await p.fill('[aria-label="知识问题"]', "今天几点开放")
+    await p.fill('[aria-label="知识答案"]', "自然馆中午十二点开放。")
+    await p.click("#editor [type=submit]")
+    await verify("h1", "鸢尾")
+    await ready("#toggle")
+    assert not (await state("iris"))["running"]
+    await p.click("#toggle")
+    await verify(".badge", "运行中")
+    await p.click("#preview")
+    await p.click('[data-ask="0"]')
+    await verify("#thread", "中午十二点")
+    await p.click('[data-tool="guide"]')
+    await verify("#thread", "从北门进入")
+    await shot("iris")
+    assert not await p.locator("#recall").count()
+    await closeNav("versions")
+    await p.select_option("#filter", "ask")
+    await verify("#entries", "提问")
+    assert not "十二点" in await p.inner_text("#entries")
+    assert not await p.locator("#entries tr").count() == 0
+    await closeNav("gates")
+    await p.click("#run")
+    await ready(".step.done")
+    assert await p.locator(".step.done").count() == 6
+    assert await p.locator("#gates button").count() == 0
+    assert len(app.host.views()) == 3
+    assert (await state("amber"))["current"] == 1 and (await state("cyan"))["revision"] == 2
+    assert not app.api.leases
+    print("desktop", [(r["role"], r["current"], r["revision"], r["sessions"]) for r in app.host.views()])
+    await p.click("#exit")
+    await accept()
+    await verify("h1", "工作台已关闭")
+    assert app.stop.is_set()
+
+
+async def phone(p, shot, app):
+    async def nav(selector):
+        await p.click("#openRail")
+        await p.click(selector)
+
+    async def expect(selector, text):
+        await p.locator(selector).filter(has_text=text).first.wait_for()
+
+    await p.wait_for_selector("#question")
+    await shot("phone-amber")
+    await p.locator('[data-ask="0"]').click()
+    await expect("#status", "已写入")
+    await expect("#thread", "上午九点")
+    await nav('[data-role="studio-cyan"]')
+    await expect("h1", "青蓝")
+    await p.select_option("#identity", "kiosk")
+    await expect("#status", "关闭")
+    assert not await p.locator("[data-tool],#recall").count()
+    await p.fill("#question", "今天几点开放")
+    await p.click("#send")
+    await expect("#thread", "下午三点")
+    await expect("#status", "未写入")
+    await shot("phone-cyan-test")
+    await nav('[data-view="config"]')
+    await p.wait_for_selector("#editor")
+    await p.fill('[name="wake"]', "青蓝你好")
+    await p.click("#editor [type=submit]")
+    await p.wait_for_selector("#activate")
+    await shot("phone-versions")
+    await p.click("#activate")
+    await p.click("#dialogAction")
+    await expect(".version", "v2")
+    assert app.host.views()[1]["spec"]["wake"] == "青蓝你好"
+    await p.click("#rollback")
+    await p.click("#dialogAction")
+    await expect(".version", "v1")
+    await nav('[data-view="gates"]')
+    await p.click("#run")
+    await p.locator(".step.done").first.wait_for()
+    await shot("phone-gates")
+    await nav('[data-view="preview"]')
+    await p.wait_for_selector("#question")
+    await p.click("#openRail")
+    await shot("phone-menu", 390, 844, False)
+    await p.keyboard.press("Escape")
+    assert await p.locator("#veil").is_hidden()
+    for w in [320, 360, 375, 412, 730, 744, 768, 844, 851, 960, 970, 1024, 1180, 1366, 1920]:
+        await p.set_viewport_size(dict(width=w, height=850))
+        assert await p.evaluate("document.documentElement.scrollWidth<=window.innerWidth")
+        widths = await p.evaluate(
+            "Array.from(document.querySelectorAll('.track,.compose-row,.subhead,.line')).map(e=>e.scrollWidth-e.clientWidth)"
+        )
+        assert max(widths) < 3, (w, widths)
+    print("mobile and 15 widths OK")
+
+
+async def run_all():
+    await local_qa(examine)
+    await local_qa(desktop)
+    await local_qa(phone, (390, 844))
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
+    asyncio.run(run_all())
