@@ -26,6 +26,7 @@ class TransportPolicy:
     tcp_buffer: str = ''
     small_tcp: bool = False
     relay_start: bool = False
+    repair_meter: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -43,6 +44,10 @@ class TransportPolicy:
                 any(env.get(k)=='1' for k in ('AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
             raise ValueError('Isolate the TCP queue trial')
         start = env.get('AVATAR_RTC_RELAY_START','') if trial=='b3' else ''
+        meter = env.get('AVATAR_RTC_REPAIR_METER','') if trial=='b3' else ''
+        if meter and (meter!='1' or env.get('AVATAR_RTC_SLICE')!='1' or start or buffer
+                      or any(env.get(k)=='1' for k in ('AVATAR_RTC_SMALL','AVATAR_RTC_TX_TRACE'))):
+            raise ValueError('Isolate the TCP repair trial')
         if start and (start!='5m' or env.get('AVATAR_RTC_SLICE')!='1' or buffer
                       or any(env.get(k)=='1' for k in ('AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
             raise ValueError('Incompatible relay startup trial')
@@ -57,6 +62,7 @@ class TransportPolicy:
                               and env.get('AVATAR_RTC_SMALL')=='1'),
                    tcp_buffer='hold' if buffer=='1' else buffer,
                    relay_start=bool(start),
+                   repair_meter=bool(meter),
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -73,6 +79,7 @@ class TransportPolicy:
                     **({'slice_tcp': True} if self.slice_tcp else {}),
                     **({'small_tcp': True} if self.small_tcp else {}),
                     **({'relay_start': '5m'} if self.relay_start else {}),
+                    **({'repair_meter': True} if self.repair_meter else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
                     **({'yield_repeats': True} if self.yield_repeats else {}),
                     **({'trace_sends': True} if self.trace_sends else {}))
@@ -186,6 +193,7 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
         VideoPacer.install(pc, video.sender, enabled=policy.pacing, smooth=policy.smooth,
                            coalesce=policy.trial in ('stable','b3'), fine=policy.trial=='b3',
                            slice_tcp=policy.slice_tcp, small_tcp=policy.small_tcp, startup=startup,
+                           repair_meter=policy.repair_meter,
                            trace_sends=policy.trace_sends, yield_repeats=policy.yield_repeats)
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
@@ -251,6 +259,7 @@ class VideoPacer:
         self._hooks = []
         self.tx = None
         self.yield_repeats = False
+        self.repair_meter = False
         self.slice_tcp = self.slicing = False
         self.small_tcp = self.small_frame = False
         self.startup = None
@@ -284,7 +293,7 @@ class VideoPacer:
 
     @classmethod
     def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False,
-                yield_repeats=False, slice_tcp=False, small_tcp=False, startup=False):
+                yield_repeats=False, slice_tcp=False, small_tcp=False, startup=False, repair_meter=False):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -299,6 +308,7 @@ class VideoPacer:
             if isinstance(encoder, RelayEncoder):
                 pacer.startup = weakref.ref(encoder)
         pacer.yield_repeats = yield_repeats and coalesce
+        pacer.repair_meter = repair_meter and pacer.slice_tcp and coalesce
         if trace_sends:
             streams = {'video': sender._ssrc, 'rtx': getattr(sender, '_rtx_ssrc', None)}
             for other in pc.getSenders():
@@ -357,14 +367,24 @@ class VideoPacer:
                     # A second NACK can arrive before the first repair reaches
                     # the receiver. Extend only the repeat guard on a busy TCP
                     # relay, with both fresh RTT and a local NACK burst.
-                    if (pacer.yield_repeats and now < pressure_until
-                            and now < pacer.feedback_until):
+                    repeat = previous and previous[0] is packet
+                    age = now - previous[1] if repeat else None
+                    busy = now < pressure_until and now < pacer.feedback_until
+                    if pacer.repair_meter:
+                        if repeat:
+                            pacer.repeat_requests += 1
+                            if busy and .080 <= age < pacer.repeat_delay:
+                                pacer.repeat_candidates += 1
+                                pacer.repeat_payload += len(packet.payload)
+                        else:
+                            pacer.first_requests += 1
+                    if pacer.yield_repeats and busy:
                         interval = max(interval, pacer.repeat_delay)
-                    if previous and previous[0] is packet and now - previous[1] < interval:
-                        if now - previous[1] >= .080:
+                    if repeat and age < interval:
+                        if age >= .080:
                             pacer.yielded += 1
                         pacer.duplicates += 1
-                        if now - previous[1] >= .020:
+                        if age >= .020:
                             pacer.pressure_skips += 1
                         return
                     result = await retransmit(seq)
@@ -383,7 +403,7 @@ class VideoPacer:
             encoder.release(3)
         if self.slice_tcp:
             self.tcp_until = self.clock() + 1.8 if row.get('route_id') == 3 else 0.
-        if not self.yield_repeats:
+        if not (self.yield_repeats or self.repair_meter):
             return
         self.feedback_until = self.repeat_delay = 0.
         rtt = row.get('rtt_ms', 0)
@@ -395,6 +415,8 @@ class VideoPacer:
         self.sliced = 0
         self.small_candidates = self.small_spread = 0
         self.yielded = 0
+        self.first_requests = self.repeat_requests = 0
+        self.repeat_candidates = self.repeat_payload = 0
         self.peak = self.waits = self.frames = self.duplicates = 0
         self.pressure_skips = 0
         self.requests = self.misses = self.late = self.extended = self.peak_burst = 0
@@ -412,6 +434,12 @@ class VideoPacer:
             row['nack_rtt_skips'] = self.yielded
             row['nack_rtt_guard_ms'] = (round(self.repeat_delay * 1000)
                                         if self.clock() < self.feedback_until else 0)
+        if self.repair_meter:
+            # Counts refer to requests for a packet identity in the history,
+            # never to delivered bytes or simulated alternate-arm throughput.
+            row.update(repair_meter=1, repair_first=self.first_requests,
+                       repair_repeats=self.repeat_requests, repair_candidates=self.repeat_candidates,
+                       repair_payload=self.repeat_payload, repair_guard=int(self.yield_repeats))
         if self.slice_tcp:
             row['tcp_sliced_frames'] = self.sliced
             row['tcp_small_frames'] = self.small_candidates

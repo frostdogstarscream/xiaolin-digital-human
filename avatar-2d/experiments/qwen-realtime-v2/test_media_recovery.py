@@ -12,6 +12,48 @@ from performance_monitor import PerformanceMonitor, VideoPacer
 
 
 class PacingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_repair_meter_partitions_repeats_without_changing_control(self):
+        for enabled in (False, True):
+            retry, pc = AsyncMock(), Obj()
+            history = {i: Obj(sequence_number=i, payload=b'x' * 981) for i in range(35)}
+            sender = Obj(transport=Obj(_send_rtp=AsyncMock()), _ssrc=44,
+                         _next_encoded_frame=AsyncMock(), _retransmit=retry,
+                         _RTCRtpSender__rtp_history=history)
+            VideoPacer.install(pc, sender, coalesce=True, fine=True, smooth=True, slice_tcp=True,
+                               yield_repeats=enabled, repair_meter=True)
+            p = pc.video_pacer
+            now = 0.
+            p.clock = lambda: now
+            p.observe_path(dict(route_id=3, rtt_ms=470))
+            for i in range(34):
+                await sender._retransmit(i)
+            now = .030
+            await sender._retransmit(0)  # existing 80 ms guard
+            now = .125
+            await sender._retransmit(0)
+            history[1] = Obj(sequence_number=1, payload=b'n')
+            await sender._retransmit(1)
+            await sender._retransmit(34)
+            await sender._retransmit(101)  # not in history
+            self.assertEqual(retry.await_count, 38-int(enabled))
+            row = p.snapshot()
+            self.assertEqual((row['nack_requests'], row['repair_first'], row['repair_repeats'],
+                              row['history_misses']), (39, 36, 2, 1))
+            self.assertEqual((row['repair_guard'], row['repair_candidates'], row['repair_payload']),
+                             (int(enabled), 1, 981))
+            self.assertEqual(row.get('nack_rtt_skips', 0), int(enabled))
+            now = .235
+            await sender._retransmit(0)
+            # A snapshot rolls the short counters but keeps packet identity.
+            self.assertEqual(p.repeat_candidates, 1)
+            now = .5
+            await sender._retransmit(0)
+            row = p.snapshot()
+            self.assertEqual((row['repair_first'], row['repair_repeats'], row['repair_candidates']),
+                             (0, 2, 1))
+            p.detach(pc)
+            self.assertIs(sender._retransmit, retry)
+
     async def test_relay_feedback_storm_never_blocks_new_packets_and_decays(self):
         retry, pc = AsyncMock(), Obj()
         history = {i: Obj(sequence_number=i) for i in range(33)}

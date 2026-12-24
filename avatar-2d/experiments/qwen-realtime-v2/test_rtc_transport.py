@@ -255,11 +255,24 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(policy().summary()['yield_repeats'])
             self.assertFalse(policy().trace_sends)
             self.assertFalse(policy(False).yield_repeats)
+            meter = dict(AVATAR_RTC_TRIAL='b3', AVATAR_RTC_REPAIR_METER='1', AVATAR_RTC_SLICE='1')
+            def metered(**additional):
+                return TransportPolicy.resolve(studio=True, bundle_host=None, root=root,
+                                               env={**meter, **additional})
+            self.assertTrue(metered().repair_meter)
+            self.assertFalse(metered().yield_repeats)
+            self.assertTrue(metered(AVATAR_RTC_YIELD='1').yield_repeats)
+            for bad in (dict(AVATAR_RTC_SLICE='0'), dict(AVATAR_RTC_REPAIR_METER='x'),
+                        dict(AVATAR_RTC_SMALL='1'), dict(AVATAR_RTC_RELAY_START='5m'),
+                        dict(AVATAR_RTC_BUFFER='fixed'), dict(AVATAR_RTC_TX_TRACE='1')):
+                with self.assertRaises(ValueError):
+                    metered(**bad)
             env['AVATAR_RTC_TRIAL'] = 'stable'
             self.assertFalse(policy().yield_repeats)
             env['AVATAR_RTC_TRIAL'] = 'b3'
             (root/'activated.json').touch()
             self.assertFalse(policy().yield_repeats)
+            self.assertFalse(metered().repair_meter)
 
     @staticmethod
     def install_trace(send, enabled=True):
