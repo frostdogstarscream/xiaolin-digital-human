@@ -215,7 +215,7 @@ def unfinished_clause(text):
     words = re.sub(r'[\s，。！？、；：,.?!;:]+$', '', text.strip())
     if not words or words.endswith(('吗','呢','么','啊','吧','呀')):
         return False
-    if classify(words) == 'hold':
+    if streaming_pause(words) == 'hold':
         return True
     return bool(re.search(
         r'(?:是(?:在|哪|从)?|在哪一?|哪一|多少(?:名|位|个)?|有几[个名位]?|'

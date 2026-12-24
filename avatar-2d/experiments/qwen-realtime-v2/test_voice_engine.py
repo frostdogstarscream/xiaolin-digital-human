@@ -129,7 +129,8 @@ class InteractionTests(IsolatedAsyncioTestCase):
             guard.reset()
 
     async def test_pause_extension_requires_syntax_and_continuation(self):
-        for text in ('请问', '我们想了解一下关于', '参观团有多少名', '请帮我把', '请问现在能听到我'):
+        for text in ('请问', '我们想了解一下关于', '参观团有多少名', '请帮我把', '请问现在能听到我',
+                     '示例馆是哪一年？', '你能听到我说'):
             self.assertTrue(unfinished_clause(text), text)
         for text in ('请介绍一下展厅的主要成果。', '示例馆是哪一年成立的？', '我说的话能听到吗？', '示例馆有多少展项？'):
             self.assertFalse(unfinished_clause(text), text)
