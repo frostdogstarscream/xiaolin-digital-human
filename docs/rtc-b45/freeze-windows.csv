@@ -1,0 +1,11 @@
+run,slot,arm,mode,category,prior_loss,next_loss,window,time_ms,window_ms,freezeCount,freeze_ms,route_id,send_gap_ms,receive_gap_ms,present_gap_ms,decode_peak_ms,rtt_ms,audio_lost,video_lost,audio_buffer_ms,video_buffer_ms,playout_target_ms,framesDropped,nackCount
+9d0cf75eb58b-ordinary,M13,A,ordinary,no_loss_receive_gap,0,0,44,1798133901649,1001,1,199,1,23.7,286,199,2,20,0,0,208,75,60,0,0
+5cc661388d3e-ordinary,M15,B,ordinary,with_loss,1,1,21,1798134003064,1000,1,243,1,22.9,195,249,2,22,18,427,111,87,60,0,10
+f95a3c302fc8-ordinary,M26,B,ordinary,no_loss_receive_gap,0,0,43,1798134621119,1000,1,178,1,22.6,275,178,2,21,0,0,68,89,60,0,0
+296f799f8e39-ordinary,M28,A,ordinary,no_loss_receive_gap,0,0,27,1798134755487,998,1,176,1,21.7,278,182,2,30,0,0,74,81,60,0,0
+296f799f8e39-ordinary,M28,A,ordinary,no_loss_receive_gap,0,0,41,1798134769499,999,1,247,1,20.8,273,248,2,30,0,0,238,154,90,0,0
+296f799f8e39-ordinary,M28,A,ordinary,no_loss_receive_gap,0,0,43,1798134771477,1000,1,258,1,25.9,288,269,2,81,0,0,328,131,90,0,0
+ec189aa38856-barge,M40,B,barge,no_loss_receive_gap,,0,1,1798135507135,1000,1,220,1,21.2,275,235,2,285,0,0,191,72,90,0,0
+ec189aa38856-barge,M40,B,barge,no_loss_receive_gap,0,0,2,1798135508165,1001,1,202,1,22.6,263,202,1,28,0,0,287,151,90,1,0
+ec189aa38856-barge,M40,B,barge,no_loss_receive_gap,0,0,6,1798135512143,1001,2,448,1,20.9,269,265,2,30,0,0,320,109,90,0,0
+04fa1c848289-phrases,M43,A,phrases,with_loss,1,1,2,1798135807815,1000,2,462,1,22.9,218,259,1,122,20,377,81,126,60,0,12

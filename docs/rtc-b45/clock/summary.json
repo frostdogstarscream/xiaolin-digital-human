@@ -1,0 +1,62 @@
+{
+  "anchor_ms": 1798124379935,
+  "period_ms": 300700,
+  "radius_ms": 10000,
+  "slots": [
+    "M44",
+    "M45",
+    "M46",
+    "M47",
+    "M48",
+    "M49",
+    "M50",
+    "M51",
+    "M52",
+    "M53",
+    "M54",
+    "M55",
+    "M56"
+  ],
+  "total_windows": 651,
+  "excluded": {
+    "deliberate_disconnect": 56,
+    "route_change_or_unverified": 82
+  },
+  "missing_slots": [],
+  "near": {
+    "windows": 9,
+    "cycles": 1,
+    "covered_centers": 0,
+    "observed_seconds": 9.001,
+    "burst_cycles": 0,
+    "burst_windows": 0,
+    "gaps_140ms": 0,
+    "missing_gap": 0,
+    "missing_freeze": 0,
+    "missing_duration": 0,
+    "video_lost": 0,
+    "audio_lost": 0,
+    "freezeCount": 0,
+    "freeze_ms": 0,
+    "video_lost_per_min": 0.0,
+    "audio_lost_per_min": 0.0
+  },
+  "other": {
+    "windows": 504,
+    "cycles": 4,
+    "covered_centers": 0,
+    "observed_seconds": 503.94,
+    "burst_cycles": 0,
+    "burst_windows": 0,
+    "gaps_140ms": 1,
+    "missing_gap": 0,
+    "missing_freeze": 0,
+    "missing_duration": 0,
+    "video_lost": 0,
+    "audio_lost": 0,
+    "freezeCount": 0,
+    "freeze_ms": 0,
+    "video_lost_per_min": 0.0,
+    "audio_lost_per_min": 0.0
+  }
+}

@@ -1,0 +1,6 @@
+group,cycle,center_ms,slots,windows,cycles,covered_centers,observed_seconds,burst_cycles,burst_windows,gaps_140ms,missing_gap,missing_freeze,missing_duration,video_lost,audio_lost,freezeCount,freeze_ms,video_lost_per_min,audio_lost_per_min
+near,40,1798136407935,M49,9,1,0,9.001,0,0,0,0,0,0,0,0,0,0,0.0,0.0
+other,38,1798135806535,M44,36,1,0,36.001,0,0,0,0,0,0,0,0,0,0,0.0,0.0
+other,39,1798136107235,M44 M47,160,1,0,159.996,0,0,1,0,0,0,0,0,0,0,0.0,0.0
+other,40,1798136407935,M48 M49 M50,203,1,0,202.958,0,0,0,0,0,0,0,0,0,0,0.0,0.0
+other,41,1798136708635,M51 M52,105,1,0,104.985,0,0,0,0,0,0,0,0,0,0,0.0,0.0
