@@ -8,7 +8,10 @@ from voice_trial_package import GW, PROJECT, digest, manifest
 
 B43 = "24c9dfd369c0e4a943fa90050a68c3ced4e68bb08e7138c62d55c870a29a00fe"
 B416 = "61e5dc727d21b6b9cee882493b1f55cf4b20ee366f8aba36c49d6a8126ce63ba"
-PATCHES = {"probe-deadline": ("rtc_transport.js",),
+PATCHES = {"stats-timeout": ("rtc_transport.py", "rtc_transport.js", "demo.js", "gateway50.py",
+                             "video_policy.py", "performance_monitor.py", "performance_monitor.js",
+                             "adaptive_endpoint.py"),
+           "probe-deadline": ("rtc_transport.js",),
            "clock": ("rtc_transport.py", "video_policy.py"),
            "rates": ("rtc_transport.py", "video_policy.py"),
            "small": ("rtc_transport.py",), "margin": ("adaptive_endpoint.py", "gateway50.py"),

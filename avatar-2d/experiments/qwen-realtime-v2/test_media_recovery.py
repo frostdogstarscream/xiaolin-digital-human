@@ -255,6 +255,35 @@ class RecoveryTests(unittest.TestCase):
             self.monitor.observe(row,pc=self.pc)
         return self.monitor.windows[-1]
 
+    def test_timeout_trial_is_independent_and_requires_the_standby_fix(self):
+        from rtc_transport import TransportPolicy
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as home:
+            root=Path(home)
+            env=dict(AVATAR_RTC_TRIAL='b3',AVATAR_RTC_SLICE='1',
+                     AVATAR_RTC_RELAY_RECOVERY='1',AVATAR_RTC_STATS_TIMEOUT='1')
+            def resolve(**change):
+                p=TransportPolicy.resolve(bundle_host='',studio=True,root=root,env={**env,**change})
+                self.assertEqual(p.stats_timeout,p.summary().get('stats_timeout',False))
+                return p.stats_timeout
+            self.assertFalse(resolve())
+            (root/'.validating').touch()
+            self.assertTrue(resolve())
+            self.assertFalse(resolve(AVATAR_RTC_STATS_TIMEOUT=''))
+            for key,value in [('SLICE',''),('RELAY_RECOVERY',''),('STATS_TIMEOUT','2'),
+                              ('MEDIA_CLOCK','1'),('MAIN','6800'),('RATE_METER','1')]:
+                with self.subTest(key=key),self.assertRaises(ValueError):
+                    resolve(**{'AVATAR_RTC_'+key:value})
+            (root/'activated.json').touch()
+            self.assertFalse(resolve())
+
+    def test_bounded_stats_counters(self):
+        row=self.window(1,stats_timeouts=1,stats_skips=0)
+        self.assertEqual((row['stats_timeouts'],row['stats_skips']),(1,0))
+        row=self.window(2,stats_timeouts=True,stats_skips=1000001)
+        self.assertNotIn('stats_timeouts',row)
+        self.assertNotIn('stats_skips',row)
+
     def test_extra_requests_limited_even_while_pli_storm_continues(self):
         for i in range(10):
             sample = self.window(i,pliCount=5)

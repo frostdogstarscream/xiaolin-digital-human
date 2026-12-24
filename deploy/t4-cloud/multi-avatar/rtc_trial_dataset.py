@@ -38,7 +38,8 @@ def matches_plan(attempt, slot):
     trace = attempt['variant'] in ('b4trace', 'b4both', 'b4diag')
     guard = attempt['variant'] in ('b4yield', 'b4both', 'b4rtt')
     meter = attempt['variant'] in ('b4observe', 'b4rtt')
-    recovery = attempt['variant']=='b4upgrade'
+    timed = attempt['variant']=='b4stats'
+    recovery = timed or attempt['variant']=='b4upgrade'
     grace = attempt['variant']=='b4grace'
     rates = attempt['variant']=='b4rates'
     clock = attempt['variant']=='b4clock'
@@ -64,6 +65,11 @@ def matches_plan(attempt, slot):
         if slot.get('main_kbps')!=str(expected):
             return False
         if attempt.get('result') and observed.get('main_kbps',0)!=expected:
+            return False
+    if timed or 'stats_timeout' in slot or 'stats_timeout' in observed:
+        if slot.get('stats_timeout')!=str(int(timed)):
+            return False
+        if attempt.get('result') and observed.get('stats_timeout',False) is not timed:
             return False
     if recovery or 'relay_recovery' in slot or 'relay_recovery' in observed:
         if slot.get('relay_recovery')!=str(int(recovery)):

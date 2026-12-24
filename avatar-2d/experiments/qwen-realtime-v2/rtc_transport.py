@@ -28,6 +28,7 @@ class TransportPolicy:
     relay_start: bool = False
     repair_meter: bool = False
     relay_recovery: bool = False
+    stats_timeout: bool = False
     main_trial: bool = False
     rate_meter: bool = False
     media_clock: bool = False
@@ -50,6 +51,9 @@ class TransportPolicy:
         start = env.get('AVATAR_RTC_RELAY_START','') if trial=='b3' else ''
         meter = env.get('AVATAR_RTC_REPAIR_METER','') if trial=='b3' else ''
         recovery = env.get('AVATAR_RTC_RELAY_RECOVERY','') if trial=='b3' else ''
+        watch = env.get('AVATAR_RTC_STATS_TIMEOUT','') if trial=='b3' else ''
+        if watch and (watch!='1' or recovery!='1'):
+            raise ValueError('Stats timeout requires the isolated relay recovery trial')
         main = env.get('AVATAR_RTC_MAIN','') if trial=='b3' else ''
         rates = env.get('AVATAR_RTC_RATE_METER','') if trial=='b3' else ''
         clock = env.get('AVATAR_RTC_MEDIA_CLOCK','') if trial=='b3' else ''
@@ -85,7 +89,7 @@ class TransportPolicy:
                    tcp_buffer='hold' if buffer=='1' else buffer,
                    relay_start=bool(start),
                    repair_meter=bool(meter),
-                   relay_recovery=bool(recovery),
+                   relay_recovery=bool(recovery), stats_timeout=bool(watch),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
@@ -108,6 +112,7 @@ class TransportPolicy:
                     **({'media_clock': True} if self.media_clock else {}),
                     **({'main_kbps': 6800} if self.main_trial else {}),
                     **({'relay_recovery': True} if self.relay_recovery else {}),
+                    **({'stats_timeout': True} if self.stats_timeout else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
                     **({'yield_repeats': True} if self.yield_repeats else {}),
                     **({'trace_sends': True} if self.trace_sends else {}))

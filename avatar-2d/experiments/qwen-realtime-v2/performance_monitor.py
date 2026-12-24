@@ -73,6 +73,7 @@ class PerformanceMonitor:
                   framesReceived=10000,framesDecoded=10000,framesDropped=10000,keyFramesDecoded=10000,
                   nackCount=100000,pliCount=10000,freezeCount=10000,can_refresh=1,
                   stall_ms=3600000,recover_stream=1,reconnect_idle=1,playout_target_ms=240,playout_held=1,
+                  stats_timeouts=1000000,stats_skips=1000000,
                   playout_align=1,playout_eligible=1,
                   callback_skips=10000,present_gap_ms=60000,receive_gap_ms=60000,
                   freeze_ms=60000,decode_peak_ms=60000,video_jitter_ms=60000,

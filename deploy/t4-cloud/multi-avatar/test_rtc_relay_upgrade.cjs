@@ -110,3 +110,40 @@ test('deadline injection only stalls the disposable direct peer on the validatio
   assert.equal(w.trialEvents.filter(x=>x.stalled).length,1);
   assert.equal(harness('deadline','https://127.0.0.1:6444').trialEvents,undefined);
 });
+
+test('hold only one waiting TCP monitor read and preserve external stats and frame callbacks',async()=>{
+  let now=0,f,frame;
+  const every=(call,ms)=>{assert.equal(ms,1000);f=call;};
+  const video={requestVideoFrameCallback:cb=>{frame=cb;}};
+  const pc={connectionState:'connected',getStats:()=>17};
+  const prev=Object.getOwnPropertyDescriptor(pc,'getStats');
+  const window={RTCPeerConnection:EventTarget,setInterval:every,
+       qwenDemo:{pc,ready:true,listening:true,wakeState:'waiting'}};
+  window.top=window;
+  vm.runInNewContext('('+install.toString()+')("stats")',{
+    window,document:{hidden:false,querySelector:()=>video},performance:{now:()=>now},
+    location:{origin:'https://127.0.0.1:6445'}
+  });
+  const e={selected:'tcp',frameMs:500,probe:false};
+  window.trialEvents.push(e);
+  window.AvatarPerformance={watch(){window.setInterval(()=>pc.getStats(),1000);}};
+  window.AvatarPerformance.watch();
+  assert.equal(window.setInterval,every);
+  assert.equal(f(),17);
+  now=6800;
+  window.qwenDemo.wakeState='checking';
+  assert.equal(f(),17);
+  window.qwenDemo.wakeState='waiting';
+  const held=f();
+  assert.equal(typeof held.then,'function');
+  assert.equal(e.statsHeldMs,6800);
+  assert.equal(e.heldIdle,true);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(pc,'getStats'),prev);
+  assert.equal(pc.getStats(),17);
+  assert.equal('statsNextMs' in e,false);
+  now=8800;
+  assert.equal(f(),17);assert.equal(e.statsNextMs,8800);
+  now=16900;frame();
+  assert.equal(e.afterHeldMs,16900);
+  assert.equal(f(),17);assert.equal(e.statsLater,2);
+});

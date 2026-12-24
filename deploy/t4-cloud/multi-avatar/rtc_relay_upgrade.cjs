@@ -2,7 +2,7 @@
 // Browser-only fault injection for the isolated validation page. Do not
 // substitute a selected candidate or touch any other peer on the computer.
 async function exerciseRelay(page, scenario) {
-  if (!['stay','recover','rollback','direct','deadline'].includes(scenario)) throw Error('Unknown fallback case');
+  if (!['stay','recover','rollback','direct','deadline','stats'].includes(scenario)) throw Error('Unknown fallback case');
   await page.addInitScript(install, scenario);
   const navigate = page.goto.bind(page);
   page.goto = async (url, ...args) => {
@@ -35,6 +35,59 @@ function install(scenario) {
     return !!(q?.ready && q.listening && q.wakeState === 'waiting' &&
       !q.provider && !document.hidden);
   };
+  if(scenario==='stats'){
+    // Intercept the validation page's own performance timer once. The
+    // selection audit, render sampler and test-runner stats remain real.
+    Object.defineProperty(window,'AvatarPerformance',{
+      configurable:true,
+      set(api){
+        Object.defineProperty(window,'AvatarPerformance',{value:api,configurable:true,writable:true});
+        const watch=api.watch;
+        api.watch=function(...args){
+          const every=window.setInterval;
+          window.setInterval=function(f,delay,...rest){
+            if(delay!==1000)return every.call(window,f,delay,...rest);
+            return every.call(window,function(...values){
+              const pc=window.qwenDemo?.pc;
+              const e=events.filter(x=>!x.probe).at(-1);
+              if(!pc || !e?.frameMs || e.selected!=='tcp' || now()-e.frameMs<6000 ||
+                 !waiting() || pc.connectionState!=='connected')return f.apply(this,values);
+              const own=Object.getOwnPropertyDescriptor(pc,'getStats');
+              const real=pc.getStats;
+              try{
+                pc.getStats=function(...params){
+                  if(!e.statsHeldMs){
+                    e.statsHeldMs=now();
+                    e.heldIdle=waiting();
+                    const video=document.querySelector('#avatar');
+                    function rendered(){
+                      if(window.qwenDemo?.pc!==pc)return;
+                      if(now()-e.statsHeldMs>=10000){
+                        e.afterHeldMs=now();
+                        return;
+                      }
+                      video.requestVideoFrameCallback(rendered);
+                    }
+                    video.requestVideoFrameCallback(rendered);
+                    return new Promise(()=>{});
+                  }
+                  e.statsNextMs??=now();
+                  e.statsLater=(e.statsLater||0)+1;
+                  return real.apply(pc,params);
+                };
+                return f.apply(this,values);
+              }finally{
+                if(own)Object.defineProperty(pc,'getStats',own);
+                else delete pc.getStats;
+              }
+            },delay,...rest);
+          };
+          try{return watch.apply(this,args);}
+          finally{window.setInterval=every;}
+        };
+      },
+    });
+  }
   let mediaAttempts = 0;
   window.RTCPeerConnection = class extends Peer {
     async setLocalDescription(description) {

@@ -38,6 +38,21 @@ def trace(case='recover'):
 
 
 class Routes(unittest.TestCase):
+    def test_stuck_stats_and_later_guarded_reads_are_independently_verified(self):
+        for case in ('guarded','stuck'):
+            rows=trace('recover') if case=='guarded' else trace('stay')[:3]
+            tcp=rows[2]
+            tcp.update(statsHeldMs=12500,heldIdle=True,afterHeldMs=22500)
+            if case=='guarded':
+                tcp.update(statsNextMs=14501,statsLater=50)
+            r=inspect_trace(rows,case)
+            self.assertEqual(r['issues'],'')
+            self.assertEqual(r['video_after_ms'],10000)
+            for change in (dict(statsNextMs=13000),dict(statsLater=2),dict(heldIdle=False),
+                           dict(statsHeldMs=1500),dict(afterHeldMs=None)):
+                with self.subTest(case=case,changed=change):
+                    rows[2]=dict(tcp,**change)
+                    self.assertTrue(inspect_trace(rows,case)['issues'])
     def test_same_interval_and_distinct_routes(self):
         for case, (variant,mode,route) in CASES.items():
             with self.subTest(case=case):

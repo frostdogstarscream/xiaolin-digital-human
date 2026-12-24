@@ -54,10 +54,48 @@
   const {recoveryPlan,idle,observeBuffer} = typeof module==='object' && module.exports
     ? require('./rtc_transport.js') : root.AvatarTransport;
 
+  // An unanswered getStats must not hold the monitor (or another peer)
+  // indefinitely. Only the transport's validation flag opts a peer in.
+  const protectedPeers=new WeakMap();
+  function protectStats(pc){
+    if(!protectedPeers.has(pc))protectedPeers.set(pc,{pending:0,timeouts:0,skips:0});
+  }
+  function readStats(pc,state,request){
+    // Browser promises cannot be cancelled. Permit a replacement for a
+    // stuck request, but bound the number of unresolved promises per peer.
+    if(state.pending>=2){
+      state.skips++;
+      return null;
+    }
+    state.pending++;
+    return new Promise(resolve=>{
+      const started=performance.now();
+      let settled=false;
+      function finish(value,expired){
+        if(settled)return;
+        settled=true;
+        clearTimeout(timer);
+        if(expired)state.timeouts++;
+        resolve(expired?null:value);
+      }
+      const timer=setTimeout(()=>finish(null,true),1500);
+      request.cancel=()=>finish(null,false);
+      function complete(value){
+        state.pending--;
+        finish(value,performance.now()-started>=1500);
+      }
+      try{Promise.resolve(pc.getStats()).then(complete,()=>complete(null));}
+      catch{complete(null);}
+    });
+  }
   function watch(demo,video,label,onStall){
-    let last=null,active=null,busy=false,shown,cb,frames,epoch=0;
+    let last=null,active=null,busy=null,shown,cb,frames,epoch=0;
     let recovery=recoveryPlan();
     function bind(pc){
+      if(busy && (busy.cancel||protectedPeers.has(pc))){
+        busy.cancel?.();
+        busy=null;
+      }
       if(cb!=null)video.cancelVideoFrameCallback?.(cb);
       const current=++epoch;
       last=null;active=pc;shown=undefined;
@@ -82,12 +120,26 @@
       }
       if(pc!==active)bind(pc);
       if(busy)return;
-      busy=true;
+      const request=busy={};
+      const guard=protectedPeers.get(pc);
       const current=epoch;
       try{
-        const snap=snapshot(await pc.getStats(),shown);
+        const data=guard?await readStats(pc,guard,request):await pc.getStats();
         if(current!==epoch||demo.pc!==pc||pc!==active||document.hidden||pc.connectionState!=='connected')return;
+        if(!data){
+          // Discard the incomplete window, including frame-gap samples.
+          // Missing telemetry is not a decode stall. After two stuck reads,
+          // keep the independent standby route check alive without a new read.
+          frames.read();last=null;recovery.reset();
+          if(guard && guard.pending>=2)demo.checkRoute?.();
+          return;
+        }
+        const snap=snapshot(data,shown);
         const row=measure(last,snap);
+        if(guard && row){
+          row.stats_timeouts=guard.timeouts;
+          row.stats_skips=guard.skips;
+        }
         const timing=frames.read();
         if(row)Object.assign(row,timing);
         last=snap;
@@ -118,7 +170,11 @@
             if(demo.pc===pc&&pc===active)document.querySelector('#sound-prompt')?.classList.remove('hidden');
           });
         }else if(row.reconnect_idle)onStall?.();
-      }catch{last=null;recovery.reset();}finally{busy=false;}
+      }catch{
+        if(current===epoch && demo.pc===pc){last=null;recovery.reset();}
+      }finally{
+        if(busy===request)busy=null;
+      }
     },1000);
     return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',suspend);bind(null);};
   }
@@ -148,6 +204,6 @@
       if(bad>=2)restore();
     }};
   }
-  if(typeof module==='object'&&module.exports)module.exports={measure,snapshot,trialBuffer,recoveryPlan,idle,watch};
-  else root.AvatarPerformance={watch,trialBuffer,measure,snapshot};
+  if(typeof module==='object'&&module.exports)module.exports={measure,snapshot,trialBuffer,recoveryPlan,idle,watch,protectStats};
+  else root.AvatarPerformance={watch,trialBuffer,measure,snapshot,protectStats};
 })(globalThis);

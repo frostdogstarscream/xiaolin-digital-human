@@ -2092,6 +2092,8 @@ class Gateway:
                 config['mainTrial'] = 6800
             if self.transport.relay_recovery:
                 config['relayRecovery'] = True
+                if self.transport.stats_timeout:
+                    config['statsTimeout'] = True
             if self.transport.tcp_buffer:
                 config['tcpBuffer'] = self.transport.tcp_buffer
             # Only the isolated test service has verified TURN over UDP at

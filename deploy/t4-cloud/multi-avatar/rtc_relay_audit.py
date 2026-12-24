@@ -7,6 +7,10 @@ from pathlib import Path
 from rtc_voice_experiment import audit
 from rtc_trial_patch import B416
 
+STATS_CASES = {
+    'stuck': ('b4upgrade', 'relay_tcp', 'tcp'),
+    'guarded': ('b4stats', 'relay', 'udp'),
+}
 DEADLINE_CASES = {
     'blocked': ('b4upgrade', 'relay_tcp', 'tcp'),
     'bounded': ('b4upgrade', 'relay', 'udp'),
@@ -32,6 +36,10 @@ def ordered(*values):
 
 def inspect_trace(events, case):
     """Accept only the registered path. Unknown details are never exported."""
+    stats_fault = case in STATS_CASES
+    unguarded = case == 'stuck'
+    if stats_fault:
+        case = 'stay' if unguarded else 'recover'
     fault = case in DEADLINE_CASES
     blocked = case == 'blocked'
     if fault:
@@ -112,6 +120,24 @@ def inspect_trace(events, case):
     probes = [e for e in events if e['probe']]
     fields['direct_probes'] = sum(e['tier'] == 1 for e in probes)
     fields['relay_probes'] = sum(e['tier'] == 2 for e in probes)
+    if stats_fault:
+        held, next_read, alive = (tcp.get(k) for k in ('statsHeldMs','statsNextMs','afterHeldMs'))
+        later = tcp.get('statsLater', 0)
+        if (tcp.get('heldIdle') is not True or not ordered(first, held, alive, closed)
+                or not 6000 <= held-first <= 12000 or not 10000 <= alive-held <= 14000):
+            issues.append('stats_injection')
+        else:
+            fields['stats_held_ms'] = held-first
+            fields['video_after_ms'] = alive-held
+        if unguarded:
+            if probes or next_read is not None or later != 0 or 'statsNextMs' in tcp:
+                issues.append('unblocked_control')
+            return finish()
+        if (type(later) is not int or not 10 <= later <= 100 or
+                not ordered(held, next_read, alive, closed) or not 1500 <= next_read-held <= 4000):
+            issues.append('stats_not_resumed')
+        else:
+            fields.update(next_read_ms=next_read-held, stats_later=later)
     if blocked:
         # The pre-fix controller cannot start a second check once the
         # description promise sticks. Record its age without inventing an end.
@@ -166,9 +192,11 @@ def inspect_trace(events, case):
     return finish()
 
 
-def verify(source, slots, *, deadline=False):
+def verify(source, slots, *, deadline=False, stats=False):
     """Pin the injected harness independently of the existing voice scripts."""
-    cases = DEADLINE_CASES if deadline else CASES
+    if deadline and stats:
+        raise ValueError('Multiple fault injections')
+    cases = STATS_CASES if stats else DEADLINE_CASES if deadline else CASES
     if any(p.get('case') not in cases for p in slots):
         raise ValueError('Unknown route trial')
     if deadline:
@@ -184,6 +212,10 @@ def verify(source, slots, *, deadline=False):
     rows = []
     for w, p, run in zip(records, slots, tables['runs'], strict=True):
         case = p['case']
+        if stats and (w.get('injection')!='stats' or
+                      p['arm']!=('A' if case=='stuck' else 'B') or
+                      p.get('stats_timeout')!=str(int(case=='guarded'))):
+            raise ValueError('Missing common stats fault')
         if deadline and w.get('injection')!='deadline':
             raise ValueError('Missing common deadline injection')
         if ((w['variant'], w['mode']) != cases[case][:2] or w.get('case') != case or
@@ -195,6 +227,16 @@ def verify(source, slots, *, deadline=False):
         if not events and partial.is_file():
             events = json.loads(partial.read_bytes()).get('events')
         row = inspect_trace(events, case)
+        if stats:
+            timed=[r for r in tables['media'] if r['run']==run['run'] and 'stats_timeouts' in r]
+            if timed:
+                counts=[r['stats_timeouts'] for r in timed]
+                row.update(timeout_windows=sum(x==1 for x in counts),
+                           max_timeouts=max(counts), max_skipped=max(r.get('stats_skips',-1) for r in timed))
+            if ((case=='stuck' and timed) or
+                    (case=='guarded' and (row.get('timeout_windows',0)<10 or
+                                           row.get('max_timeouts')!=1 or row.get('max_skipped')!=0))):
+                row['issues']=(row['issues']+'|stats_counter').lstrip('|')
         if run['status'] != 'ok' or run.get('route_ok') != 1:
             row['issues'] = (row['issues']+'|incomplete_session').lstrip('|')
         run.update(recovery_case=case, recovery_issues=row['issues'], recovery_ms=row['recovery_ms'],
@@ -206,6 +248,6 @@ def verify(source, slots, *, deadline=False):
 
 def write_results(rows, root: Path):
     with (root/'transitions.csv').open('x',encoding='utf8',newline='') as stream:
-        w = csv.DictWriter(stream,fieldnames=list(rows[0]),lineterminator='\n')
+        w = csv.DictWriter(stream,fieldnames=list(dict.fromkeys(k for row in rows for k in row)),lineterminator='\n')
         w.writeheader()
         w.writerows(rows)
