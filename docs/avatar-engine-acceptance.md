@@ -22,6 +22,7 @@
 | [B4.8 成对缓冲](avatar-engine-rtc-b48.md) | 39 场中 37 场完整，严格受控 2 组冻结 1537 → 1942 ms，另有低速起步 | `4fb25bc23e0e` 不启用 240 ms 升档 |
 | [B4.13 同帧码率与画质](avatar-engine-rtc-b413.md) | 六组完成，一组编码异常，均未满足组合门槛 | 沿用原编码参数 |
 | [B4.15 H.264 Main](avatar-engine-rtc-b415.md) | p4 6800 正反向同帧筛选通过，均节省约 14.5% 字节，p7 耗时超限 | 离线候选，保留 Baseline 默认值 |
+| [B4.19 首问与长尾](avatar-engine-voice-b419.md) | 回看 974 问，普通六问一 / 四同题差值中位 +239 ms，24 次弱网长尾有 20 次在第一问 | 只读诊断，保留超时和失败 |
 
 [帧率和回调计数口径](avatar-engine-rtc-cadence.md)与[直连时段假设](avatar-engine-rtc-clock-protocol.md)用于复核。各行均为研究和开发验证，任何单组改善都不能替代完整回归、真人验收及用户明确发布确认。
 
