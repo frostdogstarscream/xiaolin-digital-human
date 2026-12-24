@@ -211,6 +211,12 @@ class SessionLifetime:
         if s.pc:
             pacer = getattr(s.pc, "video_pacer", None)
             if pacer:
+                if callable(finish := getattr(getattr(s,"performance",None),"finish_transport",None)):
+                    try:
+                        finish(pacer)
+                    except Exception:
+                        # Telemetry is best effort. Always detach and drain.
+                        pass
                 pacer.detach(s.pc)
             # aiortc 1.14 keeps retransmit payloads after stop. Only discard
             # this peer's copies after close has returned, never on reconnect.

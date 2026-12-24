@@ -21,6 +21,7 @@ class TransportPolicy:
     trial: str = ''
     trace_sends: bool = False
     yield_repeats: bool = False
+    slice_tcp: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -37,6 +38,7 @@ class TransportPolicy:
                    playout_ms=(90 if trial=='buffer' else 60) if studio else None,
                    smooth=smooth, trial=trial,
                    trace_sends=trial=='b3' and env.get('AVATAR_RTC_TX_TRACE')=='1',
+                   slice_tcp=trial=='b3' and env.get('AVATAR_RTC_SLICE')=='1',
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -50,6 +52,7 @@ class TransportPolicy:
     def summary(self):
         return dict(pacing=self.pacing, playout_ms=self.playout_ms,
                     smooth=self.smooth, trial=self.trial,
+                    **({'slice_tcp': True} if self.slice_tcp else {}),
                     **({'yield_repeats': True} if self.yield_repeats else {}),
                     **({'trace_sends': True} if self.trace_sends else {}))
 
@@ -101,6 +104,7 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     if policy.pacing or policy.probe or getattr(player,'trace_sender',False):
         VideoPacer.install(pc, video.sender, enabled=policy.pacing, smooth=policy.smooth,
                            coalesce=policy.trial in ('stable','b3'), fine=policy.trial=='b3',
+                           slice_tcp=policy.slice_tcp,
                            trace_sends=policy.trace_sends, yield_repeats=policy.yield_repeats)
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
@@ -122,11 +126,14 @@ class SendCounters:
     def __init__(self):
         self.expected = None
         self.pending = 0
+        self.sent = 0
+        self.last = None
         self.reset()
 
     def reset(self):
         self.attempts = self.completed = self.errors = self.cancelled = 0
         self.gaps = self.late = self.peak = 0
+        self.size = self.interval = 0
 
     def begin(self, sequence):
         self.attempts += 1
@@ -144,6 +151,9 @@ class SendCounters:
         for key in ('attempts', 'completed', 'errors', 'cancelled', 'pending', 'gaps', 'late'):
             row[prefix + key] = getattr(self, key)
         row[prefix + 'peak_ms'] = round(self.peak * 1000, 2)
+        row[prefix + 'bytes'] = self.size
+        row[prefix + 'total'] = self.sent
+        row[prefix + 'interval_ms'] = round(self.interval * 1000, 2)
         # Keep the next sequence and in-flight sends across window boundaries.
         self.reset()
 
@@ -160,6 +170,8 @@ class VideoPacer:
         self._hooks = []
         self.tx = None
         self.yield_repeats = False
+        self.slice_tcp = self.slicing = False
+        self.tcp_until = 0.
         self.repeat_delay = self.feedback_until = 0.
         self.packet_count = 0
         self.last_seq = None
@@ -185,7 +197,7 @@ class VideoPacer:
 
     @classmethod
     def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False,
-                yield_repeats=False):
+                yield_repeats=False, slice_tcp=False):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -193,6 +205,7 @@ class VideoPacer:
             return
         pacer = cls(transport._send_rtp, sender._ssrc, enabled=enabled, smooth=smooth)
         pacer.fine = fine
+        pacer.slice_tcp = slice_tcp and pacer.smooth and fine
         pacer.yield_repeats = yield_repeats and coalesce
         if trace_sends:
             streams = {'video': sender._ssrc, 'rtx': getattr(sender, '_rtx_ssrc', None)}
@@ -269,6 +282,8 @@ class VideoPacer:
         pc.video_pacer = pacer
 
     def observe_path(self, row):
+        if self.slice_tcp:
+            self.tcp_until = self.clock() + 1.8 if row.get('route_id') == 3 else 0.
         if not self.yield_repeats:
             return
         self.feedback_until = self.repeat_delay = 0.
@@ -278,6 +293,7 @@ class VideoPacer:
             self.repeat_delay = min(rtt, 800) / 1000
 
     def reset_stats(self):
+        self.sliced = 0
         self.yielded = 0
         self.peak = self.waits = self.frames = self.duplicates = 0
         self.pressure_skips = 0
@@ -296,6 +312,8 @@ class VideoPacer:
             row['nack_rtt_skips'] = self.yielded
             row['nack_rtt_guard_ms'] = (round(self.repeat_delay * 1000)
                                         if self.clock() < self.feedback_until else 0)
+        if self.slice_tcp:
+            row['tcp_sliced_frames'] = self.sliced
         if self.tx:
             for name, counters in self.tx.values():
                 counters.snapshot(row, name)
@@ -315,6 +333,13 @@ class VideoPacer:
                 if self.smooth:
                     late = max(0., self.start-self.last_frame-.020) if self.last_frame is not None else 0.
                     self.span = max(0., (.011 if self.fine and self.packet_count>=24 else .008)-late)
+                    # Pin the schedule at the start of this access unit. No
+                    # carry-over credit, and no change on unknown/UDP paths.
+                    self.slicing = (self.slice_tcp and self.start < self.tcp_until
+                                    and self.packet_count >= 10 and late < .014)
+                    if self.slicing:
+                        self.span = max(0., min(.014, self.packet_count*.00072)-late)
+                        self.sliced += 1
                 self.last_frame = self.start
                 self.frames += 1
                 self.index = self.burst = 0
@@ -325,8 +350,11 @@ class VideoPacer:
             groups = min(9, (self.count+4)//5) if self.enabled else 0
             if self.smooth:
                 groups = min(groups, 8 if self.fine else 5) if self.count >= 10 else 0
+                if self.slicing:
+                    groups = min(12, (self.count+2)//3)
             slot = self.index*groups//max(1,self.count)
-            target = min(self.span if self.smooth else .015, self.count*.00048)*slot/max(1,groups-1)
+            span = self.span if self.slicing else min(self.span if self.smooth else .015, self.count*.00048)
+            target = span*slot/max(1,groups-1)
             delay = target - (self.clock()-self.start)
             if delay > .0005 and self.index < self.count:
                 before = self.clock()
@@ -358,6 +386,11 @@ class VideoPacer:
             raise
         else:
             counters.completed += 1
+            counters.size += len(packet)
+            counters.sent += 1
+            if counters.last is not None:
+                counters.interval = max(counters.interval, start - counters.last)
+            counters.last = start
             return result
         finally:
             counters.pending -= 1

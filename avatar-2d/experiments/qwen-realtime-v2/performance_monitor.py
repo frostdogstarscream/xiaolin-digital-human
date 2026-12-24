@@ -99,6 +99,17 @@ class PerformanceMonitor:
             self.probe.close()
             self.probe = None
 
+    def finish_transport(self, pacer):
+        """Private validation counters left when the browser has stopped feedback."""
+        if not isinstance(pacer,VideoPacer) or not pacer.tx:
+            return
+        tail=pacer.snapshot()
+        if self.last is not None:
+            tail['feedback_gap_ms']=round((time.monotonic()-self.last)*1000)
+        enqueue(self.directory/'validation-timing'/'media.jsonl',
+                dict(tail,time_ms=round(time.time()*1000),validation=True,tx_final=1,
+                     release_id=_id(os.getenv('MULTI_AVATAR_RELEASE_ID'))))
+
     def observe(self, data, turn=None, validation=False, *, pc=None):
         now = time.monotonic()
         if not isinstance(data,dict) or (self.last is not None and now-self.last<.5):
@@ -113,6 +124,8 @@ class PerformanceMonitor:
                          'presentation_stalled' if safe.get('presented_fps')==0 else 'receiving')
         if isinstance(getattr(pc,'video_pacer',None),VideoPacer):
             safe.update(pc.video_pacer.snapshot())
+            if pc.video_pacer.tx and self.last is not None:
+                safe['feedback_gap_ms']=round((now-self.last)*1000)
             pc.video_pacer.observe_path(safe)
         if self.probe:
             safe.update(self.probe.snapshot())

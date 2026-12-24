@@ -11,6 +11,86 @@ from peizong_search import instructions
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    def test_slicing_requires_opt_in_b3_and_validation_environment(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            env={'AVATAR_RTC_TRIAL':'b3','AVATAR_RTC_SLICE':'1'}
+            def resolve(studio=True):
+                return TransportPolicy.resolve(bundle_host=None,studio=studio,env=env,root=root).summary()
+            self.assertNotIn('slice_tcp',resolve())
+            (root/'.validating').touch()
+            self.assertTrue(resolve()['slice_tcp'])
+            self.assertNotIn('slice_tcp',resolve(False))
+            env['AVATAR_RTC_TRIAL']='stable'
+            self.assertNotIn('slice_tcp',resolve())
+            env['AVATAR_RTC_TRIAL']='b3'
+            (root/'activated.json').touch()
+            self.assertNotIn('slice_tcp',resolve())
+
+    async def test_tcp_only_smaller_bursts_do_not_delay_audio_or_repair(self):
+        now=[.01]
+        sent=[]
+        async def send(pkt):
+            sent.append(pkt)
+        async def sleep(delay):
+            now[0]+=delay
+        p=VideoPacer(send,11,lambda: now[0],sleep,smooth=True)
+        p.fine=p.slice_tcp=True
+        p.packet_count=36
+        async def frame(index,route,delta=.02):
+            now[0]=index*.02+delta
+            if route is not None:
+                p.observe_path({'route_id':route})
+            start=now[0]
+            for i in range(36):
+                pkt=bytearray(self.rtp(11,index*36+i))
+                pkt[4:8]=index.to_bytes(4,'big')
+                await p(bytes(pkt))
+                if i==12:
+                    before=now[0]
+                    await p(self.rtp(22,index))
+                    await p(self.rtp(33,index))
+                    self.assertEqual(now[0],before)
+            self.assertLessEqual(now[0]-start,.01401)
+            return p.snapshot()
+        direct=await frame(1,1)
+        relay=await frame(2,2)
+        tcp=await frame(3,3)
+        self.assertEqual(direct['tcp_sliced_frames']+relay['tcp_sliced_frames'],0)
+        self.assertEqual(tcp['tcp_sliced_frames'],1)
+        self.assertLess(tcp['max_burst_bytes'],relay['max_burst_bytes'])
+        self.assertEqual((await frame(4,None))['tcp_sliced_frames'],1)
+        self.assertEqual((await frame(5,1))['tcp_sliced_frames'],0)
+        await frame(6,3)
+        self.assertEqual((await frame(100,None))['tcp_sliced_frames'],0)
+        self.assertEqual((await frame(101,None))['tcp_sliced_frames'],0)
+        self.assertEqual(len(sent),8*38)
+
+    async def test_sender_close_records_trace_only_and_includes_unsampled_tail(self):
+        from performance_monitor import PerformanceMonitor
+        async def send(pkt):
+            return len(pkt)
+        pc,transport=self.install_trace(send)
+        monitor=PerformanceMonitor(Path('.'))
+        with patch('performance_monitor.enqueue') as log:
+            other,_=self.install_trace(send,False)
+            monitor.finish_transport(other.video_pacer)
+            log.assert_not_called()
+            await transport._send_rtp(self.rtp(11,65535))
+            first=pc.video_pacer.snapshot()
+            self.assertEqual(first['tx_video_total'],1)
+            monitor.last=pc.video_pacer.clock()
+            await transport._send_rtp(self.rtp(11,0))
+            monitor.finish_transport(pc.video_pacer)
+            target,tail=log.call_args.args
+            self.assertEqual(target.parent.name,'validation-timing')
+            self.assertEqual(tail['tx_video_bytes'],12)
+            self.assertEqual(tail['tx_video_total'],2)
+            self.assertEqual(tail['tx_video_completed'],1)
+            self.assertEqual(tail['tx_final'],1)
+            self.assertGreaterEqual(tail['feedback_gap_ms'],0)
+            self.assertNotIn('ssrc',tail)
+
     async def test_direct_budget_is_peer_local_and_restored_on_failure(self):
         from rtc_transport import direct_gather_budget
         class Connection:
