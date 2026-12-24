@@ -14,6 +14,7 @@ from pathlib import Path
 
 from rtc_trial_link import LINK_MODES
 from rtc_trial_trace import frame_rows, incidents, media_delta, network_summary
+from rtc_trial_voice import export_voice
 
 
 def wake_verdict(sample, tail):
@@ -35,11 +36,22 @@ def matches_plan(attempt, slot):
         return False
     trace = attempt['variant'] in ('b4trace', 'b4both', 'b4diag')
     guard = attempt['variant'] in ('b4yield', 'b4both')
-    slice_tcp = attempt['variant'] in ('b4diag','b4slice','b4fused','b4small')
+    slice_tcp = attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause')
     tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed'}.get(attempt['variant'],'')
     observed = attempt.get('result',{}).get('transport',{}) or {}
     if slot.get('config') and slot['config']!=attempt['variant']:
         return False
+    flags = {'slice_tcp':slice_tcp, 'small_tcp':attempt['variant']=='b4small',
+             'pause_guard':attempt['variant']=='b4pause'}
+    if any(slot.get(k) not in (None, '', 'na', str(int(v))) for k,v in flags.items()):
+        return False
+    stats = attempt.get('stats') or {}
+    if 'pause_switch' in stats or flags['pause_guard']:
+        if stats.get('pause_switch') is not flags['pause_guard']:
+            return False
+        if flags['pause_guard'] and (stats.get('kiosk') is not True or stats.get('vad')!=600
+                                     or stats.get('barge',False) not in (None,False)):
+            return False
     if attempt.get('result') and (
             slice_tcp!=bool(observed.get('slice_tcp')) or tcp_buffer!=observed.get('tcp_buffer','') or
             (attempt['variant']=='b4small')!=bool(observed.get('small_tcp')) or
@@ -235,6 +247,7 @@ def collect(source, slots, interface):
             row['status']='timing_review'
         tcp, relay, link = link_samples(attempt)
         tables['runs'].append(dict(run=run,frames=len(frames),**row,**link))
+        export_voice(tables, run, attempt)
         for n,w in enumerate(media,1):
             clean={k:v for k,v in w.items() if type(v) in (int,float)
                    and k not in ('window','turn_id','release_id','ssrc','user_id','session_id')}
