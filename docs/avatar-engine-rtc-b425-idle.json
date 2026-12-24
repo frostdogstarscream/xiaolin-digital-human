@@ -1,0 +1,65 @@
+{
+  "baseline": "be931da50635",
+  "engine_sha256_prefix": "c644bae825c2",
+  "seed": 42,
+  "segments": [
+    [
+      0,
+      10
+    ],
+    [
+      10,
+      20
+    ],
+    [
+      20,
+      30
+    ]
+  ],
+  "wave_length": 5,
+  "wave_interval": 1107,
+  "wave_first": 40,
+  "entries": [
+    9,
+    19,
+    29
+  ],
+  "bridges": [
+    31,
+    33,
+    34,
+    36
+  ],
+  "return_idle": 8,
+  "common_scheduler": true,
+  "results": [
+    {
+      "bridges": false,
+      "frames": 3600000,
+      "seconds": 7.293,
+      "idle": 3583740,
+      "actions": 16260,
+      "transition_frames": 0,
+      "switches": 360975,
+      "old_len": 360975,
+      "new_len": 64,
+      "old_bytes": 2926776,
+      "new_bytes": 664,
+      "digest": "36f62cb22897f41f1c294e0c4131f6aed9d9990d1baa2cc57dbc71f30a3f6589"
+    },
+    {
+      "bridges": true,
+      "frames": 3600000,
+      "seconds": 11.294,
+      "idle": 3455156,
+      "actions": 16260,
+      "transition_frames": 128584,
+      "switches": 344866,
+      "old_len": 344866,
+      "new_len": 64,
+      "old_bytes": 2926776,
+      "new_bytes": 664,
+      "digest": "4d3d3a53773b0eb9acfb692c88ac2ed346005c382b672e67c53d8738f254257f"
+    }
+  ]
+}

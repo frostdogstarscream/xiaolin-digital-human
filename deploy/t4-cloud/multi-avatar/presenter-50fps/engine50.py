@@ -388,6 +388,9 @@ class Presenter(previous.Presenter):
         self.model = bundle.model
         self._lip_filter = LipStability.for_bundle(bundle, self.batch_size, self.opt.r)
         self.idle_scheduler = IdleScheduler(bundle.idle_plan["segments"], self._distance)
+        # The offline review tools still request the complete sequence. Keep
+        # lifetime counts scoped to this scheduler, including on bundle swaps.
+        self._discarded_idle = 0 if getattr(self.opt, "bounded_idle_history", False) is True else None
         self.transitions = None
         if bundle.transition_plan:
             from motion_transitions import MotionTransitions
@@ -613,11 +616,24 @@ class Presenter(previous.Presenter):
                 base.clear_queue(player.audio._queue)
                 base.clear_queue(player.video._queue)
 
+    def _account_idle(self):
+        # Both render paths use the D scheduler. Its selection reads current
+        # pose, never this diagnostic list. Preserve the ordering of the tail.
+        history = self.idle_scheduler.history
+        drop = len(history) - 64
+        if drop > 0:
+            del history[:drop]
+            self._discarded_idle += drop
+        self.stats["idle_segment_switches"] = self._discarded_idle + len(history)
+
     def _advance(self, packets):
         if self.transitions:
             from motion_transitions import advance
             with self.lock:
-                return advance(self, packets)
+                pose = advance(self, packets)
+                if self._discarded_idle is not None:
+                    self._account_idle()
+                return pose
         for packet in packets:
             info = packet.userdata
             if info.get("status") == "start" and info.get("action") in self.assets.clips and info["action"] != "idle":
@@ -642,7 +658,10 @@ class Presenter(previous.Presenter):
             self.pose = ("idle", index)
             self.stats["idle_frames"] += 1
             self.stats["idle_loops"] = self.idle_scheduler.completed
-            self.stats["idle_segment_switches"] = len(self.idle_scheduler.history)
+            if self._discarded_idle is not None:
+                self._account_idle()
+            else:
+                self.stats["idle_segment_switches"] = len(self.idle_scheduler.history)
         return self.pose
 
     render = render
