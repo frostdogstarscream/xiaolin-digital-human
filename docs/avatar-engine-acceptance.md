@@ -2,7 +2,7 @@
 
 [阶段与模块计划](avatar-engine-roadmap.md) · [本次基线与评审](avatar-engine-baseline.md)
 
-[B4 弱网语音与音画同步计划](avatar-engine-rtc-b4-plan.md) · 发送统计已完成本地验证，待 4090 对照。
+[B4 弱网语音与音画同步计划](avatar-engine-rtc-b4-plan.md) · [4090 首轮专项 15 场](avatar-engine-rtc-b4.md)未通过，保留实验开关。
 
 ## 本次决定
 

@@ -1,0 +1,7 @@
+calibrated,profile,chunk,count,pauses,elapsed_ms,mbps,mean_extra_ms,peak_extra_ms
+False,rate_only,4096,200,0,3078,2.129,9.82,25.54
+True,rate_only,4096,200,0,1106,5.927,7.72,15.4
+False,rate_only,16384,300,0,9234,4.258,8.75,10.15
+True,rate_only,16384,300,0,6566,5.989,7.95,16.44
+False,weak,16384,300,1,9531,4.126,8.74,10.15
+True,weak,16384,300,1,6871,5.723,7.95,16.05
