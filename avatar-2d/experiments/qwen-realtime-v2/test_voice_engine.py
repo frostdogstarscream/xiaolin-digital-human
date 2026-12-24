@@ -67,7 +67,9 @@ class PacketTests(TestCase):
         other = capture_policy({"avatar_id": "unrelated"}, True, ("unrelated",), False, {})
         self.assertEqual((policy.guarded_commands, policy.packet_ms), (True, 20))
         self.assertEqual(other, VoicePolicy())
-        self.assertTrue(policy.streaming_pause_guard)
+        self.assertFalse(policy.streaming_pause_guard)
+        self.assertTrue(capture_policy({"avatar_id":"peizong"}, True, (), False,
+                                       {"PEIZONG_STREAMING_PAUSE_GUARD":"1"}).streaming_pause_guard)
         self.assertFalse(capture_policy({"avatar_id":"peizong"}, True, (), False,
                                         {"PEIZONG_STREAMING_PAUSE_GUARD":"0"}).streaming_pause_guard)
         self.assertFalse(command_policy(True, "unrelated", {}).use_catalog)

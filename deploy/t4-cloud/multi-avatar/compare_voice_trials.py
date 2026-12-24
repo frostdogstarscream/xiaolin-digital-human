@@ -81,9 +81,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("turns", type=Path)
     parser.add_argument("--model", help="Compare only the named provider")
+    parser.add_argument("--candidate", help="Compare blocks containing only this candidate build")
     parser.add_argument("--include-short", action="store_true",
                         help="Keep timed windows with short transcripts for exploratory analysis")
     args = parser.parse_args()
     with args.turns.open(encoding="utf-8-sig",newline="") as data:
-        rows = (r for r in csv.DictReader(data) if not args.model or args.model == r["model"])
+        rows = [r for r in csv.DictReader(data) if not args.model or args.model == r["model"]]
+        if args.candidate:
+            selected = {r["block"] for r in rows if r["block"] and r["arm"] == "B"
+                        and r["build"] == args.candidate}
+            rows = [r for r in rows if r["block"] in selected]
         print(json.dumps(compare(rows, include_short=args.include_short), indent=2))
