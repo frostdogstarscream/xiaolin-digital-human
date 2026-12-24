@@ -1,0 +1,27 @@
+{
+  "error": [
+    "TypeError"
+  ],
+  "lines": [
+    [
+      "<stdin>",
+      "329"
+    ],
+    [
+      "<stdin>",
+      "52"
+    ],
+    [
+      "<stdin>",
+      "175"
+    ],
+    [
+      "video_policy.py",
+      "246"
+    ],
+    [
+      "encoder50.py",
+      "44"
+    ]
+  ]
+}

@@ -1,0 +1,15 @@
+slot,profile,order,result,guard,count,sha256
+V01,unchanged,AB,measured,start_volume|all_volume,312,38488164ce509ff2463cc9baee0c447a26566f251867503df776e7130240a228
+V02,p7same,AB,measured,start_volume|start_peak|all_volume|all_peak|timing_or_rate_B,312,26612c5198f0831ccea4aa20dacdf65c1b4495cc49a8c44f75f4cf6c8994e155
+V03,p7mid,AB,measured,start_peak|start_image|start_face|start_mouth|all_image|all_face|all_mouth|timing_or_rate_B,312,a1653b00c97aaac5add42beb013fa865fe07b899676376fcc47a778e9e1d4425
+V04,p7weak,AB,measured,start_image|start_face|start_mouth|all_image|all_face|all_mouth|timing_or_rate_B,312,e1f5f0ba4b36c3fa3d4b6ffd1588b9be901326f56f5343ca8f9459212bc6151d
+V05,p6weak,AB,measured,start_image|start_face|start_mouth|all_image|all_face|all_mouth|timing_or_rate_B,312,349d1eafa0a0c888de4296201896ea800bdbd277508bcff29d9bb875be972c51
+V06,p7vbr,AB,measured,start_peak|start_image|start_face|start_mouth|all_peak|all_image|all_face|all_mouth|timing_or_rate_B,312,20ec2f964888896e5a6e56e616b14cd991f7f97203282761f8ad0a5931a9fd28
+V07,p7quality,AB,failure,TypeError,0,7505b96307ad2a046269b0437894ec7a4879c291ddecf1a32acd950a34c7c736
+V08,unchanged,BA,not_run,forward_not_eligible,,
+V09,p7same,BA,not_run,forward_not_eligible,,
+V10,p7mid,BA,not_run,forward_not_eligible,,
+V11,p7weak,BA,not_run,forward_not_eligible,,
+V12,p6weak,BA,not_run,forward_not_eligible,,
+V13,p7vbr,BA,not_run,forward_not_eligible,,
+V14,p7quality,BA,not_run,forward_not_eligible,,
