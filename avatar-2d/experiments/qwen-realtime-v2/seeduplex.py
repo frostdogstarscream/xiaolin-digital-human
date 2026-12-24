@@ -292,8 +292,10 @@ class SeedConnection:
             self.tool_results.append(dict(role='tool', call_id=item['call_id'],
                                      content=[dict(type='input_text', text=item['output'])]))
         elif kind == 'response.create' and self.tool_results:
-            await self._send('conversation.item.create', items=self.tool_results)
-            self.tool_results.clear()
+            # Detach before awaiting the socket. Cancellation or a new turn
+            # can populate the next batch while this one is being written.
+            pending, self.tool_results = self.tool_results, []
+            await self._send('conversation.item.create', items=pending)
         elif kind not in ('conversation.item.truncate', 'response.create'):
             raise ProviderError('Unsupported Seeduplex operation')
 

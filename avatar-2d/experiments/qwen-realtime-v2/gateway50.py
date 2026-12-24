@@ -4,8 +4,8 @@ from pathlib import Path
 import weakref
 import numpy as np
 from aiohttp import web,WSMsgType
-from provider import QwenConnection,ProviderError,MODEL,VOICE,voice_for,SEED_MODEL
-from seeduplex import SeedConnection, seed_available
+from provider import ProviderError,MODEL,VOICE,voice_for,SEED_MODEL
+from seeduplex import seed_available
 from reply_trace import ReplyTrace, stamp, drain, write_playback, timing_writer_status
 from role_profiles import fay_profile
 from capabilities import (
@@ -24,7 +24,7 @@ from session_lifecycle import SessionLifetime
 from voice_engine import VoiceInteraction, DEFAULT_VAD_MS, ECHO_TAIL_SECONDS
 from voice_input import initial_pcm, pcm_packets
 from voice_policy import capture_policy, command_policy
-from realtime_models import ModelBinding
+from realtime_models import ModelBinding, channel_for, warm_qwen
 import kiosk_policy as kiosk
 from kiosk_page import render_display
 from human_turn_helpers import (
@@ -130,8 +130,7 @@ class Session(LegacyBindings, VoiceInteraction):
         return direct_question(catalog,text,playing)
 
     async def send_voice_input(self,provider,pcm,*,history=False):
-        options={'history':True} if history else {}
-        await provider.send('input_audio_buffer.append',audio=base64.b64encode(pcm).decode(),**options)
+        await channel_for(provider).append(pcm,history=history)
 
     def can_track_followup(self):
         return bool(getattr(self.provider,'kiosk_replies',None))
@@ -188,7 +187,7 @@ class Session(LegacyBindings, VoiceInteraction):
         return self.media is not None and self.media.can_request_motion()
 
     def duplex_active(self):
-        return isinstance(getattr(self,'provider',None),SeedConnection) and self.provider.duplex
+        return bool(getattr(self,'provider',None) and channel_for(self.provider).duplex)
 
     def seed_playing_reference(self):
         job=self.jobs.get(self.response)
@@ -307,7 +306,7 @@ class Session(LegacyBindings, VoiceInteraction):
         if turn.get('trace') or not hasattr(self.gateway.settings,'directory'):return
         turn['trace']=ReplyTrace(self.gateway.settings.directory,turn,self.gateway.settings.value['model'],
             self.validation or getattr(self,"acceptance",False),stamp(event,at) if event is not None else at,at,event,getattr(self.provider,'request_id',None))
-        if self.provider.__class__ is QwenConnection and hasattr(self.provider,'opened_at'):
+        if self.provider and channel_for(self.provider).trace_qwen:
             turn['trace'].watch_qwen(self.provider)
     def end_trace(self,phase,turn=None):
         current=turn or self.turn or {}
@@ -345,8 +344,9 @@ class Session(LegacyBindings, VoiceInteraction):
             sig=self._instruction_signature(payload)
             if not force and sig==self._last_instruction_sig:
                 return
-            await provider.send('session.update',session=payload)
-            self._last_instruction_sig=sig
+            await channel_for(provider).update(payload)
+            if provider is self.provider and aid==self.current_avatar_id():
+                self._last_instruction_sig=sig
     async def emit(self,kind,**values):
         if self.closed or self.ws.closed:return
         try:
@@ -621,7 +621,7 @@ class Session(LegacyBindings, VoiceInteraction):
                     raise RuntimeError('实时模型连接失败：'+str(error)) from None
             except Exception as error:raise RuntimeError('实时模型连接失败：'+str(error)) from None
             if self.closed or revision!=self.gateway.settings.value['revision'] or self.is_fay_mode() or aid!=self.current_avatar_id():
-                await provider.close();raise RuntimeError('配置已变更，旧模型连接已关闭，请重新提问。')
+                await channel_for(provider).close();raise RuntimeError('配置已变更，旧模型连接已关闭，请重新提问。')
             self.inputs.clear()
             if guarded:
                 if self.endpoint:self.endpoint.reset()
@@ -715,37 +715,35 @@ class Session(LegacyBindings, VoiceInteraction):
             self.idle.set()
             await interrupt_fay(self.gateway.http)
         if provider and had_active:
-            if isinstance(provider,SeedConnection) and (provider.duplex or provider.kiosk_replies):
+            if channel_for(provider).owned_cancel:
                 owner=next((j['id'] for j in reversed(self.jobs.values()) if j['turn'] is previous),None)
                 if previous is self.turn and provider is self.provider:
                     self.idle.set()
-                    await provider.send('response.cancel',owner=owner)
+                    await channel_for(provider).cancel(owner=owner)
                 return
-            try:await provider.send('response.cancel')
+            try:await channel_for(provider).cancel()
             except Exception:pass
             try:await asyncio.wait_for(self.idle.wait(),1.5)
             except asyncio.TimeoutError:self.idle.set()
         if provider and self.provider is provider and item_id and played_ms>0:
-            try:await provider.send('conversation.item.truncate',item_id=item_id,content_index=0,audio_end_ms=self.upstream_position(item_id,played_ms))
+            try:await channel_for(provider).truncate(item_id,self.upstream_position(item_id,played_ms))
             except Exception:pass
         await self.close_cancelled_calls(previous,provider)
     async def close_cancelled_calls(self,turn,provider):
         if not turn or not provider or self.provider is not provider:return
-        if isinstance(provider,SeedConnection) and provider.duplex:return
+        if provider and channel_for(provider).duplex:return
         for job in list(self.jobs.values()):
             if job.get('turn') is not turn:continue
             for call in job.get('calls',[]):
                 if not call.get('answered'):
-                    call['answered']=True
-                    try:await provider.send('conversation.item.create',item=dict(type='function_call_output',call_id=call['call_id'],
-                        output=json.dumps(dict(coordinated=False,status='cancelled',message='旧轮次已取消，不要重试。外部操作若已开始可能已执行，不能据此声称成功。'))))
+                    try:await channel_for(provider).answer_once(call,cancelled=True)
                     except Exception:pass
     async def close_voice_cancelled_calls(self,turn,provider,item_id=None,played_ms=0):
-        if isinstance(provider,SeedConnection) and provider.duplex:return
+        if provider and channel_for(provider).duplex:return
         try:await asyncio.wait_for(self.idle.wait(),2.0)
         except asyncio.TimeoutError:self.idle.set()
         if provider and self.provider is provider and item_id and played_ms>0:
-            try:await provider.send('conversation.item.truncate',item_id=item_id,content_index=0,audio_end_ms=self.upstream_position(item_id,played_ms))
+            try:await channel_for(provider).truncate(item_id,self.upstream_position(item_id,played_ms))
             except Exception:pass
         await self.close_cancelled_calls(turn,provider)
     async def text(self,value,from_wake=False,source=None,wake_check_at=None):
@@ -768,10 +766,14 @@ class Session(LegacyBindings, VoiceInteraction):
             self.fay_task=self.background_task(self.gateway.fay_runner.run_turn(self,self.turn,value))
             return
         self.start_trace(self.turn,time.monotonic())
+        provider, turn = self.provider, self.turn
         await self.refresh_instruction()
-        await self.provider.send('conversation.item.create',item=dict(type='message',role='user',content=[dict(type='input_text',text=value)]))
+        if self.closed or self.provider is not provider or self.turn is not turn or turn.get('cancelled'):return
+        channel=channel_for(provider)
+        await channel.submit_text(value)
+        if self.closed or self.provider is not provider or self.turn is not turn or turn.get('cancelled'):return
         self.idle.clear()
-        await self.provider.send('response.create')
+        await channel.respond()
     async def _play_cached_welcome(self,turn,phrase=None):
         if turn.get('cancelled') or self.turn is not turn:return
         phrase=phrase or WELCOME
@@ -939,7 +941,7 @@ class Session(LegacyBindings, VoiceInteraction):
         if ((existing or trial) and not self.provider and not self._warm and not self.is_fay_mode()
                 and check_at>=self._next_warm):
             self._next_warm=check_at+10
-            link=QwenConnection(model=model)
+            link=warm_qwen(model)
             self._warm=(asyncio.current_task(),link,asyncio.create_task(link.open_link()))
 
     async def release_voice_link(self):
@@ -948,7 +950,7 @@ class Session(LegacyBindings, VoiceInteraction):
             self._warm=None
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)
-            await link.close()
+            await channel_for(link).close()
 
 
     def queue_welcome(self,check_at):
@@ -1011,18 +1013,17 @@ class Session(LegacyBindings, VoiceInteraction):
                 result=await call['task']
                 if turn.get('trace'):turn['trace'].mark('tool_result')
                 if not self.gateway.router.current(turn) or self.turn is not turn or self.provider is not provider:return
-                await provider.send('conversation.item.create',item=dict(type='function_call_output',call_id=call['call_id'],output=json.dumps(result,ensure_ascii=False)))
-                call['answered']=True
+                if not await channel_for(provider).answer_once(call,result):return
                 if call.get('direct'):
                     has_direct=True
                 else:
                     turn['coordinated']=result.get('coordinated') is True
             if not (turn.get('coordinated') or has_direct):return
-            if turn.get('_revoked') and (not self.gateway.router.current(turn) or self.turn is not turn or self.provider is not provider):return
+            if self.closed or not self.gateway.router.current(turn) or self.turn is not turn or self.provider is not provider:return
             turn['loops']+=1
             if turn['loops']>3:raise RuntimeError('本轮工具规划重复，已停止，未重复执行。')
             if turn.get('trace'):turn['trace'].mark('resume')
-            self.idle.clear();await provider.send('response.create',response=dict(modalities=['audio','text'],tool_choice='none'))
+            self.idle.clear();await channel_for(provider).respond(after_tools=True)
         except Exception as error:
             if self.turn is turn:
                 await self.report_error('coordinator','能力协调未完成：'+type(error).__name__,exc=error,turn_id=turn['id'])
@@ -1051,10 +1052,12 @@ class Session(LegacyBindings, VoiceInteraction):
             provider = self.provider
         if not provider or self.provider is not provider:
             return
+        channel=channel_for(provider)
         try:
             while True:
-                event=await provider.receive();kind=event.get('type');rid=event.get('response_id')
-                if self.provider is not provider:return
+                incoming=await channel.receive()
+                if self.closed or self.provider is not provider:return
+                event,kind,rid=incoming.payload,incoming.kind,incoming.response_id
                 if kind=='provider_warning':
                     err=event.get('error',{})
                     self.dlog.log_event('provider_warning',str(err.get('message',''))[:220],level='warn',
@@ -1111,7 +1114,7 @@ class Session(LegacyBindings, VoiceInteraction):
                 elif kind=='input_audio_buffer.speech_stopped':
                     turn=turn_manager.accept(self,event,'stop')
                     if turn is None:continue
-                    if self.commands.guarded and isinstance(provider,SeedConnection):
+                    if self.commands.guarded and channel_for(provider).native_input:
                         if await turn_manager.recover_tail(self,provider,turn,time.monotonic()):
                             return
                         if turn_manager.accept(self,event,'stop') is not turn:
@@ -1172,7 +1175,7 @@ class Session(LegacyBindings, VoiceInteraction):
                         continue
                     if time.monotonic()<self.cancel_guard_until and (not self.turn or self.turn.get('cancelled')):
                         self.blocked.add(cand_id)
-                        try:await provider.send('response.cancel')
+                        try:await channel_for(provider).cancel()
                         except Exception:pass
                         self.idle.set()
                         continue
@@ -1183,7 +1186,7 @@ class Session(LegacyBindings, VoiceInteraction):
                     if not self._live_qwen() and not self.duplex_active():
                         self.playback_active=True
                     if not self._live_qwen() and not self.duplex_active() and not self.gateway.settings.value.get('barge_in_enabled',False):
-                        try:await provider.send('input_audio_buffer.clear')
+                        try:await channel_for(provider).clear_input()
                         except Exception:pass
                     self.idle.clear();self.response=cand_id
                     if not self.turn:self.begin_turn(source='voice')
@@ -1214,8 +1217,7 @@ class Session(LegacyBindings, VoiceInteraction):
                                 session_id=self.id,turn_id=job['turn']['id'],mode='qwen_realtime',
                                 model=self.gateway.settings.value.get('model',''),raw_text=job.get('raw_text','')[:120])
                             self.idle.clear()
-                            await provider.send('response.create',response=dict(modalities=['audio','text'],tool_choice='none',
-                                instructions=self.current_instruction(avatar_id=job['turn'].get('avatar_id'))+'请直接用自然中文口语回答用户刚才的问题，严禁输出任何工具名或方括号标签。'))
+                            await channel_for(provider).respond(instructions=self.current_instruction(avatar_id=job['turn'].get('avatar_id'))+'请直接用自然中文口语回答用户刚才的问题，严禁输出任何工具名或方括号标签。')
                             continue
                         elif rstatus=='completed':
                             if not job['audio_bytes']:
@@ -1328,7 +1330,7 @@ class Session(LegacyBindings, VoiceInteraction):
             else:
                 await self.report_error('provider_stream',str(error)[:350],exc=error,error_code=err_code,raw_error=raw_err)
             try:
-                await provider.close()
+                await channel_for(provider).close()
             except Exception:
                 self.lifetime.counts["provider_close_errors"]+=1
             if self.provider is not provider:return
@@ -1794,7 +1796,7 @@ class Gateway:
             try:
                 await asyncio.wait_for(binding.connect(probe,preflight=True),15)
             finally:
-                await asyncio.wait_for(probe.close(),4)
+                await asyncio.wait_for(channel_for(probe).close(),4)
         except Exception as exc:
             logging.getLogger('qwen').warning('Model preflight failed for %s (%s)',model,type(exc).__name__)
             raise web.HTTPServiceUnavailable(text='模型或音色验证失败，原配置已保留') from None

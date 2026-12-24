@@ -118,7 +118,8 @@ class SessionLifetime:
             reader.cancel()
             await self._step("reader_close", lambda: reader, 1)
         if provider and hasattr(provider, "close"):
-            await self._step("provider_close", provider.close, 6)
+            from realtime_models import channel_for
+            await self._step("provider_close", channel_for(provider).close, 6)
 
     def _retire(self, reader, provider):
         task = asyncio.create_task(self._finish_provider(reader, provider))

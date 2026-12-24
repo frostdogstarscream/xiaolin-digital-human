@@ -242,7 +242,7 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         self.gateway.settings.value['model']=gw.MODEL
         self.s.acceptance=True
         link=SimpleNamespace(open_link=AsyncMock(),close=AsyncMock())
-        with patch.object(gw,'QwenConnection',return_value=link) as factory:
+        with patch('realtime_models.QwenConnection',return_value=link) as factory:
             self.s.prepare_voice_link('peizong',20)
             await asyncio.sleep(0)
             self.s.prepare_voice_link('peizong',21)
