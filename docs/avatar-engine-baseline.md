@@ -1,5 +1,7 @@
 # 迁移前基线与架构评审 · 2026-12-24
 
+**后续核验**　[首批改动、备份清单与 4090 测试](avatar-engine-role-checks.md)补充了下文初次核查时尚缺的资料。6444 随后被另一项工作切换至 `b633a5ed7ce8`，本页记录的是切换前的情况。
+
 ## 版本与可恢复范围
 
 - 引擎开发分支 `codex/avatar-engine-core` 基于 `0364adabed02`，先补入端口文档。保留 `codex/peizong-stability` 和 `codex/xiaolin-kiosk-m31`。增加本地基线分支 `codex/baseline-peizong-d-0364adabed02`、`codex/baseline-xiaolin-m31-4e440d7`。后者对应小霖 M3.1 候选源码，不代表所有历史部署。

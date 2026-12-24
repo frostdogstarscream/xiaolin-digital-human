@@ -4,61 +4,16 @@ from datetime import datetime,timedelta,timezone
 from pathlib import Path
 import aiohttp
 from human_turn_helpers import has_leaked_tool_tag,strip_control_tags
-from provider import voice_for, SEED_MODEL
+from role_profiles import AVATAR_PROFILES, MODELS, avatar_profile, voice_for, SEED_MODEL
 from wake_gate import WAKE_WORD,normalize_wake_word
 
 ROOT=Path(__file__).resolve().parents[2]
 STATE=Path(os.environ.get('QWEN_STATE_DIR',str(ROOT/'runtime/qwen-realtime-v2')))
 DEFAULT_ADMIN_USER=hashlib.sha256(b'local-admin').hexdigest()[:24]+':default'
-MODELS=('qwen-audio-3.1-realtime-flash','qwen-audio-3.1-realtime-plus',SEED_MODEL)
 DIALOGUE_MODES=('qwen_realtime','fay_agent')
 AVATARS=('peizong',) if os.environ.get('PEIZONG_PREVIEW')=='1' else ('xiaolin',) if os.environ.get('XIAOLIN_ONLY')=='1' else ('xiaolin','peizong')
 GESTURES=('idle','welcome-wave','goodbye-wave','acknowledge-nod','explain-open-palms','explain-emphasize')
 LIPSYNC_MODELS=('wav2lip','musetalk')
-
-AVATAR_PROFILES={
-    'xiaolin':{
-        'id':'xiaolin',
-        'name':'小霖',
-        'short_label':'小霖',
-        'role_badge':'小霖 · 全息语音交互',
-        'default_wake_word':'小霖小霖',
-        'wake_presets':['小霖小霖','你好小霖','嗨小霖'],
-        'gestures':['idle','welcome-wave','goodbye-wave','acknowledge-nod','explain-open-palms'],
-        'lipsync_model':'xiaolin-dit-v2-256gan',
-        'voice_label':'longanqian_v3.1 · 50fps DiT-v2',
-        'supports_fay_admin':True,
-        'knowledge_db':'capabilities.sqlite3',
-        'tts_fallback_voice':'Cherry',
-        'samples':[
-            '你好小霖，简单介绍一下你自己',
-            '你能帮参观来宾做些什么？',
-            '说说你的语音打断和连续对话能力',
-        ],
-    },
-    'peizong':{
-        'id':'peizong',
-        'name':'范晓晴',
-        'short_label':'范晓晴（范总）',
-        'role_badge':'范晓晴 · 劳模创新示例馆',
-        'default_wake_word':'你好范总，范总你好，范晓晴，范总',
-        'wake_presets':['你好范总，范总你好，范晓晴，范总','范晓晴','范总你好'],
-        'gestures':['idle','welcome-wave','goodbye-wave','acknowledge-nod','explain-open-palms','explain-emphasize'],
-        'lipsync_model':'peizong-v2-dit-256gan-v5',
-        'voice_label':'samplevoice 克隆音色 · 50fps DiT-v2 v5',
-        'supports_fay_admin':False,
-        'knowledge_db':'capabilities_peizong.sqlite3',
-        'tts_fallback_voice':'Bellona',
-        'samples':[
-            '介绍一下范晓晴劳模创新示例馆',
-            '示例馆有哪些创新管理制度？',
-            '示例馆近年取得了哪些主要获奖成果？',
-        ],
-    },
-}
-
-def avatar_profile(avatar_id='xiaolin'):
-    return AVATAR_PROFILES.get(avatar_id,AVATAR_PROFILES['xiaolin'])
 
 def public_avatar_catalog(model=MODELS[0]):
     out=[]
@@ -74,7 +29,7 @@ def public_avatar_catalog(model=MODELS[0]):
             'gestures':list(p['gestures']),
             'lipsync_model':p['lipsync_model'],
             'voice':voice_for(aid,model),
-            'voice_label':('豆包 Seeduplex 3.0 · 知性女声 2.0' if aid=='peizong' else '豆包 Seeduplex 3.0 · Vivi') if model==SEED_MODEL else p['voice_label'],
+            'voice_label':p['seed_label'] if model==SEED_MODEL else p['voice_label'],
             'supports_fay_admin':p['supports_fay_admin'],
             'samples':list(p['samples']),
         })
@@ -97,10 +52,22 @@ class Settings:
         if self.path.exists():
             raw=json.loads(self.path.read_text(encoding='utf-8'))
             self.value={**defaults,**raw}
-            if self.value.get('avatar_id') not in AVATARS:self.value['avatar_id']='xiaolin'
+            # Before multi-avatar support, the original Xiaolin settings
+            # carried no identity. Only migrate that known legacy schema.
+            legacy = {'revision','dialogue_mode','lipsync_backend','model',
+                      'coordinator_enabled','mcp_enabled','knowledge_enabled',
+                      'memory_enabled','gestures_enabled'}
+            if (set(raw) == legacy and 'xiaolin' in AVATARS
+                    and raw['model'] in MODELS[:2] and os.getenv('XIAOLIN_KIOSK') != '1'):
+                self.value['avatar_id'] = 'xiaolin'
+            elif raw.get('avatar_id') not in AVATARS:
+                raise ValueError('Missing or unsupported configured avatar')
+            voice_for(self.value['avatar_id'], self.value['model'])
             if self.value['avatar_id']=='peizong':self.value['lipsync_backend']='wav2lip'
             if not set(DEFAULT).issubset(raw.keys()):self._save()
         else:
+            if defaults['avatar_id'] not in AVATARS or os.getenv('XIAOLIN_KIOSK') == '1':
+                raise ValueError('Dedicated avatar settings required')
             self.value=defaults;self._save()
     def _save(self):
         temp=self.path.with_suffix('.tmp');temp.write_text(json.dumps(self.value,indent=2,ensure_ascii=False),encoding='utf-8');temp.replace(self.path)
@@ -112,7 +79,7 @@ class Settings:
         if set(data)!=FIELDS:raise ValueError('设置字段不完整或包含未知字段')
         if data['avatar_id'] not in AVATARS:raise ValueError('Unsupported avatar id')
         if data['avatar_id']=='peizong':data['lipsync_backend']='wav2lip'
-        if data['model'] not in MODELS:raise ValueError('Unsupported realtime model')
+        voice_for(data['avatar_id'], data['model'])
         if data['lipsync_backend'] not in LIPSYNC_MODELS:raise ValueError('不支持的唇动模型')
         if data['dialogue_mode'] not in DIALOGUE_MODES:raise ValueError('不支持的对话引擎模式')
         if any(type(data[name]) is not bool for name in BOOL_FIELDS):raise ValueError('开关必须为布尔值')
@@ -262,18 +229,16 @@ def coordinator_tool_for(avatar_id='xiaolin',available=None):
 COORDINATOR=coordinator_tool_for('xiaolin')
 
 def instruction(config,action_state=None,persona_prompt='',mcp_tools=None,has_greeted=False,env_context='',avatar_id=None,available=None):
-    aid=avatar_id or (config.get('avatar_id') if isinstance(config,dict) else None) or 'xiaolin'
+    aid=config['avatar_id'] if avatar_id is None else avatar_id
     prof=avatar_profile(aid)
-    default_desc='你是专业亲切、灵动博学的女性数字人顾问小霖。不输出JSON或控制标签。' if aid=='xiaolin' else '你是示例馆数字讲解员范晓晴。请用中文简洁回答，不输出 JSON 或命令。'
+    default_desc=prof['persona']
     base=(persona_prompt or '').strip() or default_desc
     base+=('使用自然口语表达，详略随问题深浅自由舒展：日常闲聊、幽默调侃、科技科普、生活百科或开放话题请像真人朋友一样自然畅聊，'
            '不必受固定字数束缚，也不要在无关话题结尾生硬拉回业务介绍；禁止念出Markdown符号或“1. 2. 3.”列表编号。')
     lookups={k:config['coordinator_enabled'] and config.get(k+'_enabled',False) and (available or {}).get(k,True)
              for k in ('knowledge','memory')}
-    if aid=='peizong' and lookups['knowledge']:
-        base+=('当来宾询问“范晓晴劳模创新示例馆”的概况、创建时间、团队成员、范晓晴个人职务与荣誉、场地配备、分层分级/小微创新/师徒结对等制度建设、四大研发方向、'
-               '劳模宣讲与高校产教融合、人才培养与技能比武、或2021至2025年历年获奖情况（含DeepSeek、华彩杯、绽放杯、数字政府等项目）时，'
-               '必须调用coordinate_turn并设置knowledge_query从专属知识库检索原文事实后再准确作答，不得编造年份、人数、奖项名次或合作单位；涉及突出获奖或重点成效时优先选用explain-emphasize或explain-open-palms手势。')
+    if lookups['knowledge']:
+        base+=prof['knowledge_rule']
     env_line=(env_context or ('当前日期：'+beijing_date_str()+'。')).strip()
     base+='【实时环境信息】'+env_line+'涉及今天日期、星期、节假日倒计时或上述已知本地天气时，直接自然回答，无需调用任何工具。'
     if has_greeted:
@@ -321,20 +286,21 @@ class Router:
         self._sf_embed_cooldown_until=0.0
         self._sf_rerank_cooldown_until=0.0
     def store_for(self,avatar_id=None):
-        aid=avatar_id or self.settings.value.get('avatar_id','xiaolin')
-        if self.knowledge_bridge and aid not in self.stores:raise ValueError('Unknown avatar')
-        if 'xiaolin' not in self.stores:return self.stores[aid]
-        return self.stores.get(aid,self.stores['xiaolin'])
+        aid = self.settings.value['avatar_id'] if avatar_id is None else avatar_id
+        if not isinstance(aid, str) or aid not in self.stores:
+            raise ValueError('Unknown avatar')
+        return self.stores[aid]
     @property
     def store(self):
-        return self.store_for(self.settings.value.get('avatar_id','xiaolin'))
+        return self.store_for()
     def _warn_log(self,stage,message,turn=None,error_code='',exc=None,**detail):
         if not self.dlog:return
         t=turn if isinstance(turn,dict) else {}
         self.dlog.log_event(stage,message,level='warn',error_code=error_code,turn_id=t.get('id',''),
             mode=self.settings.value.get('dialogue_mode',''),model=self.settings.value.get('model',''),exc=exc,**detail)
     def current(self,turn):
-        return (not turn.get('cancelled') and turn['revision']==self.settings.value['revision']
+        active = self.settings.value['avatar_id']
+        return (turn.get('avatar_id', active) == active and not turn.get('cancelled') and turn['revision']==self.settings.value['revision']
                 and (not turn.get('_revoked') or not turn['_revoked']()))
     def allowed(self,turn,name):return self.current(turn) and self.settings.enabled(name)
     async def post(self,url,body,key=None):
@@ -389,14 +355,20 @@ class Router:
     async def search(self,kind,query,user,turn,avatar_id=None):
         flag='knowledge' if kind=='knowledge' else 'memory'
         if not self.allowed(turn,flag):return dict(status='disabled',matches=[])
-        aid=avatar_id or (turn.get('avatar_id') if isinstance(turn,dict) else None) or self.settings.value.get('avatar_id','xiaolin')
+        aid = self.settings.value['avatar_id']
+        if avatar_id is not None and avatar_id != aid:
+            return dict(status='disabled',matches=[])
         if getattr(self,'m31',None):
             if kind!='knowledge' or aid!=getattr(self.m31,'avatar_id','xiaolin'):
                 return dict(status='disabled',matches=[])
-            return await self.m31.search(self,turn,query)
-        if self.knowledge_bridge:
-            return await self.knowledge_bridge.search(kind,query,turn,aid)
-        return await self._legacy_search(kind,query,user,turn,aid)
+            result = await self.m31.search(self,turn,query)
+        elif self.knowledge_bridge:
+            result = await self.knowledge_bridge.search(kind,query,turn,aid)
+        else:
+            result = await self._legacy_search(kind,query,user,turn,aid)
+        if aid != self.settings.value['avatar_id'] or not self.allowed(turn,flag):
+            return dict(status='disabled',matches=[])
+        return result
     async def _legacy_search(self,kind,query,user,turn,aid,visible=None):
         flag=kind
         st=self.store_for(aid)
@@ -459,7 +431,7 @@ class Router:
     async def attendance(self,turn):
         if getattr(self,'m31',None):return dict(ok=False,status='disabled',executed=False)
         if not self.allowed(turn,'mcp'):return dict(ok=False,status='disabled',executed=False)
-        aid=(turn.get('avatar_id') if isinstance(turn,dict) else None) or self.settings.value.get('avatar_id','xiaolin')
+        aid=turn.get('avatar_id',self.settings.value['avatar_id'])
         st=self.store_for(aid)
         previous=st.claim(turn['id'],'attendance_check_in')
         if previous is not None:return previous
@@ -494,7 +466,7 @@ class Router:
     async def call_mcp(self,turn,tool_name,params=None,mcp_catalog=None):
         if getattr(self,'m31',None):return dict(ok=False,status='disabled',executed=False)
         if not self.allowed(turn,'mcp'):return dict(ok=False,status='disabled',executed=False,tool=tool_name)
-        aid=(turn.get('avatar_id') if isinstance(turn,dict) else None) or self.settings.value.get('avatar_id','xiaolin')
+        aid=turn.get('avatar_id',self.settings.value['avatar_id'])
         st=self.store_for(aid)
         target_name=str(tool_name or '').strip()
         if not target_name:return dict(ok=False,status='invalid',executed=False,message='未指定工具名称')
@@ -521,7 +493,7 @@ class Router:
         if getattr(self,'m31',None):return dict(ok=False,status='disabled',summary='')
         if not self.current(turn) or not self.settings.value.get('coordinator_enabled',True):
             return dict(ok=False,status='disabled',summary='')
-        aid=(turn.get('avatar_id') if isinstance(turn,dict) else None) or self.settings.value.get('avatar_id','xiaolin')
+        aid=turn.get('avatar_id',self.settings.value['avatar_id'])
         st=self.store_for(aid)
         q=str(query or '').strip()[:300]
         if not q:
@@ -557,7 +529,7 @@ class Router:
         self._warn_log('web_search','联网检索失败：'+str(last_err or '')[:180],turn=turn,exc=last_err,query=q[:120])
         return dict(ok=False,status='unavailable',summary='',message='联网检索暂时不可用，请如实说明无法确认最新外部数据')
     async def coordinate(self,turn,args,plan_gesture,mcp_catalog=None):
-        aid=(turn.get('avatar_id') if isinstance(turn,dict) else None) or self.settings.value.get('avatar_id','xiaolin')
+        aid=turn.get('avatar_id',self.settings.value['avatar_id'])
         st=self.store_for(aid)
         allowed_keys={'attendance','knowledge_query','memory_query','web_query','gesture','mcp_tool','mcp_args_json'}
         required_keys={'attendance','knowledge_query','memory_query','gesture'}
@@ -613,7 +585,7 @@ class Router:
     async def _legacy_remember(self,turn,answer,ctx=None):
         cleaned=strip_control_tags(answer).strip()
         if not self.allowed(turn,'memory') or not turn.get('text') or not cleaned or has_leaked_tool_tag(answer):return
-        aid=(turn.get('avatar_id') if isinstance(turn,dict) else None) or self.settings.value.get('avatar_id','xiaolin')
+        aid=turn.get('avatar_id',self.settings.value['avatar_id'])
         st=self.store_for(aid)
         pname=avatar_profile(aid)['name']
         content='用户：'+turn['text']+f'\n{pname}：'+cleaned
@@ -635,7 +607,7 @@ class Router:
         if not self.settings.enabled('knowledge'):raise ValueError('请先启用知识库与协同总开关')
         if not isinstance(title,str) or not title.strip() or len(title)>100:raise ValueError('标题需为1–100字')
         if not isinstance(content,str) or not 1<=len(content.strip())<=12000:raise ValueError('正文需为1–12000字')
-        aid=avatar_id or self.settings.value.get('avatar_id','xiaolin')
+        aid=self.settings.value['avatar_id'] if avatar_id is None else avatar_id
         st=self.store_for(aid)
         revision=self.settings.value['revision']
         chunks=[content[start:start+700] for start in range(0,len(content),650)];items=[]

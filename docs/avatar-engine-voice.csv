@@ -1,0 +1,9 @@
+trial,variant,test_instance,result,ice_type,protocol,wlan_rx,ethernet_rx,decode_fps,lost,dropped,freezes,freeze_ms,year_first_ms,team_first_ms,listen_first_ms
+1,A,e9209e8676f7,passed,prflx,udp,82829609,1117020,49.8,0,0,1,204,2100,2181,2220
+2,B1,bdefc357fab5,startup_timeout,,,42649554,791468,,,,,,,,
+3,B1,bc4d475bb669,startup_timeout,,,7984717,359344,,,,,,,,
+4,B1,1f52aa6a33c9,startup_timeout,,,589990,353176,,,,,,,,
+5,A,3905488a2f73,passed,prflx,udp,6147891,747124,50,0,0,0,0,2330,2120,1900
+6,B2,681a9e1e645d,passed,prflx,udp,17547602,762122,49.9,0,0,0,0,2161,1970,1860
+7,B2,d8cb55a44f39,passed,prflx,udp,9333587,766300,49.9,0,0,0,0,2139,1940,2111
+8,A,14f6ceab6301,passed,prflx,udp,8888757,745886,49.8,8,0,0,0,2141,2220,2100

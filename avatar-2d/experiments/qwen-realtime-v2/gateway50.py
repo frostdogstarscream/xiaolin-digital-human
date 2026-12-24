@@ -8,6 +8,7 @@ from aiohttp import web,WSMsgType
 from provider import QwenConnection,ProviderError,MODEL,VOICE,voice_for,SEED_MODEL
 from seeduplex import SeedConnection, seed_available
 from reply_trace import ReplyTrace, stamp, drain, write_playback, timing_writer_status
+from role_profiles import fay_profile
 from capabilities import (
     Settings,Router,COORDINATOR,AVATARS,avatar_profile,coordinator_tool_for,
     public_avatar_catalog,instruction,credentials,beijing_date_str,
@@ -1728,13 +1729,15 @@ class Gateway:
         tmp.write_text(json.dumps(self.avatar_wake_words,ensure_ascii=False,indent=2),encoding='utf-8')
         tmp.replace(self.wake_map_path)
     def active_persona(self,avatar_id=None):
-        aid=avatar_id or self.settings.value.get('avatar_id','xiaolin')
+        aid=self.settings.value['avatar_id'] if avatar_id is None else avatar_id
+        if aid not in AVATARS:raise ValueError('Unsupported avatar id')
         return self.peizong_persona if aid=='peizong' else self.persona
     def active_persona_name(self,avatar_id=None):
-        aid=avatar_id or self.settings.value.get('avatar_id','xiaolin')
+        aid=self.settings.value['avatar_id'] if avatar_id is None else avatar_id
         return str(self.active_persona(aid).get('name') or avatar_profile(aid)['name'])
     def active_persona_prompt(self,avatar_id=None):
-        aid=avatar_id or self.settings.value.get('avatar_id','xiaolin')
+        aid=self.settings.value['avatar_id'] if avatar_id is None else avatar_id
+        if aid not in AVATARS:raise ValueError('Unsupported avatar id')
         return self.peizong_prompt if aid=='peizong' else self.persona_prompt
     def _build_posters(self):
         self.posters={}
@@ -1744,16 +1747,17 @@ class Gateway:
                 for aid in self.assets.available_avatars():
                     frame=self.assets.bundle(aid).frame('idle',0)
                     ok,buf=cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,86])
-                    if ok:self.posters[aid]=buf.tobytes()
+                    if ok and aid in AVATARS:self.posters[aid]=buf.tobytes()
             else:
                 frame=self.assets.frame('idle',0)
                 ok,buf=cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,86])
                 if ok:self.posters['xiaolin']=buf.tobytes()
-            self.poster_jpeg=self.posters.get(self.settings.value.get('avatar_id','xiaolin')) or next(iter(self.posters.values()),b'')
+            self.poster_jpeg=self.posters.get(self.settings.value['avatar_id'],b'')
         except Exception as exc:
             logging.getLogger('qwen').warning('Idle poster build skipped: %s',exc)
     async def get_welcome_pcm(self,phrase,avatar_id=None):
-        aid=avatar_id or self.settings.value.get('avatar_id','xiaolin')
+        aid=self.settings.value['avatar_id'] if avatar_id is None else avatar_id
+        if aid not in AVATARS:raise ValueError('Unsupported avatar id')
         cache_key=(aid,phrase)
         if cache_key in self.welcome_cache:return self.welcome_cache[cache_key]
         sub_dir=self.welcome_cache_dir/aid
@@ -1815,9 +1819,9 @@ class Gateway:
             return web.json_response(cached[1])
         return web.json_response(await self._fetch_xuzhou_weather())
     async def poster_api(self,request):
-        aid=request.query.get('avatar') or self.settings.value.get('avatar_id','xiaolin')
+        aid=request.query.get('avatar',self.settings.value['avatar_id'])
         if aid not in AVATARS:raise web.HTTPNotFound()
-        body=self.posters.get(aid) or self.poster_jpeg
+        body=self.posters.get(aid)
         if not body:return web.Response(status=204)
         return web.Response(body=body,content_type='image/jpeg',headers={'Cache-Control':'no-cache'})
     def needs_knowledge_bridge(self):
@@ -1898,9 +1902,9 @@ class Gateway:
             self.fay_synced_at=time.monotonic()
             return self.fay_summary()
     def fay_summary(self,avatar_id=None):
-        aid=avatar_id or self.settings.value.get('avatar_id','xiaolin')
+        aid=self.settings.value['avatar_id'] if avatar_id is None else avatar_id
         p=self.active_persona(aid)
-        prof=avatar_profile(aid)
+        prof=fay_profile(aid)
         return dict(
             avatar_id=aid,
             avatar_profile=prof,
@@ -2108,7 +2112,7 @@ class Gateway:
                 self.configure_video(data['lipsync_backend'])
                 self._build_posters()
             elif avatar_changed:
-                self.poster_jpeg=self.posters.get(data['avatar_id']) or self.poster_jpeg
+                self.poster_jpeg=self.posters.get(data['avatar_id'],b'')
             if mode_changed or changed or avatar_changed:
                 is_xiaolin_fay=(data['dialogue_mode']=='fay_agent' and data['avatar_id']=='xiaolin')
                 if is_xiaolin_fay and self.fay_runner:self.fay_runner.start()

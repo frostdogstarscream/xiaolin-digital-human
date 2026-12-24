@@ -5,9 +5,11 @@ from pathlib import Path
 import time
 from websockets.legacy.client import WebSocketClientProtocol, connect as ws_connect
 
-SEED_MODEL="doubao-seeduplex-3.0"
-SEED_VOICE="zh_female_vv_jupiter_bigtts"
-PEIZONG_SEED_VOICE="zh_female_zhixingnv_uranus_bigtts"
+from role_profiles import MODEL, SEED_MODEL, voice_for
+
+# Legacy adapter defaults. Session routing always supplies an explicit voice.
+SEED_VOICE = voice_for('xiaolin', SEED_MODEL)
+PEIZONG_SEED_VOICE = voice_for('peizong', SEED_MODEL)
 
 
 class TimedText(str):
@@ -35,27 +37,8 @@ async def read_event(ws):
 
 
 ROOT=Path(__file__).resolve().parents[2]
-MODEL='qwen-audio-3.1-realtime-flash'
 URL='wss://ws-sli5zyn7ll8uy18r.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model='+MODEL
-VOICE='longanqian_v3.1'
-
-AVATAR_VOICES={
-    'xiaolin':{
-        'qwen-audio-3.1-realtime-flash':'longanqian_v3.1',
-        'qwen-audio-3.1-realtime-plus':'longanqian_v3.1',
-        'default':'longanqian_v3.1',
-    },
-    'peizong':{
-        'qwen-audio-3.1-realtime-flash':'qwen-audio-3.1-realtime-flash-samplevoice-00000000000000000000000000000002',
-        'qwen-audio-3.1-realtime-plus':'qwen-audio-3.1-realtime-plus-samplevoice-00000000000000000000000000000001',
-        'default':'qwen-audio-3.1-realtime-flash-samplevoice-00000000000000000000000000000002',
-    },
-}
-
-def voice_for(avatar_id='xiaolin',model=MODEL):
-    if model==SEED_MODEL:return PEIZONG_SEED_VOICE if avatar_id=='peizong' else SEED_VOICE
-    mapping=AVATAR_VOICES.get(avatar_id,AVATAR_VOICES['xiaolin'])
-    return mapping.get(model,mapping['default'])
+VOICE=voice_for('xiaolin', MODEL)
 
 def api_key():
     path=Path(os.environ.get('FAY_SYSTEM_CONF',str(ROOT.parent/'fay-ue4/runtime/fay-local/app/system.conf')))
