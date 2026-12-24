@@ -15,6 +15,7 @@ from pathlib import Path
 from rtc_trial_link import LINK_MODES
 from rtc_trial_trace import frame_rows, incidents, media_delta, network_summary
 from rtc_trial_voice import export_voice
+from rtc_pressure_summary import add_pressure
 
 
 def wake_verdict(sample, tail):
@@ -283,6 +284,7 @@ def collect(source, slots, interface):
         last[key]=history
         frames=list(frame_rows(result.get('frameTrace',partial.get('frames',[]))))
         row=fields_for(attempt,slot,partial,media,interface)
+        add_pressure(tables,row,attempt,slot,run)
         if len(result.get('parts',[]))!=row['questions'] and row['status']=='ok':
             row['status']='timing_review'
         tcp, relay, link = link_samples(attempt)

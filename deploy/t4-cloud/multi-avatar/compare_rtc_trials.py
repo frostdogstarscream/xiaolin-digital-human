@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from statistics import median
 
-MODES = ('ordinary','relay','relay_tcp','weak','calibrated')
+MODES = ('ordinary','relay','relay_tcp','weak','calibrated','calibrated_rate')
 
 
 def verify_strict(row):
@@ -21,13 +21,15 @@ def verify_strict(row):
             or row.get('target_fps')!='50' or row.get('peer_stable')!='1'
             or int(row.get('overflow') or 0)):
         raise ValueError('Review site, route or wake '+row['run'])
-    if row['mode']=='calibrated':
+    if row['mode'] in ('calibrated','calibrated_rate'):
+        stalled = row['mode']=='calibrated'
         read = int(row.get('link_bytes') or 0)
         written = int(row.get('link_written') or 0)
         drained = int(row.get('link_drained') or 0)
-        if (row.get('timer')!='credit16-v1' or row.get('proxy_port')!='19492'
+        if (row.get('timer')!='credit16-v1' or row.get('proxy_port')!=('19492' if stalled else '19493')
                 or row.get('link_closed')!='1' or not 0<drained<=written<=read
-                or read-drained>16384 or int(row.get('pauses') or 0)<1):
+                or read-drained>16384 or (not stalled and row.get('pauses')!='0')
+                or (stalled and int(row.get('pauses') or 0)<1)):
             raise ValueError('Missing calibrated flow '+row['run'])
     elif row['mode']!='weak' and (row.get('timer') or row.get('proxy_port')):
         raise ValueError('Unexpected loopback evidence '+row['run'])
@@ -45,6 +47,7 @@ SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'repair': ('b4observe', 'b4rtt'),
             'early': ('b4slice','b4early'), 'probe': ('b4margin','b4early'),
             'grace': ('b4early','b4grace'),
+            'pressure': ('b4slice','b4slice'),
             'relay-start': ('b4slice', 'b4start'), 'align': ('b4slice','b4align')}
 
 
@@ -58,7 +61,18 @@ def verify_switch(row, switch, enabled):
             or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
         raise ValueError('Unverified runtime switch '+row['run'])
-    if switch=='repair':
+    if switch=='pressure':
+        limit=524288 if enabled else 65536
+        if (row['mode'] not in ('calibrated','calibrated_rate') or row.get('relay_start')
+                or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'
+                or row.get('reader_verified')!='1' or row.get('reader_limit')!=str(limit)
+                or row.get('reader_readout')!=row.get('link_bytes')
+                or row.get('reader_overflow')!='0' or row.get('reader_invalid')!='0'
+                or row.get('tcp_reason')!='consistent' or row.get('repair_meter')):
+            raise ValueError('Missing test receiver evidence '+row['run'])
+    elif row.get('reader_verified'):
+        raise ValueError('Unexpected reader diagnostics '+row['run'])
+    elif switch=='repair':
         # A correctly enabled arm might never have had to delay a repeat.
         # Activation and impact are reported separately, including zero hits.
         meter, guard, first, repeats, candidates, payload, requests, missed, merged = (
@@ -124,12 +138,12 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
         raise ValueError('Unsupported comparison')
     count = 6 if mode=='ordinary' else 3
     path = {'ordinary':('prflx',''), 'relay':('relay','udp'), 'relay_tcp':('relay','tcp'),
-            'weak':('relay','tcp'), 'calibrated':('relay','tcp')}[mode]
+            'weak':('relay','tcp'), 'calibrated':('relay','tcp'), 'calibrated_rate':('relay','tcp')}[mode]
     if reference == candidate or not blocks:
         raise ValueError("Distinct arms and at least one block required")
     if switch is not None and switch not in SWITCHES:
         raise ValueError('Unknown switch')
-    strict = strict or mode=='calibrated' or switch is not None
+    strict = strict or mode in ('calibrated','calibrated_rate') or switch is not None
     if strict:
         if previous_control or len(set(blocks))!=len(blocks):
             raise ValueError('Independent blocks required')
@@ -172,7 +186,9 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
         if mode in ('weak','calibrated') and (row.get('profile')!='tcp6-stall300-period6'
                              or int(row.get('pauses') or 0)<1 or int(row.get('link_bytes') or 0)<1):
             raise ValueError('Unverified impairment '+key)
-        if mode not in ('weak','calibrated') and (int(row.get('pauses') or 0) or int(row.get('link_bytes') or 0)):
+        if mode=='calibrated_rate' and row.get('profile')!='calibrated_rate':
+            raise ValueError('Unverified rate-only profile '+key)
+        if mode not in ('weak','calibrated','calibrated_rate') and (int(row.get('pauses') or 0) or int(row.get('link_bytes') or 0)):
             raise ValueError('Unexpected link shaping '+key)
         if ((row['width'],row['height'],row['stable']) != ('1080','1920','True')
                 or row['released'] != 'True' or int(row['restarts']) or not int(row['windows'])

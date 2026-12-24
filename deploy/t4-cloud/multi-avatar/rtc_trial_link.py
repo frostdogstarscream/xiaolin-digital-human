@@ -122,7 +122,7 @@ async def wait_until(due, scheduled_at):
 
 
 async def serve_link(host, port, local_port, ready, stats, *, shape=True, observer=None, profile="weak",
-                     calibrated=False, measure=False):
+                     calibrated=False, measure=False, connector=None):
     if profile not in PROFILES:
         raise ValueError("Unknown link profile")
 
@@ -136,7 +136,8 @@ async def serve_link(host, port, local_port, ready, stats, *, shape=True, observ
         record = None
         wire = None
         try:
-            source, remote = await asyncio.wait_for(asyncio.open_connection(host, port), 5)
+            open_link = asyncio.open_connection if connector is None else connector
+            source, remote = await asyncio.wait_for(open_link(host, port), 5)
             clock = time.perf_counter if calibrated else time.monotonic
             link = Downlink.for_profile(clock(), profile)
             if measure:
@@ -196,6 +197,8 @@ async def serve_link(host, port, local_port, ready, stats, *, shape=True, observ
             sessions.discard(relay_task)
             if wire:
                 wire.closed = True
+                if connector is not None:
+                    link.pressure = source.report()
             if record:
                 record.report()
 

@@ -24,6 +24,25 @@ class MatchedTrials(unittest.TestCase):
                      pause_kiosk='True',small_frames='320',small_spread='315' if on else '0')
         return turns
 
+    def test_pressure_requires_matched_shape_and_actual_read_limit(self):
+        turns=self.switch_rows()
+        for r in self.runs:
+            r.update(config='b4slice',margin_enabled='False',small_enabled='False',reader_verified='1',
+                     reader_limit='524288' if r['arm']=='B' else '65536',reader_readout='330000',
+                     reader_overflow='0',reader_invalid='0',tcp_reason='consistent')
+        for mode in ('calibrated','calibrated_rate'):
+            if mode=='calibrated_rate':
+                for r in self.runs:
+                    r.update(mode=mode,profile=mode,pauses='0',proxy_port='19493')
+            def check():
+                return summarize(self.runs,turns,'A','B',['1'],mode=mode,model='flash',switch='pressure')
+            self.assertEqual(check()['results']['B']['n'],6)
+            for k in ('tcp_reason','reader_limit','reader_verified','reader_readout','profile','pauses'):
+                old=self.runs[1].pop(k)
+                with self.assertRaises(ValueError):
+                    check()
+                self.runs[1][k]=old
+
     def test_same_package_requires_explicit_pair_and_measured_activation(self):
         turns=self.switch_rows()
         def compare(switch):

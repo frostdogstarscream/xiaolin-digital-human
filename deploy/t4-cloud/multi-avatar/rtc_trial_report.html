@@ -143,7 +143,9 @@ function renderEvents(rec){
  if(check?.reason)$('voicePanel').open=true;
 }
 Object.assign(modes,{long:'长问题',dialogue:'连续交谈',basic:'普通三问'});
-if(records.some(r=>r.row.config==='b4grace')){
+if(records.some(r=>r.row.reader_verified)){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.12 中继读取与背压诊断';
+}else if(records.some(r=>r.row.config==='b4grace')){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.11 未完成语义判断对照';
 }else if(records.some(r=>r.row.config==='b4observe'||r.row.config==='b4rtt')){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.10 中继重复重传对照';
@@ -184,6 +186,12 @@ function show(i){
  if(+r.initial_frames===50)cards.push(['前 50 帧 RTP kB',Math.round(r.initial_bytes/1000)]);
  if(r.start_frames)cards.push(['起步帧数',r.start_frames]);
  if(r.align_samples)cards.push(['升档窗口 / 观测',fmt(r.align_active)+' / '+r.align_samples]);
+ if(r.reader_verified==='1'){
+   cards.push(['读取低水位 KiB',r.reader_limit/1024],['读取积压峰值 KiB',Math.ceil(r.reader_high/1024)],
+              ['暂停读取次数',r.reader_stops],['已结束暂停 ms',r.reader_stopped_ms],
+              ['接收流序号缺口',r.reader_missing],['TCP 窗口受限 ms',fmt(r.tcp_receiver_limited_ms)]);
+   $('context').textContent+='　·　只调整试验代理的读取上限。接收流缺口包括重传流，不能等同浏览器丢包。';
+ }
  if(r.repair_meter){
    cards.push(['首次 / 重复命中',fmt(r.repair_first)+' / '+fmt(r.repair_repeats)],
               ['符合额外保护',fmt(r.repair_candidates)],['按 RTT 合并',fmt(r.rtt_skips)]);
