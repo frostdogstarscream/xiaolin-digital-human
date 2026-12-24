@@ -15,7 +15,7 @@ from capabilities import (
 )
 from log_writer import DialogueWriter
 from performance_monitor import PerformanceMonitor
-from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, SeedEndpoint, classify, classify_short
+from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, classify, classify_short
 import turn_manager
 from video_policy import (VideoPreparation, adaptive_nvenc, cloud_bundle_host, configure_history,
                           public_bundle_offer, reuse_nvenc)
@@ -25,6 +25,7 @@ from session_lifecycle import SessionLifetime
 from voice_engine import VoiceInteraction, DEFAULT_VAD_MS, ECHO_TAIL_SECONDS
 from voice_input import initial_pcm, pcm_packets
 from voice_policy import capture_policy, command_policy
+from realtime_models import ModelBinding
 import kiosk_policy as kiosk
 from kiosk_page import render_display
 from human_turn_helpers import (
@@ -280,7 +281,8 @@ class Session(VoiceInteraction):
         return None
 
     def _live_qwen(self):
-        return (self.gateway.settings.value.get('model')==MODEL and not self.is_fay_mode())
+        model=self.gateway.settings.value.get('model')
+        return (model==MODEL or (kiosk.PEIZONG and model==kiosk.PEIZONG_PLUS)) and not self.is_fay_mode()
     async def apply_voice_settings(self):
         cfg=self.gateway.settings.value
         self.configure_voice_buffers(cfg)
@@ -647,7 +649,7 @@ class Session(VoiceInteraction):
             await self.refresh_lookups(aid)
             tools=self.active_tools(aid)
             vad_ms=self.validation_vad if self.validation and self.validation_vad else cfg.get('vad_silence_ms',DEFAULT_VAD_MS)
-            guarded=(kiosk.ENABLED and not self.validation and cfg['model']==MODEL and vad_ms==600
+            guarded=(kiosk.ENABLED and not self.validation and self._live_qwen() and vad_ms==600
                      and not cfg.get('barge_in_enabled',False))
             trial=guarded and getattr(self,'acceptance',False)
             mode=os.getenv('XIAOLIN_TURN_TRIAL','server_vad') if trial else 'server_vad'
@@ -657,49 +659,35 @@ class Session(VoiceInteraction):
             short=trial and (mode=='pipecat_v3' or
                              (mode=='server_vad' and os.getenv('XIAOLIN_SHORT_TRIAL')=='1'))
             if short:vad_ms=320 if mode=='pipecat_v3' else 400
-            target_voice=voice_for(aid,cfg['model'])
-            connection=SeedConnection if cfg['model']==SEED_MODEL else QwenConnection
-            provider=connection(model=cfg['model'],
-                instructions=self.current_instruction(avatar_id=aid),
-                tools=tools,coordinated=self.gateway.settings.active(),
-                vad_threshold=cfg.get('vad_threshold',0.65),vad_silence_ms=vad_ms,
-                voice=target_voice)
-            if connection is SeedConnection:
-                provider.duplex=(self.seed_live() and os.getenv('XIAOLIN_SEED_DUPLEX')=='1'
-                                 and getattr(self,'capture_aec',False))
-                provider.playing_reference=self.seed_playing_reference
-                if getattr(provider,'kiosk_replies',None):
-                    provider.input_shielded=self.is_playback_shielded
-                provider.endpoint_mode='seed_native'
-                if provider.duplex and os.getenv('XIAOLIN_SEED_ENDPOINT')=='semantic':
-                    provider.endpoint=SeedEndpoint(provider,self._seed_semantics)
-                    provider.endpoint_mode='seed_semantic'
-            if connection is QwenConnection:
-                if native:provider.turn_mode=mode
-                provider.test_disable_thinking=self.validation and self.validation_no_thinking
-                if self._warm and self._warm[0] is asyncio.current_task():
-                    _,link,task=self._warm
-                    # A speculative dial must never stall the real request.
-                    if task.done() and not task.cancelled() and task.exception() is None:
-                        provider.take_link(link)
+            binding=ModelBinding(aid,cfg['model'])
+            target_voice=binding.voice
+            def make_provider(active_tools, warm_link=None):
+                return binding.create(
+                    instructions=self.current_instruction(avatar_id=aid),tools=active_tools,
+                    coordinated=self.gateway.settings.active(),
+                    vad_threshold=cfg.get('vad_threshold',0.65),vad_silence_ms=vad_ms,
+                    turn_mode=mode if native else 'server_vad',
+                    disable_thinking=self.validation and self.validation_no_thinking,
+                    warm_link=warm_link,
+                    duplex=(self.seed_live() and os.getenv('XIAOLIN_SEED_DUPLEX')=='1'
+                            and getattr(self,'capture_aec',False)),
+                    playback=self.seed_playing_reference,shield=self.is_playback_shielded,
+                    semantics=self._seed_semantics if os.getenv('XIAOLIN_SEED_ENDPOINT')=='semantic' else None)
+            warm=None
+            if self._warm and self._warm[0] is asyncio.current_task():
+                _,link,task=self._warm
+                # A speculative dial must never stall the real request.
+                if task.done() and not task.cancelled() and task.exception() is None:
+                    warm=link
+            provider=make_provider(tools,warm)
             try:
-                try:session=await provider.connect()
-                except Exception:
-                    if not getattr(provider,'preconnected',False):raise
-                    # No user input has been sent. Retry only a failed borrowed handshake.
-                    session=await provider.connect()
+                session=await binding.connect(provider)
             except ProviderError as error:
-                if connection is QwenConnection and self.direct_tools_ok and self.gateway.settings.enabled('mcp') and self.gateway.mcp_catalog:
+                if binding.supports_direct_tools and self.direct_tools_ok and self.gateway.settings.enabled('mcp') and self.gateway.mcp_catalog:
                     logging.getLogger('qwen').warning('Direct MCP schemas rejected (%s); falling back to coordinator routing',str(error)[:120])
                     self.direct_tools_ok=False
-                    provider=QwenConnection(model=cfg['model'],
-                        instructions=self.current_instruction(avatar_id=aid),
-                        tools=self.active_tools(aid),
-                        coordinated=self.gateway.settings.active(),
-                        vad_threshold=cfg.get('vad_threshold',0.65),vad_silence_ms=vad_ms,
-                        voice=target_voice)
-                    if native:provider.turn_mode=mode
-                    try:session=await provider.connect()
+                    provider=make_provider(self.active_tools(aid))
+                    try:session=await binding.connect(provider)
                     except Exception as inner_error:raise RuntimeError('实时模型连接失败：'+str(inner_error)) from None
                 else:
                     raise RuntimeError('实时模型连接失败：'+str(error)) from None
@@ -1815,18 +1803,16 @@ class Gateway:
         self._require_peizong_standby()
         cfg=self.settings.validate(patch)
         kiosk.check_profile(cfg)
-        voice=voice_for('peizong',model)
-        connection=SeedConnection if model==SEED_MODEL else QwenConnection
+        binding=ModelBinding(cfg['avatar_id'],model)
+        voice=binding.voice
         try:
             if model==SEED_MODEL and not seed_available():
                 raise ProviderError('Seeduplex unavailable')
-            probe=connection(model=model,voice=voice,instructions=self.router.m31.instructions,
+            probe=binding.create(instructions=self.router.m31.instructions,
                              coordinated=self.settings.active(),tools=[],
                              vad_threshold=cfg['vad_threshold'],vad_silence_ms=cfg['vad_silence_ms'])
             try:
-                session=await asyncio.wait_for(probe.connect(),15)
-                if session.get('model')!=model or session.get('voice')!=voice:
-                    raise ProviderError('Unexpected realtime session')
+                await asyncio.wait_for(binding.connect(probe,preflight=True),15)
             finally:
                 await asyncio.wait_for(probe.close(),4)
         except Exception as exc:

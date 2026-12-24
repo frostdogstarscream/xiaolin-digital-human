@@ -19,6 +19,11 @@ PUBLIC={'/','/demo.js','/ws','/admin','/api/weather','/api/avatars','/api/poster
 EDITABLE={'model','wake_word','idle_timeout_seconds','listen_db_threshold',
           'barge_in_db_threshold','barge_in_enabled','mic_agc_enabled','gestures_enabled','knowledge_enabled'}
 MODELS={'qwen-audio-3.1-realtime-flash','doubao-seeduplex-3.0'}
+PEIZONG_PLUS='qwen-audio-3.1-realtime-plus'
+
+
+def model_allowed(model):
+    return isinstance(model,str) and (model in MODELS or (PEIZONG and model==PEIZONG_PLUS))
 
 
 def manager(request):
@@ -53,12 +58,12 @@ def validate_settings(data):
     if PEIZONG and (not isinstance(data,dict) or set(data)!={'model'}):
         raise web.HTTPForbidden(text='范总展厅仅允许管理员切换实时模型')
     if (not isinstance(data,dict) or not data or set(data)-EDITABLE
-            or ('model' in data and (not isinstance(data['model'],str) or data['model'] not in MODELS))):
+            or ('model' in data and not model_allowed(data['model']))):
         raise web.HTTPBadRequest(text='此配置未开放')
 
 
 def check_profile(cfg):
-    if (cfg['model'] not in MODELS or cfg['avatar_id']!=('peizong' if PEIZONG else 'xiaolin') or cfg['dialogue_mode']!='qwen_realtime'
+    if (not model_allowed(cfg['model']) or cfg['avatar_id']!=('peizong' if PEIZONG else 'xiaolin') or cfg['dialogue_mode']!='qwen_realtime'
             or (PEIZONG and (not cfg['knowledge_enabled'] or not cfg['coordinator_enabled']))
             or cfg['memory_enabled'] or cfg['mcp_enabled'] or cfg['lipsync_backend']!='wav2lip'):
         raise RuntimeError('Unsafe kiosk configuration')

@@ -12,8 +12,8 @@ import runtime_layout
 
 
 PROJECT = Path(__file__).resolve().parents[3]
-BASELINE_ID = "8fd84869151b"
-BASELINE_SHA = "4b144bebf05fa113591f0abaa7862b1786e94930f6428b7926b2343d0e2d7b7a"
+BASELINE_ID = "aa3a7b290979"
+BASELINE_SHA = "d6bbfdec2febb9f8a160f610ed9a8e722efe991abbe6fe2af7095f2595a8190b"
 APP = "avatar-2d/experiments/"
 GW = APP + runtime_layout.QWEN
 RENDER = APP + runtime_layout.PRESENTER
@@ -21,10 +21,10 @@ RENDER = APP + runtime_layout.PRESENTER
 OVERLAY = frozenset(GW + name for name in (
     "role_profiles.py", "capabilities.py", "provider.py", "gateway50.py",
     "demo.js", "capture_session.js", "voice_engine.py", "voice_input.py",
-    "voice_policy.py", "seeduplex.py", "turn_manager.py", "playback_commands.py",
+    "voice_policy.py", "realtime_models.py", "seeduplex.py", "turn_manager.py", "playback_commands.py",
     "peizong_library.py",
 ))
-ADDED = {GW + name for name in ("role_profiles.py", "voice_engine.py", "voice_input.py", "voice_policy.py")}
+ADDED = {GW + name for name in ("role_profiles.py", "voice_engine.py", "voice_input.py", "voice_policy.py", "realtime_models.py")}
 PINNED = {RENDER + name for name in ("engine50.py", "render50.py", "lip_stability.py")}
 
 

@@ -62,8 +62,12 @@ async function refresh(){
  el('options').hidden=el('add').hidden=peizong;
  el('current').hidden=!peizong;
  if(peizong){
-  const names={'qwen-audio-3.1-realtime-flash':'千问 Flash 3.1 · 范总克隆音色','doubao-seeduplex-3.0':'豆包 Seeduplex 3.0 · 知性女声'};
-  for(const o of el('model').options)o.textContent=names[o.value];
+  const names={
+   'qwen-audio-3.1-realtime-flash':'千问 Flash 3.1 · 范总克隆音色',
+   'qwen-audio-3.1-realtime-plus':'千问 Plus 3.1 · 范总克隆音色',
+   'doubao-seeduplex-3.0':'豆包 Seeduplex 3.0 · 知性女声'
+  };
+  el('model').replaceChildren(...Object.entries(names).map(([id,label])=>new Option(label,id)));
   el('current').textContent='当前使用 '+names[cfg.model];
   el('save').textContent='验证并切换';
   el('hint').textContent='请先说“再见”让范总回到待唤醒状态。切换成功后重新唤醒，无需刷新展示页。';
