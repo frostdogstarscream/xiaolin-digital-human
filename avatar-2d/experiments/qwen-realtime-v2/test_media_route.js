@@ -1,8 +1,8 @@
 const assert=require('node:assert/strict');
 const test=require('node:test');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const src=fs.readFileSync(path.join(__dirname,'demo.js'),'utf8');
-const fragment=src.slice(src.indexOf('function mediaRoute('),src.indexOf('function waitListener('));
+const src=fs.readFileSync(path.join(__dirname,'rtc_transport.js'),'utf8');
+const fragment=src.slice(src.indexOf('function mediaRoute('),src.indexOf('function recoveryPlan('));
 const {mediaRoute}=vm.runInNewContext(fragment+';({mediaRoute})');
 function iceTrial(kinds,retry=false){
   const events=new Map(),timers=new Map();
@@ -55,7 +55,9 @@ test('no relay or TLS-only never forces UDP or disables original Firefox fallbac
 });
 test('a delayed config from an old session cannot create a new connection',async()=>{
   const demo={ws:{}};
-  const start=vm.runInNewContext(fragment+';connectRtc',{demo,leaving:false,fetch:async()=>{
+  const main=fs.readFileSync(path.join(__dirname,'demo.js'),'utf8');
+  const connect=main.slice(main.indexOf('async function connectRtc('),main.indexOf('function waitListener('));
+  const start=vm.runInNewContext(connect+';connectRtc',{demo,leaving:false,fetch:async()=>{
     demo.ws={};return {ok:true,json:async()=>config};
   }});
   await start();

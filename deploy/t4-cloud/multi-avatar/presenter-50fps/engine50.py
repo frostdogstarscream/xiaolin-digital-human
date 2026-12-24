@@ -134,24 +134,28 @@ def step_audio_packets50(self):
     # feature frames, and never move already queued audio or video.
     # After a 160 ms trim, the gateway queues 11 packets. Advance two
     # slots in that case, reserving a full batch and all five previews.
-    reserve=self.batch_size+self.stride_right_size
-    if self.fast_idle and self.stride_right_size==5 and self.queue.qsize()>=reserve+2 and self.parent is not None:
+    right=self.stride_right_size
+    reserve=self.batch_size+right
+    # A 400 ms model block supplies 19 packets, with the last retained
+    # for the end marker. Leave the entire ten-frame lookahead in place.
+    full_preview=right==10 and getattr(self, 'advance_idle', False)
+    if self.fast_idle and (right==5 or full_preview) and self.queue.qsize()>=reserve+2 and self.parent is not None:
         owner=self.parent
         with owner.lock:
             if not owner.reset_requested.is_set() and not owner._active_audio and not owner._post_speech_hold:
                 with self.queue.mutex:
-                    head=list(islice(self.queue.queue,reserve+3))
+                    head=list(islice(self.queue.queue,reserve+(4 if full_preview else 3)))
                 advance=len(head)-reserve
                 if (advance>=2 and head[0].userdata.get('_burst_head') and head[0].userdata.get('status')=='start'
                         and all(p.type==0 and p.userdata.get('generation')==owner.generation
                                 and p.userdata.get('id')==head[0].userdata.get('id') for p in head)):
                     with self.output_queue.mutex:
                         fifo=self.output_queue.queue
-                        if len(fifo)==5 and all(p.type==1 and not np.any(p.data) for p in fifo):
+                        if len(fifo)==right and all(p.type==1 and not np.any(p.data) for p in fifo):
                             head[0].userdata.update(_advanced=advance,_read_at=time.monotonic())
                             for i in range(advance):
                                 packet=self.queue.get_nowait()
-                                fifo[5-advance+i]=packet
+                                fifo[right-advance+i]=packet
                                 self.frames[-advance+i]=packet.data
     # Share one wait budget across the batch. Four consecutive waits
     # would consume half of an 80 ms render cycle. End may still be in FIFO.

@@ -22,11 +22,12 @@ OVERLAY = frozenset(GW + name for name in (
     "role_profiles.py", "capabilities.py", "provider.py", "gateway50.py",
     "demo.js", "capture_session.js", "voice_engine.py", "voice_input.py",
     "voice_policy.py", "realtime_models.py", "seeduplex.py", "turn_manager.py", "playback_commands.py",
+    "rtc_transport.py", "rtc_transport.js", "performance_monitor.py", "performance_monitor.js",
     "peizong_library.py", "kiosk_policy.py", "peizong_search.py", "render_backend.py", "session_lifecycle.py",
 ))
 ADDED = {GW + name for name in ("role_profiles.py", "voice_engine.py", "voice_input.py", "voice_policy.py", "realtime_models.py")}
 RENDER_ADDED = {RENDER + name for name in ("render_profiles.py", "render_assets.py")}
-ADDED |= RENDER_ADDED | {GW + "render_backend.py", GW + "peizong_search.py"}
+ADDED |= RENDER_ADDED | {GW + "rtc_transport.py", GW + "rtc_transport.js", GW + "render_backend.py", GW + "peizong_search.py"}
 OVERLAY |= RENDER_ADDED | {RENDER + name for name in ("engine50.py", "render50.py", "lip_stability.py")}
 PINNED = {RENDER + name for name in ("encoder50.py", "motion_transitions.py", "idle_scheduler.py")}
 

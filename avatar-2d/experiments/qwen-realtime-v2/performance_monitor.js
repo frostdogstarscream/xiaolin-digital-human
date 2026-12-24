@@ -30,57 +30,37 @@
       put(kind+'_received',diff('packetsReceived'));
       put(kind+'_lost',Math.max(0,diff('packetsLost')));
       put(kind+'_kbps',8*diff('bytesReceived')/ms);
+      put(kind+'_jitter_ms',1000*y.jitter);
       const n=diff('jitterBufferEmittedCount');
       if(n>0)put(kind+'_buffer_ms',1000*diff('jitterBufferDelay')/n);
       if(kind==='video'){
         out.window_ms=ms;
         for(const k of ['framesReceived','framesDecoded','framesDropped','keyFramesDecoded','nackCount','pliCount','freezeCount'])put(k,diff(k));
         put('decoded_fps',diff('framesDecoded')*1000/ms);
+        put('freeze_ms',diff('totalFreezesDuration')*1000);
+        if(b.audio?.estimatedPlayoutTimestamp>0 && y.estimatedPlayoutTimestamp>0)
+          put('av_estimate_ms',Math.abs(b.audio.estimatedPlayoutTimestamp-y.estimatedPlayoutTimestamp));
         put('presented_fps',(b.presented-a.presented)*1000/ms);
       }
     }
     return out;
   }
 
-  // A connected peer can continue receiving complete frames indefinitely
-  // while decoding none. freezeCount alone only changes once video resumes.
-  function recoveryPlan(){
-    let stalled=0,reboundAt=null,lastReconnect=-Infinity;
-    function reset(){stalled=0;reboundAt=null;}
-    function observe(row,now,idle){
-      if(!row||!Number.isFinite(row.framesDecoded)||row.window_ms<500||row.window_ms>1800){
-        reset();return;
-      }
-      row.can_refresh=1;
-      if(row.framesDecoded>0&&row.presented_fps!==0){reset();return;}
-      stalled+=row.window_ms;
-      row.stall_ms=stalled;
-      // Never replace a playing stream in the middle of a turn. The
-      // sender can still refresh video independently during speech.
-      if(!idle)return;
-      if(reboundAt===null&&stalled>=3900){
-        reboundAt=stalled;row.recover_stream=1;
-      }else if(reboundAt!==null&&stalled-reboundAt>=2900&&now-lastReconnect>=60000){
-        lastReconnect=now;row.reconnect_idle=1;
-      }
-    }
-    return {reset,observe};
-  }
-
-  function idle(demo){
-    return !(demo.userSpeaking||demo.speaking||demo.coordinating||demo.thinking||
-      demo.wakeState==='checking'||(demo.mic&&demo.micDb>=(demo.settings?.listen_db_threshold??-40)));
-  }
+  const {recoveryPlan,idle} = typeof module==='object' && module.exports
+    ? require('./rtc_transport.js') : root.AvatarTransport;
 
   function watch(demo,video,label,onStall){
-    let last=null,active=null,busy=false,shown,cb;
+    let last=null,active=null,busy=false,shown,cb,frames,epoch=0;
     const recovery=recoveryPlan();
     function bind(pc){
       if(cb!=null)video.cancelVideoFrameCallback?.(cb);
+      const current=++epoch;
       last=null;active=pc;shown=undefined;
+      frames=(typeof module==='object' && module.exports ? require('./rtc_transport.js') : root.AvatarTransport).frameStats();
       recovery.reset();
       function frame(_,meta){
-        if(active!==pc||demo.pc!==pc)return;
+        if(current!==epoch||active!==pc||demo.pc!==pc)return;
+        frames.observe(meta);
         shown=meta.presentedFrames;
         cb=video.requestVideoFrameCallback(frame);
       }
@@ -98,10 +78,13 @@
       if(pc!==active)bind(pc);
       if(busy)return;
       busy=true;
+      const current=epoch;
       try{
         const snap=snapshot(await pc.getStats(),shown);
-        if(demo.pc!==pc||pc!==active||document.hidden||pc.connectionState!=='connected')return;
+        if(current!==epoch||demo.pc!==pc||pc!==active||document.hidden||pc.connectionState!=='connected')return;
         const row=measure(last,snap);
+        const timing=frames.read();
+        if(row)Object.assign(row,timing);
         last=snap;
         recovery.observe(video.paused||video.ended?null:row,performance.now(),idle(demo));
         if(!row)return;

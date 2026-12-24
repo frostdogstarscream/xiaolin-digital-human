@@ -98,7 +98,7 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         s = session()
         pc = NS(close=AsyncMock())
         started = asyncio.Event()
-        async def negotiate(*args):
+        async def negotiate(*args, policy=None):
             started.set()
             await asyncio.sleep(1)
         with patch.object(gw.rtc_manager, 'RTCPeerConnection', return_value=pc), \

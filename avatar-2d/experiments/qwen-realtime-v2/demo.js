@@ -934,63 +934,14 @@ async function tryAutoEnterHolo(){
   }
 }
 
-function mediaRoute(config,attempt,route,firefox){
-  // Never substitute a plaintext endpoint for TURN over TLS. Keep ordinary routing by default.
-  if(!attempt&&route==='udp'&&Array.isArray(config.iceServers)){
-    const iceServers=config.iceServers.flatMap(server=>{
-      const urls=[].concat(server.urls).filter(u=>typeof u==='string'&&/^turn:/i.test(u))
-        .map(u=>u.replace('transport=tcp','transport=udp'));
-      return urls.length?[{...server,urls:[...new Set(urls)]}]:[];
-    });
-    if(iceServers.length)return {...config,iceServers,iceTransportPolicy:'relay'};
-  }
-  const result={...config,iceTransportPolicy:attempt?'relay':'all'};
-  // Keep the previous full relay retry if this browser cannot use one transport.
-  if(attempt && result.bundlePolicy==='max-bundle')delete result.bundlePolicy;
-  if(firefox&&Array.isArray(config.iceServers)){
-    result.iceServers=config.iceServers.map(server=>{
-      const urls=Array.isArray(server.urls)?server.urls:[server.urls];
-      return {...server,urls:[...new Set(urls.flatMap(u=>typeof u==='string'&&u.startsWith('turn:')&&u.includes('transport=tcp')?[u.replace('transport=tcp','transport=udp'),u]:[u]))]};
-    });
-  }
-  return result;
-}
-function waitForCandidates(pc,retry,relayOnly=false){
-  return new Promise((resolve,reject)=>{
-    let deadline,early;
-    const finish=()=>{
-      clearTimeout(deadline);clearTimeout(early);
-      pc.removeEventListener('icecandidate',candidate);
-      pc.removeEventListener('icegatheringstatechange',check);
-      if(pc.localDescription?.sdp?.includes('a=candidate:'))resolve();
-      else reject(Error('音视频候选收集超时'));
-    };
-    const candidate=e=>{if(e.candidate===null)finish();else check();};
-    const check=()=>{
-      if(pc.iceGatheringState==='complete')return finish();
-      // Only shorten the first attempt when both direct and fallback routes exist.
-      if(relayOnly && early===null && / typ relay\b/.test(pc.localDescription?.sdp||''))return finish();
-      if(!retry&&early===null){
-        const sdp=pc.localDescription?.sdp||'';
-        if(/^a=candidate:\S+ 1 udp .* typ srflx\b/im.test(sdp)&&
-           /^a=candidate:\S+ 1 udp .* typ relay\b/im.test(sdp))finish();
-      }
-    };
-    deadline=setTimeout(finish,retry?12000:8000);
-    if(!retry||relayOnly)early=setTimeout(()=>{early=null;check();},relayOnly?400:200);
-    pc.addEventListener('icecandidate',candidate);
-    pc.addEventListener('icegatheringstatechange',check);
-    check();
-  });
-}
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const config=await responseConfig.json();
+  const {playoutMs,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
-  const policy=mediaRoute(config,reconnectAttempts,route,navigator.userAgent.includes('Firefox/'));
+  const policy=AvatarTransport.mediaRoute(config,reconnectAttempts,route,navigator.userAgent.includes('Firefox/'));
   const pc=demo.pc=new RTCPeerConnection(policy);
   // Let the dedicated gateway open its encoder while the browser gathers ICE.
   if(prepareVideo && demo.avatarId==='peizong')send({type:'prepare_video'});
@@ -999,10 +950,7 @@ async function connectRtc(prepareVideo=false){
   });
   const media=new MediaStream();$('#avatar').srcObject=media;
   pc.ontrack=event=>{if(demo.pc!==pc)return;media.addTrack(event.track);
-    // Both tracks keep the same clock. Never discard frames to satisfy a target.
-    if(demo.avatarId==='peizong' && event.receiver){
-      try{if('jitterBufferTarget' in event.receiver)event.receiver.jitterBufferTarget=60;}catch{}
-    }
+    AvatarTransport.bindReceiver(pc,event.receiver,playoutMs);
     if(event.track.kind==='audio')attachReplyMeter(demo.mic);};
   pc.onconnectionstatechange=()=>{
     if(demo.pc!==pc)return;
@@ -1029,7 +977,7 @@ async function connectRtc(prepareVideo=false){
   pc.addTransceiver('audio',{direction:'recvonly'});pc.addTransceiver('video',{direction:'recvonly'});
   await pc.setLocalDescription(await pc.createOffer());
   const connMs=reconnectAttempts?18000:10000;
-  await waitForCandidates(pc,!!reconnectAttempts,policy.iceTransportPolicy==='relay');
+  await AvatarTransport.waitForCandidates(pc,!!reconnectAttempts,policy.iceTransportPolicy==='relay');
   if(owner!==demo.ws||demo.pc!==pc||leaving)return;
   const response=await fetch('/api/offer',{method:'POST',headers:{'Content-Type':'application/json','X-Demo-Session':demo.session},body:JSON.stringify(pc.localDescription)});
   if(!response.ok)throw Error('音视频协商失败：'+response.status);

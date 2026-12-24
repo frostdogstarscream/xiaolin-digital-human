@@ -73,6 +73,37 @@ class SessionBuffers(unittest.TestCase):
 
 
 class PacketAlignment(unittest.TestCase):
+    def test_full_preview_advances_uncommitted_silence_only(self):
+        step=load_function('engine50.py','step_audio_packets50')
+        for scenario in ('ready','short','disabled','nonempty','generation','other','active','closing','reset'):
+            with self.subTest(scenario=scenario):
+                state=asr(10)
+                state.advance_idle=scenario!='disabled'
+                state.parent=SimpleNamespace(lock=threading.RLock(),generation=9,
+                    reset_requested=threading.Event(),_active_audio=scenario=='active',
+                    _post_speech_hold=int(scenario=='closing'))
+                if scenario=='reset':state.parent.reset_requested.set()
+                if scenario=='nonempty':
+                    state.output_queue.queue[-1].data=state.frames[-1]=np.ones(320,np.float32)
+                count=15 if scenario=='short' else 19
+                for i in range(count):
+                    p=packet(np.full(320,i+1,np.float32),0)
+                    p.userdata.update(id='old' if scenario=='other' and i==12 else 'one',
+                                      generation=8 if scenario=='generation' else 9)
+                    if not i:p.userdata.update(status='start',_burst_head=True)
+                    state.queue.put(p)
+                received=[]
+                for batch in range(8):
+                    step(state)
+                    window=state.feat_queue.get().reshape(44,320)
+                    for i in range(4):
+                        frame=state.output_queue.get()
+                        np.testing.assert_array_equal(window[30+i],frame.data)
+                        if frame.type==0:
+                            if not received:self.assertEqual(batch*4+i,6 if scenario=='ready' else 10)
+                            received.append(frame.data[0])
+                self.assertEqual(received,list(range(1,count+1)))
+
     def test_missing_future_audio_can_arrive_one_batch_late(self):
         step=load_function('engine50.py','step_audio_packets50')
         state=asr(5)

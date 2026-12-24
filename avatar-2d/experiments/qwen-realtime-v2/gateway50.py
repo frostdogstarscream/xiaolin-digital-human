@@ -17,8 +17,8 @@ from log_writer import DialogueWriter
 from performance_monitor import PerformanceMonitor
 from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, classify, classify_short
 import turn_manager
-from video_policy import (VideoPreparation, adaptive_nvenc, cloud_bundle_host, configure_history,
-                          public_bundle_offer, reuse_nvenc)
+from video_policy import (VideoPreparation, adaptive_nvenc, cloud_bundle_host,
+                          reuse_nvenc)
 from collections import Counter
 from session_lifecycle import SessionLifetime
 # Keep the legacy PCM and echo timing helpers importable by gateway integrations.
@@ -59,7 +59,7 @@ except ImportError:
     if os.environ.get('XIAOLIN_TURN_HOST'):raise
     cloud_runtime=None
 from server import rtc_manager
-from aiortc import RTCSessionDescription,RTCRtpSender
+from rtc_transport import TransportPolicy, negotiate_media, selected_video_codec
 sys.path.insert(0,str(engine.ROOT/'service'))
 from rtc_compat import prepare_local_offer
 from gesture_planner import ActionController
@@ -77,35 +77,6 @@ async def origin_gate(request,handler):
     if origin and origin not in ALLOWED:raise web.HTTPForbidden(text='Origin rejected')
     if request.method not in ('GET','HEAD') and origin not in ALLOWED:raise web.HTTPForbidden()
     return await handler(request)
-
-async def negotiate_media(pc,player,sdp,preparation=None):
-    # aiortc selects common codecs in setRemoteDescription. Setting preferences
-    # afterwards leaves VP8 first on a normal browser offer.
-    pc.addTrack(player.audio)
-    pc.addTrack(player.video)
-    video=next(t for t in pc.getTransceivers() if t.kind=='video')
-    codecs=RTCRtpSender.getCapabilities('video').codecs
-    video.setCodecPreferences(sorted(codecs,key=lambda c:c.name not in ('H264','rtx')))
-    sdp = public_bundle_offer(sdp, cloud_bundle_host(peizong=kiosk.PEIZONG))
-    await pc.setRemoteDescription(RTCSessionDescription(type='offer',sdp=sdp))
-    if preparation is not None:
-        await preparation.bind(video)
-    paced=os.getenv('XIAOLIN_RTP_PACING')=='1'
-    if paced or os.getenv('XIAOLIN_RTP_PROBE')=='1' or getattr(player,'trace_sender',False):
-        from performance_monitor import VideoPacer
-        VideoPacer.install(pc, video.sender,enabled=paced)
-    answer = await pc.createAnswer()
-    if kiosk.PEIZONG and isinstance(player, XiaolinPlayer):
-        player.prepare_render()
-    await pc.setLocalDescription(answer)
-
-
-def selected_video_codec(sdp):
-    payload=re.search(r'^m=video\s+\d+\s+\S+\s+(\d+)',sdp,re.M)
-    if not payload:return None
-    match=re.search(r'^a=rtpmap:'+payload.group(1)+r'\s+([\w-]+)/',sdp,re.M)
-    return match.group(1) if match else None
-
 
 def render_timing(job,event):
     times=[job.get('first_pcm_at'),job.get('first_enqueue_at'),event.get('_read_at'),
@@ -360,7 +331,9 @@ class Session(VoiceInteraction):
         if self.validation:return '你是合成语音测试助手，请直接用一句简短中文回答，最多十五个字。'
         if kiosk.PEIZONG:
             import peizong_search
-            return self.gateway.router.m31.instructions + peizong_search.instructions(self.gateway.settings.value) + extra
+            trial=getattr(getattr(self.gateway,'transport',None),'trial','')
+            return self.gateway.router.m31.instructions + peizong_search.instructions(
+                self.gateway.settings.value, direct_catalog=trial in ('quick','combo')) + extra
         aid=avatar_id or self.current_avatar_id()
         env_fn=getattr(self.gateway,'env_context',None)
         env_ctx=env_fn() if callable(env_fn) else ''
@@ -495,13 +468,16 @@ class Session(VoiceInteraction):
                     if Path('/formal/.validating').read_bytes()==b'control':
                         opt.r=10
                 self.p,self.release_render=renderer.presenter(opt,callback,aid)
+                if (getattr(self,'acceptance',False) and renderer.backend=='dit-v2'
+                        and getattr(self.gateway.transport, 'trial', '') in ('headstart','combo')):
+                    self.p.asr.advance_idle=True
                 player=XiaolinPlayer if (kiosk.PEIZONG or AVATARS==('xiaolin',)) and self.gateway.settings.value['lipsync_backend']=='wav2lip' else HumanPlayer
                 self.player=player(self.p);self.pc=rtc_manager.RTCPeerConnection()
                 if kiosk.PEIZONG and getattr(self,'performance',None):
                     self.player.trace_sender=getattr(self,'acceptance',False)
                     self.player.media_probe=self.performance.start(validation=self.player.trace_sender)
                 data,_=prepare_local_offer(data)
-                await self.lifetime.negotiate(negotiate_media(self.pc,self.player,data['sdp'],self.video_preparation))
+                await self.lifetime.negotiate(negotiate_media(self.pc,self.player,data['sdp'],self.video_preparation,policy=getattr(self.gateway,'transport',None)))
                 if self.closed or self.gateway.owner is not self:
                     raise web.HTTPConflict(text="Session expired")
                 self.video_codec=selected_video_codec(self.pc.localDescription.sdp)
@@ -1028,6 +1004,10 @@ class Session(VoiceInteraction):
             audio_bytes=job['audio_bytes'],queue_frames=self.p.asr.queue.qsize())
 
     def first_voice_chunk(self,job,raw):
+        if (job['turn'].get('model')=='qwen-audio-3.1-realtime-plus' and
+                job['turn'].get('source')=='voice' and len(raw)>=400*48 and
+                getattr(getattr(getattr(self,'p',None),'asr',None),'advance_idle',False)):
+            job['burst_head']=True
         if (AVATARS==('xiaolin',) and job['turn'].get('model')=='qwen-audio-3.1-realtime-flash'
                 and job['turn'].get('source') in ('voice','text','wake_question')
                 and self.gateway.settings.value.get('lipsync_backend')=='wav2lip'):
@@ -1417,6 +1397,8 @@ class Gateway:
         self.knowledge_backends=knowledge_backends
         self.identity_resolver=identity_resolver
         self.lifecycle_counts=Counter()
+        self.transport=TransportPolicy.resolve(
+            bundle_host=cloud_bundle_host(peizong=kiosk.PEIZONG), studio=kiosk.PEIZONG)
         self.render_loader=RenderLoader();self.renderer=None;self.settings_lock=asyncio.Lock();self.assets=None;self.owner=None;self.loop=None
         self.settings=Settings(default_vad_ms=DEFAULT_VAD_MS);self.dlog=DialogueWriter(self.settings.directory);self.validation_log=None;self.http=None;self.router=None;self.monitor=None;self.owner_lock=asyncio.Lock()
         self.fay_runner=None;self.fay_sync_lock=asyncio.Lock();self.fay_refresh_task=None
@@ -1555,7 +1537,7 @@ class Gateway:
         self.router.knowledge_bridge=KnowledgeBridge(self.router,self.knowledge_backends or {},self.identity_resolver)
     async def startup(self,app):
         from aiortc import rtcrtpsender
-        self.rtp_history=configure_history(rtcrtpsender,peizong=kiosk.PEIZONG)
+        self.rtp_history=self.transport.history(rtcrtpsender,dedicated=kiosk.PEIZONG)
         if kiosk.ENABLED:
             kiosk.check_profile(self.settings.value)
             if not kiosk.ADMIN.is_file():raise RuntimeError('Missing local admin credential')
@@ -1728,6 +1710,7 @@ class Gateway:
             voice=cur_voice,
             profile='presenter-formal-50fps',
             video_fps=self.renderer.fps,render_resources=self.renderer.summary(),
+            transport=self.transport.summary(),
             material_version=mat_ver,
             lipsync_backend=self.settings.value['lipsync_backend'],
             lipsync_decoder='original',
@@ -2038,7 +2021,8 @@ class Gateway:
         return web.json_response(dict(deleted=deleted))
     async def rtc_config(self,request):
         config = dict(iceServers=cloud_runtime.ice_servers() if cloud_runtime else [])
-        if config['iceServers'] and cloud_bundle_host(peizong=kiosk.PEIZONG):
+        config['playoutMs'] = self.transport.playout_ms
+        if config['iceServers'] and self.transport.bundle_host:
             config['bundlePolicy'] = 'max-bundle'
         return web.json_response(config)
     async def offer(self,request):
@@ -2164,7 +2148,7 @@ async def main(*,knowledge_backends=None,identity_resolver=None):
     async def gone(request):raise web.HTTPGone()
     # Load matching HTML and scripts once, so a reconnect cannot mix releases.
     script_bytes=b'\n'.join((HERE/name).read_bytes() for name in
-                           ('performance_monitor.js','capture_session.js','demo.js'))
+                           ('rtc_transport.js','performance_monitor.js','capture_session.js','demo.js'))
     if kiosk.ENABLED:
         display_html=render_display((HERE/'index.html').read_text(encoding='utf8'),
                                     script_bytes,peizong=kiosk.PEIZONG)

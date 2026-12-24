@@ -96,7 +96,7 @@ class LayoutTests(unittest.TestCase):
         original = {line.split("  ", 1)[1] for line in baseline.read_text().splitlines()}
         extra = {"avatar-2d/experiments/qwen-realtime-v2/" + name for name in (
             "session_lifecycle.py", "peizong_search.py", "capture_session.js", "video_policy.py",
-            "role_profiles.py", "seed_events.py", "playback_commands.py", "voice_engine.py", "voice_input.py", "voice_policy.py", "realtime_models.py", "render_backend.py", "kiosk_page.py",
+            "role_profiles.py", "seed_events.py", "playback_commands.py", "voice_engine.py", "voice_input.py", "voice_policy.py", "realtime_models.py", "render_backend.py", "rtc_transport.py", "rtc_transport.js", "kiosk_page.py",
         )}
         extra.add("avatar-2d/experiments/presenter-v2-1080/engine_baseline.py")
         for helper in ("lip_stability.py", "render_profiles.py", "render_assets.py"):

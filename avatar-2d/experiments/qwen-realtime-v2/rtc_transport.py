@@ -1,0 +1,227 @@
+"""WebRTC transport policy, per-peer video pacing and decoder recovery."""
+import asyncio
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+import time
+
+from video_policy import configure_history, public_bundle_offer
+
+
+@dataclass(frozen=True)
+class TransportPolicy:
+    bundle_host: str | None = None
+    early_render: bool = False
+    pacing: bool = False
+    probe: bool = False
+    playout_ms: int | None = None
+    smooth: bool = False
+    trial: str = ''
+
+    @classmethod
+    def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
+        env = os.environ if env is None else env
+        trial = ''
+        if studio and (root/'.validating').is_file() and not (root/'activated.json').exists():
+            trial = env.get('AVATAR_RTC_TRIAL', '')
+            if trial not in ('', 'smooth', 'buffer', 'quick', 'headstart', 'history', 'combo'):
+                raise ValueError('Unknown media trial')
+        smooth = trial in ('smooth','combo')
+        return cls(bundle_host=bundle_host, early_render=studio,
+                   pacing=smooth or env.get('XIAOLIN_RTP_PACING')=='1',
+                   probe=env.get('XIAOLIN_RTP_PROBE')=='1',
+                   playout_ms=(90 if trial=='buffer' else 60) if studio else None,
+                   smooth=smooth, trial=trial)
+
+    def history(self, sender_module, *, dedicated):
+        # aiortc reads the same ring size for insertion and retransmission.
+        # Only a dedicated, isolated trial process can expand this at startup.
+        size = configure_history(sender_module, peizong=dedicated)
+        if dedicated and size == 512 and self.trial in ('history', 'combo'):
+            sender_module.RTP_HISTORY_SIZE = size = 1024
+        return size
+
+    def summary(self):
+        return dict(pacing=self.pacing, playout_ms=self.playout_ms,
+                    smooth=self.smooth, trial=self.trial)
+
+
+async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
+    from aiortc import RTCSessionDescription, RTCRtpSender
+    policy = policy or TransportPolicy()
+    # aiortc selects common codecs in setRemoteDescription. Setting preferences
+    # afterwards leaves VP8 first on a normal browser offer.
+    pc.addTrack(player.audio)
+    pc.addTrack(player.video)
+    video=next(t for t in pc.getTransceivers() if t.kind=='video')
+    codecs=RTCRtpSender.getCapabilities('video').codecs
+    video.setCodecPreferences(sorted(codecs,key=lambda c:c.name not in ('H264','rtx')))
+    sdp = public_bundle_offer(sdp, policy.bundle_host)
+    await pc.setRemoteDescription(RTCSessionDescription(type='offer',sdp=sdp))
+    if preparation is not None:
+        await preparation.bind(video)
+    if policy.pacing or policy.probe or getattr(player,'trace_sender',False):
+        VideoPacer.install(pc, video.sender, enabled=policy.pacing, smooth=policy.smooth)
+    answer = await pc.createAnswer()
+    if policy.early_render and callable(getattr(player, "prepare_render", None)):
+        player.prepare_render()
+    await pc.setLocalDescription(answer)
+
+
+def selected_video_codec(sdp):
+    payload=re.search(r'^m=video\s+\d+\s+\S+\s+(\d+)',sdp,re.M)
+    if not payload:return None
+    match=re.search(r'^a=rtpmap:'+payload.group(1)+r'\s+([\w-]+)/',sdp,re.M)
+    return match.group(1) if match else None
+
+
+class VideoPacer:
+    """Pace only the original video SSRC, without queuing frames or touching PTS."""
+
+    def __init__(self, send, ssrc, clock=time.monotonic, sleep=asyncio.sleep, *, enabled=True, smooth=False):
+        self.send, self.ssrc = send, ssrc.to_bytes(4, 'big')
+        self.clock, self.sleep = clock, sleep
+        self.enabled = enabled
+        self.smooth = enabled and smooth
+        self._hooks = []
+        self.packet_count = 0
+        self.last_seq = None
+        self.timestamp = self.last_frame = None
+        self.reset_stats()
+
+    def _hook(self, owner, name, value):
+        attrs = vars(owner)
+        self._hooks.append((owner, name, name in attrs, attrs.get(name), value))
+        setattr(owner, name, value)
+
+    def detach(self, pc):
+        """Undo just this probe's overrides, preserving any subsequent owner's hooks."""
+        for owner, name, existed, original, installed in reversed(self._hooks):
+            if vars(owner).get(name) is installed:
+                if existed:
+                    setattr(owner, name, original)
+                else:
+                    delattr(owner, name)
+        self._hooks.clear()
+        if getattr(pc, "video_pacer", None) is self:
+            del pc.video_pacer
+
+    @classmethod
+    def install(cls, pc, sender, *, enabled=True, smooth=False):
+        # aiortc 1.14 has no public pacing API. Scope this to one DTLS
+        # transport after BUNDLE has selected it. Never patch a global class.
+        transport = sender.transport
+        if not callable(getattr(transport, '_send_rtp', None)) or not hasattr(sender, '_ssrc'):
+            return
+        pacer = cls(transport._send_rtp, sender._ssrc, enabled=enabled, smooth=smooth)
+        encode = getattr(sender, '_next_encoded_frame', None)
+        if not callable(encode):
+            return
+        async def encode_and_count(codec):
+            frame = await encode(codec)
+            pacer.packet_count = len(frame.payloads) if frame else 0
+            return frame
+        pacer._hook(sender, "_next_encoded_frame", encode_and_count)
+        history = getattr(sender, '_RTCRtpSender__rtp_history', None)
+        retransmit = getattr(sender, '_retransmit', None)
+        if isinstance(history, dict) and callable(retransmit):
+            from aiortc.rtcrtpsender import RTP_HISTORY_SIZE
+            async def observe_nack(seq):
+                packet = history.get(seq % RTP_HISTORY_SIZE)
+                pacer.requests += 1
+                if not packet or packet.sequence_number != seq:
+                    pacer.misses += 1
+                if pacer.last_seq is not None and 128 <= (pacer.last_seq-seq) % 65536 < 512:
+                    pacer.late += 1
+                if pacer.last_seq is not None and 512 <= (pacer.last_seq-seq) % 65536 < 1024:
+                    pacer.extended += 1
+                return await retransmit(seq)
+            pacer._hook(sender, "_retransmit", observe_nack)
+        pacer._hook(transport, "_send_rtp", pacer)
+        pc.video_pacer = pacer
+
+    def reset_stats(self):
+        self.peak = self.waits = self.frames = 0
+        self.requests = self.misses = self.late = self.extended = self.peak_burst = 0
+        self.longest = self.oversleep = self.frame_gap = 0.
+
+    def snapshot(self):
+        row = dict(send_gap_ms=round(self.frame_gap*1000, 1), sent_frames=self.frames,
+                   paced_frames=self.frames if self.enabled else 0, max_frame_bytes=self.peak,
+                   nack_requests=self.requests, history_misses=self.misses, nack_age_128_511=self.late,
+                   nack_age_512_1023=self.extended, max_burst_bytes=self.peak_burst,
+                   pacing_waits=self.waits, max_pacing_ms=round(self.longest*1000, 2),
+                   max_pacing_oversleep_ms=round(self.oversleep*1000, 2))
+        self.reset_stats()
+        return row
+
+    async def __call__(self, packet):
+        # Exclude RTCP (including compound packets), audio, and RTX.
+        if len(packet)>=12 and not 192<=packet[1]<=223 and packet[8:12]==self.ssrc:
+            stamp = packet[4:8]
+            if self.timestamp != stamp:
+                self.timestamp, self.start, self.size, self.waited = stamp, self.clock(), 0, 0.
+                if self.last_frame is not None:
+                    self.frame_gap = max(self.frame_gap, self.start-self.last_frame)
+                # Bound smoothing by time remaining before the next 50 Hz
+                # frame. After a late frame do not build up another backlog.
+                if self.smooth:
+                    late = max(0., self.start-self.last_frame-.020) if self.last_frame is not None else 0.
+                    self.span = max(0., .008-late)
+                self.last_frame = self.start
+                self.frames += 1
+                self.index = self.burst = 0
+                self.count = self.packet_count
+            self.last_seq = int.from_bytes(packet[2:4], 'big')
+            # Spread the *whole* access unit across at most 15 ms. Compute
+            # each deadline from the frame start, so late wakeups don't add up.
+            groups = min(9, (self.count+4)//5) if self.enabled else 0
+            if self.smooth:
+                groups = min(groups, 5) if self.count >= 10 else 0
+            slot = self.index*groups//max(1,self.count)
+            target = min(self.span if self.smooth else .015, self.count*.00048)*slot/max(1,groups-1)
+            delay = target - (self.clock()-self.start)
+            if delay > .0005 and self.index < self.count:
+                before = self.clock()
+                await self.sleep(delay)
+                elapsed = self.clock()-before
+                self.oversleep = max(self.oversleep,elapsed-delay)
+                self.waited += elapsed
+                self.longest = max(self.longest,self.waited)
+                self.waits += 1
+                self.burst = 0
+            self.index += 1
+            self.burst += len(packet)
+            self.peak_burst = max(self.peak_burst,self.burst)
+            self.size += len(packet)
+            self.peak = max(self.peak,self.size)
+        return await self.send(packet)
+
+
+def recover_video(self, pc, now, row):
+    # Only this session's active video sender. Never let client metrics
+    # change bitrate, resolution, frame rate or audio/video buffering.
+    if (not pc or pc.connectionState!='connected' or not row.get('can_refresh')
+            or row.get('framesDecoded')!=0 or row.get('video_received',0)<=0):
+        self.zero_decode = 0
+        return
+    if self.last is None or now-self.last>1.8:
+        self.zero_decode = 0
+    self.zero_decode += 1
+    if self.zero_decode < 2 or (self.last_refresh is not None and now-self.last_refresh<3):
+        return
+    self.last_refresh = now
+    row['refresh_requested'] = 0
+    try:
+        for sender in pc.getSenders():
+            if getattr(getattr(sender,'track',None),'kind',None)=='video':
+                # aiortc uses the same synchronous hook for inbound PLI.
+                send_keyframe = getattr(sender,'_send_keyframe',None)
+                if callable(send_keyframe):
+                    send_keyframe()
+                    row['refresh_requested'] = 1
+                break
+    except Exception:
+        # Feedback is best effort, including during peer teardown.
+        return

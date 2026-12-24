@@ -1,0 +1,127 @@
+// Connection policy only. State belongs to one peer, never to an avatar name.
+(function(root){
+'use strict';
+function mediaRoute(config,attempt,route,firefox){
+  // Never substitute a plaintext endpoint for TURN over TLS. Keep ordinary routing by default.
+  if(!attempt&&route==='udp'&&Array.isArray(config.iceServers)){
+    const iceServers=config.iceServers.flatMap(server=>{
+      const urls=[].concat(server.urls).filter(u=>typeof u==='string'&&/^turn:/i.test(u))
+        .map(u=>u.replace('transport=tcp','transport=udp'));
+      return urls.length?[{...server,urls:[...new Set(urls)]}]:[];
+    });
+    if(iceServers.length)return {...config,iceServers,iceTransportPolicy:'relay'};
+  }
+  const result={...config,iceTransportPolicy:attempt?'relay':'all'};
+  // Keep the previous full relay retry if this browser cannot use one transport.
+  if(attempt && result.bundlePolicy==='max-bundle')delete result.bundlePolicy;
+  if(firefox&&Array.isArray(config.iceServers)){
+    result.iceServers=config.iceServers.map(server=>{
+      const urls=Array.isArray(server.urls)?server.urls:[server.urls];
+      return {...server,urls:[...new Set(urls.flatMap(u=>typeof u==='string'&&u.startsWith('turn:')&&u.includes('transport=tcp')?[u.replace('transport=tcp','transport=udp'),u]:[u]))]};
+    });
+  }
+  return result;
+}
+function waitForCandidates(pc,retry,relayOnly=false){
+  return new Promise((resolve,reject)=>{
+    let deadline,early;
+    const finish=()=>{
+      clearTimeout(deadline);clearTimeout(early);
+      pc.removeEventListener('icecandidate',candidate);
+      pc.removeEventListener('icegatheringstatechange',check);
+      if(pc.localDescription?.sdp?.includes('a=candidate:'))resolve();
+      else reject(Error('音视频候选收集超时'));
+    };
+    const candidate=e=>{if(e.candidate===null)finish();else check();};
+    const check=()=>{
+      if(pc.iceGatheringState==='complete')return finish();
+      // Only shorten the first attempt when both direct and fallback routes exist.
+      if(relayOnly && early===null && / typ relay\b/.test(pc.localDescription?.sdp||''))return finish();
+      if(!retry&&early===null){
+        const sdp=pc.localDescription?.sdp||'';
+        if(/^a=candidate:\S+ 1 udp .* typ srflx\b/im.test(sdp)&&
+           /^a=candidate:\S+ 1 udp .* typ relay\b/im.test(sdp))finish();
+      }
+    };
+    deadline=setTimeout(finish,retry?12000:8000);
+    if(!retry||relayOnly)early=setTimeout(()=>{early=null;check();},relayOnly?400:200);
+    pc.addEventListener('icecandidate',candidate);
+    pc.addEventListener('icegatheringstatechange',check);
+    check();
+  });
+}
+  // A connected peer can continue receiving complete frames indefinitely
+  // while decoding none. freezeCount alone only changes once video resumes.
+  function recoveryPlan(){
+    let stalled=0,reboundAt=null,lastReconnect=-Infinity;
+    function reset(){stalled=0;reboundAt=null;}
+    function observe(row,now,idle){
+      if(!row||!Number.isFinite(row.framesDecoded)||row.window_ms<500||row.window_ms>1800){
+        reset();return;
+      }
+      row.can_refresh=1;
+      if(row.framesDecoded>0&&row.presented_fps!==0){reset();return;}
+      stalled+=row.window_ms;
+      row.stall_ms=stalled;
+      // Never replace a playing stream in the middle of a turn. The
+      // sender can still refresh video independently during speech.
+      if(!idle)return;
+      if(reboundAt===null&&stalled>=3900){
+        reboundAt=stalled;row.recover_stream=1;
+      }else if(reboundAt!==null&&stalled-reboundAt>=2900&&now-lastReconnect>=60000){
+        lastReconnect=now;row.reconnect_idle=1;
+      }
+    }
+    return {reset,observe};
+  }
+
+  function idle(demo){
+    return !(demo.userSpeaking||demo.speaking||demo.coordinating||demo.thinking||
+      demo.wakeState==='checking'||(demo.mic&&demo.micDb>=(demo.settings?.listen_db_threshold??-40)));
+  }
+
+
+const pairs=new WeakMap();
+function bindReceiver(pc, receiver, target){
+  if(!receiver || ![60,90].includes(target))return;
+  const kind=receiver.track?.kind;
+  if(kind!=='audio' && kind!=='video')return;
+  let pair=pairs.get(pc);
+  if(!pair){pair={};pairs.set(pc,pair);}
+  pair[kind]=receiver;
+  if(!pair.video || !pair.audio)return;
+  const tracks=[pair.audio,pair.video];
+  if(!tracks.every(r=>'jitterBufferTarget' in r))return;
+  let prior;
+  try{
+    prior=tracks.map(r=>r.jitterBufferTarget);
+    for(const r of tracks)r.jitterBufferTarget=target;
+  }catch{
+    if(prior)tracks.forEach((r,i)=>{try{r.jitterBufferTarget=prior[i];}catch{}});
+  }
+}
+function frameStats(){
+  let present,receive,number,peak=0,network=0,decode=0,skipped=0;
+  return {
+    observe(meta){
+      const {presentedFrames:n,presentationTime:p,receiveTime:r,processingDuration:d}=meta;
+      if(n>number){
+        skipped+=n-number-1;
+        if(Number.isFinite(p-present))peak=Math.max(peak,p-present);
+        if(Number.isFinite(r-receive))network=Math.max(network,r-receive);
+      }
+      if(Number.isFinite(d))decode=Math.max(decode,d*1000);
+      number=n;present=p;receive=r;
+    },
+    read(){
+      const out={callback_skips:skipped,present_gap_ms:Math.round(peak),
+        receive_gap_ms:Math.round(network),decode_peak_ms:Math.round(decode)};
+      peak=network=decode=skipped=0;
+      return out;
+    }
+  };
+}
+const api={mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,frameStats};
+if(typeof module==='object' && module.exports)module.exports=api;
+else root.AvatarTransport=api;
+})(globalThis);
