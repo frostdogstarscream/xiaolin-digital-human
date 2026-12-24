@@ -72,6 +72,7 @@ class VoiceAuditTests(unittest.TestCase):
                 ve.validate_artifacts(src,[self.plan],[self.attempt])
 
     def test_reject_unmatched_slot_and_guard_precedence(self):
+        self.assertEqual(self.check(error='disconnected',stats={},result={})[0]['reason'],'connection_lost')
         self.assertEqual(self.check(error='{"why": "InternalError"}',parallel=True)[0]['reason'],'guard_stop')
         self.row['slot'] = 'M02'
         with self.assertRaises(ValueError):

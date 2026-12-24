@@ -32,6 +32,8 @@ def classify(w, row, plan, count):
     err = str(w.get('error') or '')
     if w.get('parallel') or row['status'] in ('parallel', 'guard_stop'):
         return 'guard_stop'
+    if not stats and 'disconnected' in err:
+        return 'connection_lost'
     if (stats.get('voice', {}).get('lifecycle', {}).get('provider_internal_error')
             or re.search(r'"why"\s*:\s*"InternalError"', err)):
         return 'internal_error'
