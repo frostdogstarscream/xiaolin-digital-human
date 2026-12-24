@@ -47,7 +47,7 @@ const records=/*OBSERVATIONS*/[];
 const $=id=>document.getElementById(id);
 const fields={framesDecoded:'解码帧数',freezeCount:'冻结次数',video_lost:'视频丢包',audio_lost:'音频丢包',video_kbps:'视频 kbps',rtt_ms:'往返 ms',send_gap_ms:'发送间隔 ms',max_burst_bytes:'最大发送突发 B',nack_requests:'请求补包',history_misses:'缓存未命中',receive_gap_ms:'接收间隔 ms',present_gap_ms:'提交间隔 ms',playout_target_ms:'缓冲目标 ms',video_buffer_ms:'视频缓冲 ms',audio_buffer_ms:'音频缓冲 ms',loop_delay_ms:'循环延迟 ms'};
 const reasons={freezeCount:'冻结',video_lost:'视频丢包',audio_lost:'音频丢包',framesDropped:'丢帧',decode_stall:'解码停顿',presentation:'提交间隔过长',reception:'接收间隔过长',recover_stream:'重新绑定',reconnect_idle:'空闲重连',refresh_requested:'刷新请求'};
-const modes={ordinary:'普通问答',relay:'TURN/UDP',relay_tcp:'TURN/TCP',weak:'TCP 弱网',reconnect:'重连',direct:'自动恢复',tcp_probe:'TCP 序号观测',weak_probe:'弱网序号观测',rate_only:'仅限速',stall_only:'仅停发'};
+const modes={ordinary:'普通问答',relay:'TURN/UDP',relay_tcp:'TURN/TCP',weak:'TCP 弱网',reconnect:'重连',direct:'自动恢复',tcp_probe:'TCP 序号观测',weak_probe:'弱网序号观测',rate_only:'仅限速',stall_only:'仅停发',calibrated:'校准计时弱网'};
 const states={late:'欢迎语迟到',one_sample:'仅一次声音',no_sound_observed:'观察期无声',incomplete:'计量不全',ok:'完成',wake_audio_missing:'未测到唤醒声音',review:'待复核',guard_stop:'保护中止'};
 // Old reports keep their original fields when send-side tracing was off.
 for(const [stream,label] of [['audio','音频'],['video','视频'],['rtx','视频重传']]){

@@ -26,17 +26,35 @@ class Downlink:
         self.deadline = start
         self.pauses = self.size = 0
 
-    def schedule(self, now, count):
+    def schedule(self, now, count, *, timer_credit=0.):
+        # Optional, bounded compensation for the previous timer overshoot.
+        # Never bank idle time, socket backpressure or an injected stall.
+        base = max(now - max(0., min(timer_credit, .016)), self.deadline)
         if self.stall and now >= self.next:
-            self.deadline = max(now, self.deadline) + self.stall
+            base = max(now, self.deadline) + self.stall
             self.next += (1 + int((now-self.next)/self.period))*self.period
             self.pauses += 1
         self.size += count
-        self.deadline = max(now, self.deadline) + (count/self.rate if self.rate else 0)
+        self.deadline = base + (count/self.rate if self.rate else 0)
         return self.deadline
 
 
-async def serve_link(host, port, local_port, ready, stats, *, shape=True, observer=None, profile="weak"):
+async def wait_until(due, scheduled_at):
+    # A small block can use less than one scheduler tick. Carry only
+    # the unused credit from schedule(), never additional processing time.
+    if due <= scheduled_at:
+        return min(scheduled_at - due, .016)
+    remaining = due - time.perf_counter()
+    if remaining <= 0:
+        return 0.
+    while remaining > 0:
+        await asyncio.sleep(remaining)
+        remaining = due - time.perf_counter()
+    return min(-remaining, .016)
+
+
+async def serve_link(host, port, local_port, ready, stats, *, shape=True, observer=None, profile="weak",
+                     calibrated=False):
     if profile not in PROFILES:
         raise ValueError("Unknown link profile")
 
@@ -46,11 +64,13 @@ async def serve_link(host, port, local_port, ready, stats, *, shape=True, observ
         record = None
         try:
             source, remote = await asyncio.wait_for(asyncio.open_connection(host, port), 5)
-            link = Downlink.for_profile(time.monotonic(), profile)
+            clock = time.perf_counter if calibrated else time.monotonic
+            link = Downlink.for_profile(clock(), profile)
             stats.append(link)
             record = observer(link) if observer else None
 
             async def pump(reader, writer, limit=False):
+                timer_credit = 0.
                 while True:
                     block = await reader.read(16384)
                     if not block:
@@ -58,9 +78,12 @@ async def serve_link(host, port, local_port, ready, stats, *, shape=True, observ
                     if limit and record:
                         record.feed(block)
                     if limit and shape:
-                        due = link.schedule(time.monotonic(), len(block))
-                        if due > time.monotonic():
-                            await asyncio.sleep(max(0, due-time.monotonic()))
+                        now = clock()
+                        due = link.schedule(now, len(block), timer_credit=timer_credit)
+                        if calibrated:
+                            timer_credit = await wait_until(due, now)
+                        elif due > clock():
+                            await asyncio.sleep(max(0, due-clock()))
                     writer.write(block)
                     await writer.drain()
 

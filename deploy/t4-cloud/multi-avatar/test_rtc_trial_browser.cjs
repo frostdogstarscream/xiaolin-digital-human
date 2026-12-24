@@ -16,7 +16,7 @@ test('reject any mixed model, non-test role, different release or active session
 
 test('only the approved plain TURN endpoint is redirected to the chosen loopback port',async()=>{
   const origin='turn:192.0.2.94:6478?transport=tcp';
-  for(const [mode,port] of [['weak',19485],['tcp_probe',19486],['weak_probe',19487],['rate_only',19490],['stall_only',19491]]){
+  for(const [mode,port] of [['weak',19485],['tcp_probe',19486],['weak_probe',19487],['rate_only',19490],['stall_only',19491],['calibrated',19492]]){
     const scripts=[];
     const page={goto:url=>url,addInitScript:(fn,arg)=>scripts.push([fn,arg])};
     await instrument(page,mode);

@@ -30,6 +30,15 @@ class TrialLinkTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Downlink.for_profile(0, 'other')
 
+    def test_timer_credit_never_prepays_bytes_or_erases_a_stall(self):
+        link = Downlink(0)
+        self.assertAlmostEqual(link.schedule(0,7500), .010)
+        self.assertAlmostEqual(link.schedule(.017,7500,timer_credit=.007), .020)
+        self.assertAlmostEqual(link.schedule(.04,7500,timer_credit=5.), .034)
+        self.assertAlmostEqual(link.schedule(.6,7500), .61)
+        self.assertAlmostEqual(link.schedule(6.,7500,timer_credit=.016), 6.31)
+        self.assertEqual(link.pauses, 1)
+
     def test_receiver_skips_and_peer_change_are_not_loss(self):
         frames = list(frame_rows([[1, 10, 4, 2, 12], [4, 50, 44, 2, 54],
                                    [1, 700, None, 5, 709], [2, 720, None, 7, 725]]))
@@ -105,3 +114,20 @@ class TrialLinkTests(unittest.TestCase):
             dict(packets=1,missing=0,late=0,size=13)])
         with self.assertRaises(ValueError):
             reader.feed(bytes.fromhex('ff000000'))
+
+
+class TimerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_small_blocks_carry_only_unused_wait_credit(self):
+        from rtc_trial_link import wait_until
+        from unittest.mock import patch
+        link = Downlink(0)
+        due = link.schedule(0,3750)
+        with patch('rtc_trial_link.time.perf_counter',side_effect=[0.,.015]):
+            credit = await wait_until(due, 0.)
+        self.assertAlmostEqual(credit, .010)
+        for target in (.010,.015,.020):
+            due = link.schedule(.015,3750,timer_credit=credit)
+            self.assertAlmostEqual(due,target)
+            if target < .020:
+                credit = await wait_until(due,.015)
+        self.assertAlmostEqual(link.schedule(1.,3750),1.005)

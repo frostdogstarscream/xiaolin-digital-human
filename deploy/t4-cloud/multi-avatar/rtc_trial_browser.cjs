@@ -2,7 +2,7 @@
 // Only install on the disposable test page. Redirect TCP solely when the
 // approved TURN origin matches, leaving TLS and other destinations alone.
 async function instrument(p,mode){
-   if(['weak','tcp_probe','weak_probe','rate_only','stall_only'].includes(mode))await p.addInitScript(port=>{
+   if(['weak','tcp_probe','weak_probe','rate_only','stall_only','calibrated'].includes(mode))await p.addInitScript(port=>{
     const Peer=window.RTCPeerConnection;
     window.RTCPeerConnection=class extends Peer{
      constructor(config){
@@ -14,7 +14,7 @@ async function instrument(p,mode){
       super({...config,iceServers,iceTransportPolicy:'relay'});
      }
     };
-   },{weak:19485,tcp_probe:19486,weak_probe:19487,rate_only:19490,stall_only:19491}[mode]);
+   },{weak:19485,tcp_probe:19486,weak_probe:19487,rate_only:19490,stall_only:19491,calibrated:19492}[mode]);
    await p.addInitScript(()=>{
     window.trialFrames=[];
     document.addEventListener('DOMContentLoaded',()=>{
@@ -25,7 +25,7 @@ async function instrument(p,mode){
      };v.requestVideoFrameCallback(tick);
     });
    });
-   if(['relay_tcp','weak','tcp_probe','weak_probe','rate_only','stall_only'].includes(mode)){
+   if(['relay_tcp','weak','tcp_probe','weak_probe','rate_only','stall_only','calibrated'].includes(mode)){
     const goto=p.goto.bind(p);
     p.goto=(url,...args)=>goto(url+'?rtc_route=tcp',...args);
    }
@@ -119,7 +119,7 @@ async function lateWake(page) {
 // The caller owns the idle-session guard, TLS pin and disposable browser.
 // Pass the preparation result of peizong_voice_test.prepare and the session health.
 async function runTrial({browser,run,mode,health,release,collect,observeLate=false}) {
-  if(!['ordinary','reconnect','relay','relay_tcp','weak','tcp_probe','weak_probe','rate_only','stall_only','direct'].includes(mode))
+  if(!['ordinary','reconnect','relay','relay_tcp','weak','tcp_probe','weak_probe','rate_only','stall_only','calibrated','direct'].includes(mode))
     throw Error('Unknown B3 test');
   if(!/^[a-f0-9]{12}$/.test(release)||health.release_id!==release||
      health.model!=='qwen-audio-3.1-realtime-flash'||health.avatar_id!=='peizong'||
@@ -132,7 +132,7 @@ async function runTrial({browser,run,mode,health,release,collect,observeLate=fal
       await instrument(page,mode);
       page.close=async(...args)=>{
         try{
-          const follow=['tcp_probe','weak_probe','rate_only','stall_only'].includes(mode)||(mode==='weak'&&observeLate);
+          const follow=['tcp_probe','weak_probe','rate_only','stall_only','calibrated'].includes(mode)||(mode==='weak'&&observeLate);
           const late=follow?await lateWake(page):[];
           const data=await page.evaluate(()=>({frames:window.trialFrames,events:window.trialEvents}));
           const wakes=await page.evaluate(()=>window.probe?.wakeTrace||[]);
@@ -143,7 +143,7 @@ async function runTrial({browser,run,mode,health,release,collect,observeLate=fal
     }catch(error){await close();throw error;}
   }};
   const scenario=mode==='direct'?'basic':
-    ['weak','tcp_probe','weak_probe','rate_only','stall_only'].includes(mode)?'relay_tcp':mode;
+    ['weak','tcp_probe','weak_probe','rate_only','stall_only','calibrated'].includes(mode)?'relay_tcp':mode;
   return run(wrapper,'https://127.0.0.1:6445',scenario);
 }
 
