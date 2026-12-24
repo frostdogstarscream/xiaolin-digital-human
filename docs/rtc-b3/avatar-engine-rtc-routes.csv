@@ -1,0 +1,13 @@
+run,tier,probe,ms,injected,offerMs,mdns,srflx,answerMs,selected,readyMs,reflexiveMs
+28751d8f69b5-direct,1,False,658,True,,,,,,,
+28751d8f69b5-direct,2,False,2366,True,,,,,,,
+28751d8f69b5-direct,3,False,5714,,5854,0,0,6617,tcp,7297,
+28751d8f69b5-direct,1,True,36275,,,,,,,,36328
+28751d8f69b5-direct,1,True,67275,,,,,,,,67309
+28751d8f69b5-direct,1,False,69197,,69316,1,1,75735,prflx,75875,69260
+e8fda45f00c5-direct,1,False,548,True,,,,,,,
+e8fda45f00c5-direct,2,False,2288,True,,,,,,,
+e8fda45f00c5-direct,3,False,5498,,5662,0,0,6412,tcp,6992,
+e8fda45f00c5-direct,1,True,36312,,,,,,,,36389
+e8fda45f00c5-direct,1,True,66312,,,,,,,,66354
+e8fda45f00c5-direct,1,False,68568,,68860,1,1,69547,prflx,69640,68860
