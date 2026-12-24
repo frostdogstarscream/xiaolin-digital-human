@@ -1,9 +1,11 @@
 import asyncio
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from lab_services import Catalogue, CharacterIndex, LabPort, TENANT, open_store
 from scoped_dialogue import Binding, Dialogue, Policy, Rejected
@@ -127,6 +129,48 @@ class ScopeTests(unittest.IsolatedAsyncioTestCase):
             replace(a.binding, visitor="visitor:other")
         with self.assertRaises(Rejected):
             Dialogue(a.binding, b.policy, b.search, a.memory, a.local, a.fay, a.current)
+
+    async def test_live_memory_path_swap_blocks_read_and_delivery_on_open_connections(self):
+        a, b = self.connect(), self.connect(TWO)
+        self.assertEqual(await b.delivered(await b.ask(QUESTION)), "saved")
+        with patch.dict(a.memory.sdk.store.paths, {ONE: b.memory.sdk.store.paths[TWO]}):
+            with self.assertRaisesRegex(Rejected, "forbidden"):
+                await a.ask(QUESTION, recall=True)
+            self.assertIsNone(a.pending)
+            self.assertFalse(a.local.calls["answer"])
+            self.assertEqual(await a.delivered(await a.ask(QUESTION)), "forbidden")
+            self.assertIn("十一点", (await b.ask(QUESTION, recall=True)).text)
+        with closing(sqlite3.connect(self.root / (TWO+"memory"))) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM documents").fetchone(), (1,))
+        self.assertFalse((await a.ask(QUESTION, recall=True)).references)
+        self.assertEqual(await a.delivered(await a.ask(QUESTION)), "saved")
+
+    async def test_live_catalogue_swap_or_ambiguous_owner_blocks_faq_search_and_fay(self):
+        a = self.connect()
+        for path in (self.books[TWO].sdk.store.paths[TWO], a.memory.sdk.store.paths[ONE]):
+            with patch.dict(a.search.sdk.store.paths, {ONE: path}):
+                for fay in (True, False):
+                    d = self.connect(fay_dialogue=fay)
+                    for query in (QUESTION, "几点开放"):
+                        with self.assertRaises(Rejected):
+                            await d.ask(query)
+                        self.assertIsNone(d.pending)
+                        self.assertFalse(d.local.calls["answer"] + d.fay.calls["answer"])
+        with closing(sqlite3.connect(self.root / (ONE+"catalogue"))) as db, db:
+            db.execute("INSERT INTO lab_owner SELECT owner FROM lab_owner")
+        with self.assertRaisesRegex(Rejected, "forbidden"):
+            await a.ask(QUESTION)
+        self.assertIn("十一点", (await self.connect(TWO).ask(QUESTION)).text)
+
+    async def test_unapproved_content_in_bound_db_never_reaches_responder(self):
+        a = self.connect()
+        self.assertIn("九点", (await a.ask("几点开放")).text)
+        with closing(sqlite3.connect(self.root / (ONE+"catalogue"))) as db, db:
+            db.execute("UPDATE documents SET content='今天十一点开放。'")
+        with self.assertRaisesRegex(Rejected, "unavailable"):
+            await a.ask("几点开放")
+        self.assertEqual(a.local.calls["answer"], 1)
+        self.assertFalse((await a.ask(QUESTION)).references)
 
     async def test_timeouts_failures_and_forbidden_tools_have_no_second_responder(self):
         a = self.connect(fay_dialogue=True)

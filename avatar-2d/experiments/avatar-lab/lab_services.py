@@ -15,8 +15,9 @@ LAB = Path(__file__).resolve().parent
 sys.path[:0] = [str(LAB.parent / "qwen-realtime-v2"),
                 str(LAB.parents[2] / "ai-knowledge/src")]
 from ai_knowledge import KnowledgeSDK, RequestContext
-from ai_knowledge.adapters.sqlite import initialize_empty
+from ai_knowledge.adapters.sqlite import SQLiteStore, initialize_empty
 from ai_knowledge.contracts import Evidence, Rejected, RetrievalResult
+from ai_knowledge.sdk import Workers
 
 TENANT = "fictional-studio"
 SHARED = "curator:catalogue"
@@ -77,11 +78,32 @@ def owner_stamp(path, owner, *, create):
             raise ValueError("Store does not match role and resource")
 
 
+class LabStore(SQLiteStore):
+    """Verify the database in the same transaction that reads or modifies it."""
+    def __init__(self, role, path, workers, stamp):
+        super().__init__(TENANT, {role: path}, SHARED, workers)
+        self._stamp = stamp
+
+    async def access(self, ctx, fn, write=False):
+        def checked(db):
+            rows = db.execute("SELECT owner FROM lab_owner LIMIT 2").fetchall()
+            if len(rows) != 1 or rows[0][0] != self._stamp:
+                raise Rejected("forbidden")
+            return fn(db)
+        return await super().access(ctx, checked, write)
+
+
 async def open_store(path, role, kind, index, *, create=False, articles=()):
     """Only trusted, pre-resolved locations. Never create an empty replacement on read."""
     stamp = "/".join((TENANT, role, kind, index.name))
     await asyncio.to_thread(owner_stamp, path, stamp, create=create)
-    sdk = KnowledgeSDK.sqlite(tenant=TENANT, paths={role: path}, shared_user=SHARED, models=index)
+    workers = Workers()
+    try:
+        store = LabStore(role, path, workers, stamp)
+    except BaseException:
+        workers.pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    sdk = KnowledgeSDK(store, index, workers)
     try:
         if create and articles:
             turn = uuid4().hex
@@ -101,6 +123,7 @@ class Catalogue:
     def __init__(self, sdk, role, revision, approved):
         self.sdk, self.role, self.revision = sdk, role, revision
         self.faq = {key(q): answer for q, answer in approved}
+        self.approved = frozenset((q, answer) for q, answer in approved)
         if len(self.faq) != len(approved) or "" in self.faq:
             raise ValueError("Ambiguous approved question")
 
@@ -124,14 +147,18 @@ class Catalogue:
                 rows = await self.sdk.store.list_visible(ctx, "knowledge")
             ctx.check()
             hits = [r for r in rows if key(r["title"]) == normalized
-                    and r["content"] == self.faq[normalized]]
+                    and r["content"] == self.faq[normalized]
+                    and (r["title"], r["content"]) in self.approved]
             if len(hits) == 1:
                 row = hits[0]
                 item = Evidence(row["id"], row["title"], row["content"], 1.,
                                 self.role, version=str(self.revision))
                 return RetrievalResult(ctx.trace_id, "ok", [item], {"route": "faq"})
             return RetrievalResult(ctx.trace_id, "no_match")
-        return await self.sdk.knowledge.search(ctx, query)
+        result = await self.sdk.knowledge.search(ctx, query)
+        if any((item.title, item.content) not in self.approved for item in result.evidence):
+            raise Rejected("unavailable")
+        return result
 
 
 @dataclass(frozen=True, slots=True)

@@ -4,7 +4,7 @@
 
 ## 体验入口
 
-先看 [Windows 本机试用包](avatar-engine-e-package.md)。解压后运行 `AvatarStudio.exe`，选择琥珀与青蓝，先试同一个开放时间问题，再编辑一名角色、切换版本、回滚，最后看验收演练。角色和资料均虚构。试用包不包含真实模型、业务角色、音视频素材、服务器脚本或访问凭据。
+先看 [E3 Windows 本机试用包](avatar-engine-e3-isolation.md)。解压后运行 `AvatarStudio.exe`，选择琥珀与青蓝，先试同一个开放时间问题，再编辑一名角色、切换版本、回滚，最后看验收演练。角色和资料均虚构。试用包不包含真实模型、业务角色、音视频素材、服务器脚本或访问凭据。
 
 ## 实现和证据
 
@@ -20,9 +20,10 @@
 | [C2](avatar-engine-c2-offline.md) | 角色、素材引用、版本、启停、并发冲突与回滚 | `03d74e7` |
 | [D](avatar-engine-d-offline.md) | 双角色六步升级与故障演练，真实本机检索和口型，模型事件回放 | `ad94b22` |
 | [E1](avatar-engine-e-offline.md) | 本地管理界面、固定口型、虚构角色的版本切换与隔离 | `ba3a89c` |
-| [E2](avatar-engine-e-package.md) | Windows 便携包、自检和解包后的浏览器复验 | `9f7f85f` 及本次复验 |
+| [E2](avatar-engine-e-package.md) | Windows 便携包、自检和解包后的浏览器复验 | `9f7f85f` → `b752f69` |
+| [E3](avatar-engine-e3-isolation.md) | 单角色配置损坏恢复、读写事务内归属校验和重新打包 | `5e7ac16` 及本次复验 |
 
-最终运行网关 373 项 Python、51 项 JavaScript，部署工具 104 项 Python、8 项 JavaScript，工作台 31 项 Python，全部通过。合计 567 项。另做源码和压缩包两次浏览器流程，各 139 个本机页面请求，含桌面和 15 种宽度。这些数值只代表本机开发验证。
+最终运行网关 373 项 Python、51 项 JavaScript，部署工具 104 项 Python、8 项 JavaScript，工作台 38 项 Python，全部通过。合计 574 项。另做源码和压缩包两次浏览器流程，各 168 个本机页面请求，含桌面、15 种宽度和故障恢复。这些数值只代表本机开发验证。
 
 ## 仍锁定的真实关卡
 
