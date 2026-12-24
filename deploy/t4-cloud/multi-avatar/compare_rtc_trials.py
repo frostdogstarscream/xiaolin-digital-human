@@ -49,7 +49,7 @@ SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'grace': ('b4early','b4grace'),
             'pressure': ('b4slice','b4slice'),
             'receiver': ('b4slice','b4slice'),
-            'main': ('b4slice','b4main'),
+            'main': ('b4slice','b4main'), 'rates': ('b4slice','b4rates'),
             'relay-start': ('b4slice', 'b4start'), 'align': ('b4slice','b4align')}
 
 
@@ -63,6 +63,17 @@ def verify_switch(row, switch, enabled):
             or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
         raise ValueError('Unverified runtime switch '+row['run'])
+    if switch=='rates':
+        if (row.get('meter_result')!=('observed' if enabled else 'off')
+                or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'
+                or row.get('relay_start') or row.get('repair_meter')):
+            raise ValueError('Unexpected rate trace state '+row['run'])
+        if enabled and (row.get('rate_start')!='8000000' or row.get('rate_open')!='8000000'
+                         or int(row.get('rate_payload') or 0)<=0 or row.get('rate_errors')!='0'
+                         or int(row.get('rate_first_rtp') or 0)<=int(row['rate_payload'])):
+            raise ValueError('Missing first frame trace '+row['run'])
+    elif row.get('meter_result'):
+        raise ValueError('Unexpected rate trace '+row['run'])
     if switch=='main':
         profiles=('4d002a',) if enabled else ('42002a','42e02a')
         if (row.get('encoding_case')!=('main' if enabled else 'baseline') or row.get('encoding_check')!='ok'

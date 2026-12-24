@@ -29,6 +29,7 @@ class TransportPolicy:
     repair_meter: bool = False
     relay_recovery: bool = False
     main_trial: bool = False
+    rate_meter: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -49,6 +50,11 @@ class TransportPolicy:
         meter = env.get('AVATAR_RTC_REPAIR_METER','') if trial=='b3' else ''
         recovery = env.get('AVATAR_RTC_RELAY_RECOVERY','') if trial=='b3' else ''
         main = env.get('AVATAR_RTC_MAIN','') if trial=='b3' else ''
+        rates = env.get('AVATAR_RTC_RATE_METER','') if trial=='b3' else ''
+        if rates and (rates!='1' or env.get('AVATAR_RTC_SLICE')!='1' or main or recovery or meter
+                      or start or buffer or any(env.get(k)=='1' for k in (
+                          'AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
+            raise ValueError('Isolate the encoder rate trace')
         if main and (main!='6800' or env.get('AVATAR_RTC_SLICE')!='1' or recovery or meter or start or buffer
                      or any(env.get(k)=='1' for k in ('AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
             raise ValueError('Isolate the Main trial')
@@ -74,7 +80,7 @@ class TransportPolicy:
                    relay_start=bool(start),
                    repair_meter=bool(meter),
                    relay_recovery=bool(recovery),
-                   main_trial=bool(main),
+                   main_trial=bool(main), rate_meter=bool(rates),
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -92,6 +98,7 @@ class TransportPolicy:
                     **({'small_tcp': True} if self.small_tcp else {}),
                     **({'relay_start': '5m'} if self.relay_start else {}),
                     **({'repair_meter': True} if self.repair_meter else {}),
+                    **({'rate_meter': True} if self.rate_meter else {}),
                     **({'main_kbps': 6800} if self.main_trial else {}),
                     **({'relay_recovery': True} if self.relay_recovery else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
@@ -129,6 +136,96 @@ def relay_only_offer(sdp):
     """Check the unfiltered offer. Relay type alone does not identify TURN/TCP."""
     candidates = [line.split() for line in sdp.splitlines() if line.startswith('a=candidate:')]
     return bool(candidates) and all(len(row)>=8 and row[6:8]==['typ','relay'] for row in candidates)
+
+
+class EncoderRates:
+    """Observe one pre-opened H264 encoder without supplying or overriding rate hints.
+
+    Feedback is applied on the sender's event loop. Encoding runs on one
+    executor thread. Publish completed records separately. A change while
+    encode() is running does not establish which rate that picture used.
+    """
+    def __init__(self, encoder, clock=time.perf_counter_ns):
+        self.inner = encoder
+        self.clock = clock
+        self.origin = clock()
+        self.first = self.feedback = self.first_low = None
+        self.feedbacks = self.frames = self.bytes = self.low = 0
+        self.encode_errors = self.feedback_errors = 0
+        self.latest = {}
+        self.initial = dict(rate_start=encoder.target_bitrate,
+                            rate_open=self._context_rate())
+
+    def _context_rate(self):
+        return getattr(getattr(self.inner,'codec',None),'bit_rate',None)
+
+    def _stamp(self):
+        return (self.clock()-self.origin)//1000
+
+    @property
+    def target_bitrate(self):
+        return self.inner.target_bitrate
+
+    @target_bitrate.setter
+    def target_bitrate(self, requested):
+        if self.feedback is None:
+            start = self._stamp()
+        try:
+            self.inner.target_bitrate = requested
+        except Exception:
+            self.feedback_errors += 1
+            raise
+        applied = self.inner.target_bitrate
+        if self.feedback is None:
+            self.feedback = dict(rate_feedback_us=start, rate_applied_us=self._stamp(),
+                                 rate_requested=requested, rate_accepted=applied)
+        self.feedbacks += 1
+        if self.first_low is None and type(applied) is int and 0 < applied < 1_100_000:
+            self.first_low = dict(rate_floor_us=self._stamp(), rate_floor_frame=self.frames,
+                                  rate_floor_request=requested, rate_floor_applied=applied)
+
+    def encode(self, *args, **kwargs):
+        # Never retain an input frame, a packet or an extra reference to a codec.
+        first = self.first is None
+        if first:
+            begin = self._stamp()
+            before = self.inner.target_bitrate
+        try:
+            result = self.inner.encode(*args, **kwargs)
+        except Exception:
+            self.encode_errors += 1
+            raise
+        if first:
+            end = self._stamp()
+        ctx = self._context_rate()
+        payloads = result[0] if isinstance(result, tuple) and result else None
+        if isinstance(payloads, list) and all(type(p) is bytes for p in payloads):
+            size = sum(map(len, payloads))
+            self.bytes += size
+        else:
+            # Never iterate or consume an unexpected lazy result.
+            self.encode_errors += 1
+            size = None
+        if first:
+            self.first = dict(rate_first_us=begin, rate_encoded_us=end, rate_input=before,
+                              rate_output=self.inner.target_bitrate, rate_codec=ctx,
+                              rate_payload=size)
+        self.frames += 1
+        if type(ctx) is int and 0 < ctx < 1_100_000:
+            self.low += 1
+        self.latest = dict(rate_encoded=self.frames, rate_bytes=self.bytes, rate_low=self.low,
+                           rate_current=ctx)
+        return result
+
+    def pack(self, *args, **kwargs):
+        return self.inner.pack(*args, **kwargs)
+
+    def snapshot(self):
+        record = dict(self.initial, **(self.feedback or {}), **(self.first_low or {}),
+                      **(self.first or {}), **self.latest,
+                      rate_target=self.inner.target_bitrate, rate_updates=self.feedbacks,
+                      rate_errors=self.encode_errors+self.feedback_errors)
+        return {k:v for k,v in record.items() if type(v) is int and v >= 0}
 
 
 class RelayEncoder:
@@ -201,6 +298,8 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     if preparation is not None:
         if isinstance(preparation,MainPreparation):
             await preparation.bind_trial(video,sdp,policy.main_trial and preparation.confirmed is True)
+        elif policy.rate_meter:
+            await preparation.bind(video, wrap=EncoderRates)
         elif startup:
             await preparation.bind(video, wrap=RelayEncoder.wrap)
         else:
@@ -209,7 +308,7 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
         VideoPacer.install(pc, video.sender, enabled=policy.pacing, smooth=policy.smooth,
                            coalesce=policy.trial in ('stable','b3'), fine=policy.trial=='b3',
                            slice_tcp=policy.slice_tcp, small_tcp=policy.small_tcp, startup=startup,
-                           repair_meter=policy.repair_meter,
+                           repair_meter=policy.repair_meter, rate_meter=policy.rate_meter,
                            trace_sends=policy.trace_sends, yield_repeats=policy.yield_repeats)
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
@@ -279,7 +378,8 @@ class VideoPacer:
         self.slice_tcp = self.slicing = False
         self.small_tcp = self.small_frame = False
         self.startup = None
-        self.initial_frames = self.initial_bytes = 0
+        self.rate_probe = None
+        self.initial_frames = self.initial_bytes = self.first_rtp_size = 0
         self.tcp_until = 0.
         self.repeat_delay = self.feedback_until = 0.
         self.packet_count = 0
@@ -297,6 +397,7 @@ class VideoPacer:
         if self.startup and (encoder := self.startup()) is not None:
             encoder.release(3)
         self.startup = None
+        self.rate_probe = None
         for owner, name, existed, original, installed in reversed(self._hooks):
             if vars(owner).get(name) is installed:
                 if existed:
@@ -309,7 +410,8 @@ class VideoPacer:
 
     @classmethod
     def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False,
-                yield_repeats=False, slice_tcp=False, small_tcp=False, startup=False, repair_meter=False):
+                yield_repeats=False, slice_tcp=False, small_tcp=False, startup=False, repair_meter=False,
+                rate_meter=False):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -323,6 +425,9 @@ class VideoPacer:
             encoder = getattr(sender, '_RTCRtpSender__encoder', None)
             if isinstance(encoder, RelayEncoder):
                 pacer.startup = weakref.ref(encoder)
+        if rate_meter and pacer.slice_tcp:
+            encoder = getattr(sender, '_RTCRtpSender__encoder', None)
+            pacer.rate_probe = weakref.ref(encoder) if isinstance(encoder,EncoderRates) else False
         pacer.yield_repeats = yield_repeats and coalesce
         pacer.repair_meter = repair_meter and pacer.slice_tcp and coalesce
         if trace_sends:
@@ -456,6 +561,12 @@ class VideoPacer:
             row.update(repair_meter=1, repair_first=self.first_requests,
                        repair_repeats=self.repeat_requests, repair_candidates=self.repeat_candidates,
                        repair_payload=self.repeat_payload, repair_guard=int(self.yield_repeats))
+        if self.rate_probe is not None:
+            observed = self.rate_probe() if self.rate_probe else None
+            row['rate_bound'] = int(observed is not None)
+            row['rate_first_rtp'] = self.first_rtp_size
+            if observed is not None:
+                row.update(observed.snapshot())
         if self.slice_tcp:
             row['tcp_sliced_frames'] = self.sliced
             row['tcp_small_frames'] = self.small_candidates
@@ -540,6 +651,8 @@ class VideoPacer:
             self.size += len(packet)
             if self.slice_tcp and self.initial_frames<=50:
                 self.initial_bytes += len(packet)
+                if self.initial_frames == 1 and self.rate_probe and packet[1] & 0x80:
+                    self.first_rtp_size = self.size
             self.peak = max(self.peak,self.size)
         if (not self.tx or len(packet) < 12 or packet[0] >> 6 != 2
                 or 192 <= packet[1] <= 223 or packet[8:12] not in self.tx):

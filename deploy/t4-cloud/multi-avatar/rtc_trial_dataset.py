@@ -40,13 +40,19 @@ def matches_plan(attempt, slot):
     meter = attempt['variant'] in ('b4observe', 'b4rtt')
     recovery = attempt['variant']=='b4upgrade'
     grace = attempt['variant']=='b4grace'
+    rates = attempt['variant']=='b4rates'
     main = attempt['variant'] in ('b4compat','b4main')
-    slice_tcp = main or recovery or meter or grace or attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
+    slice_tcp = rates or main or recovery or meter or grace or attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
     tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed','b4align':'align'}.get(attempt['variant'],'')
     if tcp_buffer=='align' or slot.get('tcp_buffer')=='align':
         if slot.get('tcp_buffer')!=tcp_buffer:
             return False
     observed = attempt.get('result',{}).get('transport',{}) or {}
+    if rates or 'rate_meter' in slot or 'rate_meter' in observed:
+        if slot.get('rate_meter')!=str(int(rates)):
+            return False
+        if attempt.get('result') and observed.get('rate_meter',False) is not rates:
+            return False
     if main or 'main_kbps' in slot or 'main_kbps' in observed:
         expected = 6800 if main else 0
         if slot.get('main_kbps')!=str(expected):
