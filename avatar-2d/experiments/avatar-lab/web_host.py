@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import socket
 import sys
+import tempfile
 import time
 import webbrowser
 
@@ -160,7 +161,63 @@ class Loopback:
                 await self.host.close()
 
 
+async def verify_portable():
+    """Verify loopback, assets, role isolation and restart in disposable storage."""
+    from aiohttp import ClientSession
+
+    def require(condition):
+        if not condition:
+            raise RuntimeError("Portable test failed")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        first = None
+        for boot in range(2):
+            app = Loopback(Path(tmp) / "state")
+            try:
+                await app.start()
+                async with ClientSession(trust_env=False) as http:
+                    async def invoke(method, **payload):
+                        headers = {"Origin": app.origin, "X-Studio": app.proof}
+                        async with http.post(app.origin + "/api/" + method, headers=headers,
+                                             json=payload) as res:
+                            require(res.status == 200)
+                            return await res.json()
+
+                    for path in FILES:
+                        async with http.get(app.origin + path) as res:
+                            require(res.status == 200 and bool(await res.read()))
+                    view = await invoke("snapshot")
+                    require(len(view["roles"]) == 2 and len(view["pose"]["points"]) == 93)
+                    amber, cyan = view["roles"]
+                    require(amber["running"] and cyan["running"] == (boot == 0))
+                    require(view["gates"][-1]["status"] == "locked")
+                    scope = dict(role=amber["role"], version=amber["current"])
+                    session = await invoke("connect", **scope, profile="host")
+                    scope.update(ticket=session["ticket"])
+                    answer = await invoke("ask", **scope, question="今天几点开放",
+                                          serial=1, tool=None, recall=bool(boot))
+                    require("上午九点" in answer["text"] and "下午三点" not in answer["text"])
+                    if boot == 0:
+                        first = amber["digest"]
+                        receipt = await invoke("delivered", **scope, turn=answer["turn"])
+                        require(receipt["status"] == "saved")
+                        await invoke("stop", role=cyan["role"], revision=cyan["revision"])
+                    else:
+                        require(amber["digest"] == first and answer["source"] == "memory")
+                        check = await invoke("rehearse")
+                        require(check["fault_rollback"] and check["remaining"] == 0)
+                    await invoke("disconnect", **scope)
+                    await invoke("exit")
+                    require(app.stop.is_set())
+            finally:
+                await app.close()
+    print("PASS 2 boots, 2 fictional roles, local assets, FAQ, saved memory, 6 stages and rollback")
+
+
 async def launch(args):
+    if args.check:
+        await verify_portable()
+        return
     index = BgeIndex(args.models.resolve(strict=True)) if args.models else None
     server = Loopback(args.state, index)
     try:
@@ -176,7 +233,10 @@ async def launch(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path, default=Path.home() / ".avatar-studio-offline")
-    parser.add_argument("--models", type=Path, help="Optional existing BGE folder. Use separate state.")
+    parser.add_argument("--check", action="store_true", help="Test in a disposable studio")
+    parser.set_defaults(models=None)
+    if not getattr(sys, "frozen", False):
+        parser.add_argument("--models", type=Path, help="Optional existing BGE folder. Use separate state.")
     try:
         asyncio.run(launch(parser.parse_args()))
     except KeyboardInterrupt:

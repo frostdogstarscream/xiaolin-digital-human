@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import secrets
+import sys
 import tempfile
 import time
 
@@ -26,7 +27,8 @@ LEASE_SECONDS = 20 * 60
 
 def pose_data(path=None):
     """Only a pinned read-only local sample may drive the built-in puppet."""
-    path = path or LAB.parents[2] / "docs/avatar-lab-pose.json"
+    path = path or ((LAB if getattr(sys, "frozen", False) else LAB.parents[2] / "docs")
+                    / "avatar-lab-pose.json")
     data = Path(path).read_text(encoding="utf-8")
     if sha256(data.encode()).hexdigest() != POSE:
         raise ValueError("Unknown playback sample")
