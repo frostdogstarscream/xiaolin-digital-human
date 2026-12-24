@@ -1,0 +1,11 @@
+run,interval,seconds,decoded,freezes,dropped,lost
+6d2f468c4b28-idle,1,47,2346,1,0,0
+fcfe9d5cc34a-idle,1,47,2350,0,0,0
+436e3cefda8c-standby,1,190,9495,4,0,929
+436e3cefda8c-standby,2,45,2252,0,0,0
+ad582fe51aa2-soak,1,80,3998,2,0,0
+ad582fe51aa2-soak,2,80,4000,0,0,0
+ad582fe51aa2-soak,3,80,4000,0,0,0
+8befe909f8df-soak,1,80,3998,1,0,0
+8befe909f8df-soak,2,80,4000,0,0,0
+8befe909f8df-soak,3,80,4002,0,0,148
