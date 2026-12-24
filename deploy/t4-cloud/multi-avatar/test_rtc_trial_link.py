@@ -5,6 +5,19 @@ from rtc_trial_trace import frame_rows, incidents, media_delta, network_summary,
 
 
 class TrialLinkTests(unittest.TestCase):
+    def test_proxy_close_preserves_unobserved_fields_and_first_termination(self):
+        from rtc_trial_link import WireStats
+        wire=WireStats(19492,'weak',True,True)
+        self.assertIsNone(wire.snapshot(0)['last_read_ms'])
+        wire.received(wire.start+.02)
+        wire.received(wire.start+.32)
+        wire.finish('downlink_eof',wire.start+5)
+        wire.finish('cancelled',wire.start+6)
+        sample=wire.snapshot(0)
+        self.assertEqual(sample['stop_reason'],'downlink_eof')
+        self.assertEqual(sample['flow_ms'],5000)
+        self.assertEqual(sample['last_read_ms'],320)
+        self.assertEqual(sample['max_read_gap_ms'],300)
     def test_no_hidden_change_of_trial_or_buffer_from_locked_manifest(self):
         from rtc_trial_dataset import matches_plan
         slot=dict(build='abc',mode='calibrated',tx_trace='0',yield_repeats='0',config='b4slice')
@@ -245,6 +258,8 @@ class TimerTests(unittest.IsolatedAsyncioTestCase):
         async with await asyncio.start_server(origin,'127.0.0.1',port):
             row = links[0].wire.snapshot(0)
             self.assertTrue(row['closed'])
+            self.assertIn(row['stop_reason'],('downlink_eof','uplink_eof','uplink_eof+downlink_eof','cancelled'))
+            self.assertGreaterEqual(row['flow_ms'],row['last_read_ms'])
             self.assertEqual(row['timer'],'credit16-v1')
             self.assertEqual([row[k] for k in ('read','written','drained')],[40001]*3)
             self.assertGreater(row['blocks'],1)

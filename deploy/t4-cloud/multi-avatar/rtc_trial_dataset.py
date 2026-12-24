@@ -81,10 +81,15 @@ def link_evidence(attempt):
     port,profile,calibrated,shape = LINK_MODES[mode]
     valid = (w['port']==port and w['profile']==profile and w['shaped']==shape
              and w['timer']==('credit16-v1' if calibrated else 'legacy'))
+    reason = w.get('stop_reason')
+    if not isinstance(reason,str) or not re.fullmatch(
+            r'cancelled|(?:up|down)link_(?:cancel|error|eof)(?:\+downlink_(?:cancel|error|eof))?',reason):
+        reason = None
     return dict(profile='tcp6-stall300-period6' if valid and profile=='weak' and shape else mode,
                 timer=w['timer'] if valid else 'mismatch',proxy_port=w['port'],link_bytes=w['read'],
                 link_written=w['written'],link_drained=w['drained'],link_closed=int(w['closed']),
                 link_elapsed_ms=w['elapsed_ms'],link_blocks=w['blocks'],pauses=w['pauses'],
+                link_stop=reason,**sequence(w,'flow_ms','last_read_ms','max_read_gap_ms'),
                 hold_ms=w['hold_ms'],drain_ms=w['drain_ms'],longest_hold_ms=w['longest_hold_ms'],
                 longest_drain_ms=w['longest_drain_ms'])
 

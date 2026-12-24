@@ -38,6 +38,19 @@ class WireStats:
         self.points = []
         self.next_at = .5
         self.last = 0.
+        self.ended = self.reason = None
+        self.last_read = self.gap = None
+
+    def received(self, now):
+        elapsed = now - self.start
+        if self.last_read is not None:
+            self.gap = max(self.gap or 0., elapsed - self.last_read)
+        self.last_read = elapsed
+
+    def finish(self, reason, now):
+        if self.ended is None:
+            self.ended = now - self.start
+            self.reason = reason
 
     def record(self, now, started, submitted, count, pauses):
         self.last = now - self.start
@@ -53,7 +66,10 @@ class WireStats:
             self.next_at = self.last + .5
 
     def snapshot(self, pauses):
+        ms = lambda value: None if value is None else round(value*1000,2)
         return dict(self.info, read=self.read, written=self.written, drained=self.drained,
+                    stop_reason=self.reason,flow_ms=ms(self.ended),last_read_ms=ms(self.last_read),
+                    max_read_gap_ms=ms(self.gap),
                     elapsed_ms=round(self.last*1000), pauses=pauses, blocks=self.blocks,
                     hold_ms=round(self.sleep*1000, 2), drain_ms=round(self.drain*1000, 2),
                     longest_hold_ms=round(self.max_wait*1000, 2),
@@ -136,6 +152,7 @@ async def serve_link(host, port, local_port, ready, stats, *, shape=True, observ
                         return
                     if limit and wire:
                         wire.read += len(block)
+                        wire.received(time.perf_counter())
                     if limit and record:
                         record.feed(block)
                     if limit and wire:
@@ -157,10 +174,19 @@ async def serve_link(host, port, local_port, ready, stats, *, shape=True, observ
 
             tasks = [asyncio.create_task(pump(client, remote)),
                      asyncio.create_task(pump(source, output, True))]
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if wire:
+                endings=[]
+                for side,task in zip(('uplink','downlink'),tasks):
+                    if task in done:
+                        endings.append(side+('_cancel' if task.cancelled() else
+                                            '_error' if task.exception() else '_eof'))
+                wire.finish('+'.join(endings),time.perf_counter())
         except (OSError, asyncio.TimeoutError):
             pass
         finally:
+            if wire:
+                wire.finish('cancelled',time.perf_counter())
             for task in tasks:
                 task.cancel()
             output.close()
