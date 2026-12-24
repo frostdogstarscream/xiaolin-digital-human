@@ -144,6 +144,7 @@ textarea{resize:vertical;display:block}
 .footnote .svg{width:15px}
 .empty,.ended,.start{text-align:center;margin:12vh auto;padding:30px;line-height:2;color:var(--muted)}
 .empty h3,.ended h1{color:var(--ink)}
+.ended button{margin:16px auto 0}
 .empty .svg{color:#879da4}
 #toast{position:fixed;z-index:10;bottom:28px;left:50%;transform:translateX(-50%);border-radius:10px;background:#143b37;padding:12px 19px;color:white;max-width:calc(100vw - 32px);width:max-content;box-shadow:0 5px 24px #112d3840}
 #toast.bad{background:#873f26}

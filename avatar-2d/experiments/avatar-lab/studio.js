@@ -170,6 +170,26 @@ function retire() {
   session=null;
   if(old) return api("disconnect",old).catch(()=>{});
 }
+// Broadcast only the identity and monotonic revision of a committed change.
+// No tickets or answers travel between windows. The host still checks each turn.
+const changes=typeof BroadcastChannel==="function" ? new BroadcastChannel("studio-versions") : null;
+const revisions=new Map();
+function announce(row) {
+  changes?.postMessage({role:row.role,revision:row.revision});
+}
+function stalePreview() {
+  retire();
+  content.innerHTML=`<div class="ended"><h1>会话已结束</h1><p>角色的版本或启停状态已更新。</p>
+    ${iconBtn("reopen","重新打开","reload","primary")}</div>`;
+  q("#reopen").onclick=()=>go("preview",role);
+}
+changes?.addEventListener("message",({data})=>{
+  if(!data || typeof data.role!=="string" || !Number.isSafeInteger(data.revision))return;
+  revisions.set(data.role, Math.max(data.revision, revisions.get(data.role)||0));
+  if(!snapshot || data.role!==role || data.revision<=current()?.revision)return;
+  if(view==="preview")stalePreview();
+  if(view==="config" && !creating)notify("另一个窗口更新了角色。此处的修改已保留，请核对后再操作。");
+});
 async function render(next=view,selected=role,create=false) {
   menu(false);
   if (snapshot) await retire();
@@ -182,7 +202,10 @@ async function render(next=view,selected=role,create=false) {
   dirty=false;
   navigation();
   const row=current();
-  if(view==="preview") await preview(row);
+  if(view==="preview") {
+    if(revisions.get(role)>row.revision)stalePreview();
+    else await preview(row);
+  }
   if(view==="config") configure(row);
   if(view==="versions") await versions(row);
   if(view==="gates") gates();
@@ -204,6 +227,9 @@ q("#exit").onclick=locked(async()=>{
 window.addEventListener("pagehide",()=>{
   if(session) api("disconnect",session,{keepalive:true}).catch(()=>{});
 });
+window.addEventListener("pageshow",e=>{
+  if(e.persisted && view==="preview")stalePreview();
+});
 window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
 
 function actionButton(r) {
@@ -213,7 +239,7 @@ function bindToggle(row) {
   q("#toggle").onclick=locked(async()=>{
     const verb=row.running?"stop":"start";
     if(row.running&&!await confirmWith("停用"+roleName(row)+"？","将结束该虚构角色的当前会话。其他角色继续运行。","停用")) return;
-    await api(verb,{role:row.role,revision:row.revision});
+    announce(await api(verb,{role:row.role,revision:row.revision}));
     await render();
     notify(row.running?"已停用该角色":"角色已启动");
   });
@@ -258,7 +284,12 @@ async function preview(row) {
     thread.innerHTML=`<div class="empty">${icon("stop")}<h3>角色已停用</h3><p>本地口型样本仍可预览。启动后即可对话。</p></div>`;
     return;
   }
+  const connecting=epoch;
   const live=await api("connect",{role:row.role,version:row.current,profile:identity});
+  if(connecting!==epoch) {
+    await api("disconnect",{role:row.role,version:row.current,ticket:live.ticket}).catch(()=>{});
+    return;
+  }
   session={role:row.role,version:row.current,ticket:live.ticket};
   thread.innerHTML=`<div class="desc">${identity==="kiosk"?"受限展厅仅可查询公开资料。":"本次会话"} · ${safe(live.id)}</div>
     <div class="reply">${smallFace(s.look)}<div><div class="speaker">${safe(s.name)}<span>角色介绍</span></div>
@@ -318,7 +349,11 @@ async function preview(row) {
     const valid=()=>!abort.signal.aborted && epoch===activeEpoch && session===scope;
     try {
       const result=await api("ask",{...scope,question:text,tool,recall,serial:++serial},{signal:abort.signal});
-      if(!valid()||result.role!==scope.role||result.version!==scope.version)return;
+      if(!valid())return;
+      if(result.role!==scope.role||result.version!==scope.version)return stalePreview();
+      const check=await api("present",{...scope,turn:result.turn},{signal:abort.signal});
+      if(!valid())return;
+      if(check.show!==true)return stalePreview();
       pending.innerHTML=`${smallFace(s.look)}<div><div class="speaker">${safe(s.name)}
         <span>${result.speaker==="fay"?"Fay 模拟":"本地"} · ${kinds[result.source]}</span></div>
         <div class="bubble">${safe(result.text)}</div>
@@ -345,6 +380,7 @@ async function preview(row) {
       if(valid())receipt.textContent=outcome.status==="saved"?"已写入当前访客记忆":"本轮未写入记忆";
     } catch(err) {
       if(valid()){
+        if(err.code==="retired")return stalePreview();
         pending.innerHTML=`<span class="warn">${safe(err.message)}</span>`;
         thread.scrollTop=thread.scrollHeight;
       }
@@ -581,7 +617,7 @@ async function versions(row) {
       const n=type==="activate"?row.staged:row.previous;
       const title=type==="activate"?"切换至":"回滚到";
       if(!await confirmWith(title+" v"+n+"？","仅作用于「"+roleName(row)+"」。旧会话将关闭，访客记忆会保留。本机以外的服务不受影响。",title+" v"+n))return;
-      await api(type,{role:row.role,revision:row.revision});
+      announce(await api(type,{role:row.role,revision:row.revision}));
       await render();
       notify("已"+title+" v"+n);
     });

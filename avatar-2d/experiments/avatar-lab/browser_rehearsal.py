@@ -381,8 +381,116 @@ async def recover(p, shot, app):
     print("isolated bad current and draft, healthy peer and verified rollback OK")
 
 
+async def windows(p, shot, app):
+    """A delayed answer and a delayed presentation check use different fences."""
+    await p.wait_for_selector("#question")
+    errors, completed = [], []
+    pages = []
+
+    async def more(*, channel=True):
+        tab = await p.context.new_page()
+        pages.append(tab)
+        tab.set_default_timeout(5500)
+        tab.on("pageerror", lambda _: errors.append("script"))
+        tab.on("response", lambda r: errors.append(r.status) if r.status >= 400 else None)
+        if not channel:
+            await tab.add_init_script("window.BroadcastChannel=undefined")
+        await tab.goto(app.origin + "/#" + app.proof)
+        await tab.wait_for_selector("#question")
+        return tab
+
+    async def delay(tab, endpoint):
+        arrived, release, done = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        await tab.evaluate("""()=>{
+          window.staleSeen=false;
+          new MutationObserver(changes=>{
+            for (const change of changes) for (const node of change.addedNodes) {
+              if(node.textContent.includes("上午九点"))window.staleSeen=true;
+            }
+          }).observe(document.querySelector("#thread"),{childList:true,subtree:true});
+        }""")
+
+        async def hold(route):
+            response = await route.fetch()
+            assert response.ok
+            arrived.set()
+            await release.wait()
+            try:
+                await route.fulfill(response=response)
+            finally:
+                done.set()
+
+        await tab.route("**/api/"+endpoint, hold, times=1)
+        tab.on("request", lambda r: completed.append(1) if r.url.endswith("/delivered") else None)
+        await tab.click('[data-ask="0"]')
+        await asyncio.wait_for(arrived.wait(), 6)
+        return release, done
+
+    editor = await more()
+    await editor.click("#edit")
+    await editor.fill('[name="name"]', "尚未保存的改名")
+    peer = await more()
+    await peer.click('[data-role="studio-cyan"]')
+    await peer.locator(".heading").filter(has_text="青蓝").wait_for()
+    await peer.wait_for_selector("#question")
+    sibling = await more(channel=False)
+    manager = await more()
+    await manager.click("#edit")
+    await manager.locator("#articles textarea").first.fill("星图馆今晚七点开放。")
+    await manager.click("#editor [type=submit]")
+    await manager.wait_for_selector("#activate")
+
+    # Stage must not close a live turn. Pause right between check and paint in
+    # one tab, and between answer and check in a browser without the channel.
+    release_a, done_a = await delay(p, "present")
+    release_b, done_b = await delay(sibling, "ask")
+    await manager.click("#activate")
+    await manager.click("#dialogAction")
+    await manager.wait_for_selector("#rollback")
+    await p.wait_for_selector("#reopen")
+    release_a.set()
+    release_b.set()
+    await asyncio.wait_for(asyncio.gather(done_a.wait(), done_b.wait()), 6)
+    await sibling.wait_for_selector("#reopen")
+    for tab in (p, sibling):
+        assert not await tab.evaluate("window.staleSeen")
+        assert not await tab.locator("#question,#thread").count()
+    assert not completed
+    await p.bring_to_front()
+    await shot("retired", 390, 844)
+    await peer.bring_to_front()
+    await peer.click('[data-ask="0"]')
+    await peer.locator("#thread").filter(has_text="三点").wait_for()
+    await peer.locator("#status").filter(has_text="已写入").wait_for()
+    await p.bring_to_front()
+    await p.click("#reopen")
+    await p.locator(".version").filter(has_text="v2").wait_for()
+    await p.click('[data-ask="0"]')
+    await p.locator("#thread").filter(has_text="今晚七点").wait_for()
+    await p.locator("#status").filter(has_text="已写入").wait_for()
+    assert completed == [1]
+    await manager.click("#rollback")
+    await manager.click("#dialogAction")
+    await p.wait_for_selector("#reopen")
+    await p.click("#reopen")
+    await p.locator(".version").filter(has_text="v1").wait_for()
+    await p.wait_for_selector("#question")
+    await manager.click("#toggle")
+    await manager.click("#dialogAction")
+    await p.wait_for_selector("#reopen")
+    await p.click("#reopen")
+    await p.locator("#thread").filter(has_text="已停用").wait_for()
+    assert "三点" in await peer.inner_text("#thread")
+    assert await editor.input_value('[name="name"]') == "尚未保存的改名"
+    assert not errors, errors
+    for tab in pages:
+        await tab.close()
+    print("5 windows, 2 delayed responses, stage, activate, rollback, stop and unsaved edit OK")
+
+
 async def run_all(factory=Loopback):
     await local_qa(examine, factory=factory)
+    await local_qa(windows, factory=factory)
     await local_qa(desktop, factory=factory)
     await local_qa(phone, (390, 844), factory=factory)
     await local_qa(recover, factory=factory, prepare=unavailable_revisions)

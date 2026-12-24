@@ -168,6 +168,35 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         await self.call("exit")
         self.assertTrue(self.app.stop.is_set())
 
+    async def test_present_is_scoped_to_one_live_turn_and_is_not_delivery(self):
+        a, sibling, b = await self.connect(), await self.connect(), await self.connect(B)
+        one, two = await self.question(a), await self.question(b)
+
+        async def show(scope, answer):
+            return (await self.call("present", dict(scope, turn=answer["turn"])))["show"]
+
+        self.assertTrue(await show(a, one))
+        self.assertTrue(await show(a, one))
+        for other in (sibling, b, dict(a, role=B), dict(a, version=2), dict(a, version=True)):
+            self.assertFalse(await show(other, one))
+        self.assertFalse(await show(a, two))
+        self.assertFalse(any(e["operation"] == "delivery" for e in self.app.host.state.events(A)))
+        newer = await self.question(a)
+        self.assertFalse(await show(a, one))
+        self.assertTrue(await show(a, newer))
+        await self.call("interrupt", dict(a, serial=self.serial))
+        self.assertFalse(await show(a, newer))
+        delayed = await self.question(sibling)
+        stopped = await self.call("stop", dict(role=A, revision=2))
+        self.assertFalse(await show(sibling, delayed))
+        await self.call("start", dict(role=A, revision=stopped["revision"]))
+        self.assertFalse(await show(sibling, delayed))
+        self.assertTrue(await show(b, two))
+        ack = dict(b, turn=two["turn"])
+        self.assertEqual((await self.call("delivered", ack))["status"], "saved")
+        self.assertFalse(await show(b, two))
+        self.assertEqual((await self.call("delivered", ack))["status"], "skipped")
+
     async def test_cancel_order_and_idempotent_close(self):
         first = await self.connect()
         payload = dict(first, question="今天几点开放", recall=False, tool=None)

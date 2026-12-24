@@ -164,6 +164,16 @@ class LabAPI:
             return dict(role=answer.role, version=dialogue.binding.version, turn=answer.turn,
                         text=answer.text, speaker=answer.speaker, source=answer.source,
                         citations=len(answer.references), elapsed_ms=answer.elapsed_ms)
+        if op == "present":
+            # A previous ask may have crossed a version switch in flight.
+            # This check neither delivers the answer nor consumes its receipt.
+            only(*scope, "turn")
+            try:
+                dialogue = self._lookup(body)
+                pending = self.host.pending_reply(dialogue, body["turn"])
+            except Rejected:
+                pending = None
+            return dict(show=pending is not None)
         if op == "delivered":
             only(*scope, "turn")
             dialogue = self._lookup(body)

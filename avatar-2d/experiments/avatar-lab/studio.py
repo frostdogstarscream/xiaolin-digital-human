@@ -239,10 +239,14 @@ class Studio:
                 self.state.record(dialogue.binding.role, dialogue.policy.revision, "ask",
                                   dialogue.session, status, round((perf_counter()-start)*1000, 3))
 
-    async def acknowledge(self, dialogue, ticket):
+    def pending_reply(self, dialogue, ticket):
         self._owned(dialogue)
         reply = dialogue.pending[0] if dialogue.pending else None
-        if not reply or reply.turn != ticket:
+        return reply if reply and reply.turn == ticket else None
+
+    async def acknowledge(self, dialogue, ticket):
+        reply = self.pending_reply(dialogue, ticket)
+        if not reply:
             return "skipped"
         result = await dialogue.delivered(reply)
         self._owned(dialogue)
