@@ -1,0 +1,17 @@
+slot,profile,encoding,preset,order,source,condition,target_kbps,build,script_sha256,options
+C01,main68ref,Main,p4,AB,54e4c36,offered,6800,a3ea5f28e547,866b6acc0f10280fa66709ffa963836e2e792316365aaf5ff0a94fb60c245a89,{}
+C02,main64,Main,p4,AB,54e4c36,offered,6400,a3ea5f28e547,35848cb1c4cab5e7b297ecd3739c904177e6655f07c0b17cddc3eec8b9664047,{}
+C03,main54,Main,p4,AB,54e4c36,offered,5400,a3ea5f28e547,e3a2939697d058cad1fdef39c0fbb4ec24dc4445c6312d4f9b973e4392d98b84,{}
+C04,main54full,Main,p4,AB,54e4c36,offered,5400,a3ea5f28e547,105a55f09038bad051dafa0578c5f48be04bf0a60bb99ed75d8c1390fb70d313,"{""multipass"":""fullres""}"
+C05,main54refs,Main,p4,AB,54e4c36,offered,5400,a3ea5f28e547,ceba718cbf565b859d5df8332c2b46f2e21d17b02463ace392e7f6a95d4dee85,"{""refs"":""3""}"
+C06,main54p5,Main,p5,AB,54e4c36,offered,5400,a3ea5f28e547,9f4466c695d3e0255340ed46faa4006ac1a671e4e6f266193904625b4af393f2,"{""multipass"":""qres"",""preset"":""p5""}"
+C07,main54aq,Main,p4,AB,54e4c36,offered,5400,a3ea5f28e547,0fe5528d14892c0d8ee8e93d33fc8a5553760cc6c583ade3000fac15709a12c2,"{""aq-strength"":""5"",""spatial-aq"":""1""}"
+C08,main54buf,Main,p4,AB,54e4c36,offered,5400,a3ea5f28e547,c8b8702df4e0a316142d36bd064e4c8c91f514688a7cd9052da032d0ed48b19e,"{""bufsize"":""540k"",""maxrate"":""5400k""}"
+C09,main68ref,Main,p4,BA,54e4c36,quality_and_capacity,6800,a3ea5f28e547,d255ca3f4e1cb6ecd16a732feb799c62c320b72e2e685fa84a3fcd912942d1a2,{}
+C10,main64,Main,p4,BA,54e4c36,quality_and_capacity,6400,a3ea5f28e547,5ff57aca4607df182f2099879ccea4bcbd25045ba03bc435fe0d37134e69e45a,{}
+C11,main54,Main,p4,BA,54e4c36,quality_and_capacity,5400,a3ea5f28e547,24e6329e492102d8b89409f97a045f46205033a28fb681311bddf7622fc5b445,{}
+C12,main54full,Main,p4,BA,54e4c36,quality_and_capacity,5400,a3ea5f28e547,c56c0bf73bac7be3f42f38137e8c90a0796a76c7fa99c1bd8f0ebcc93e312669,"{""multipass"":""fullres""}"
+C13,main54refs,Main,p4,BA,54e4c36,quality_and_capacity,5400,a3ea5f28e547,09065bc63836e7ced4de391c701a3699de4e44c24ade35d337ef641a6da2f71c,"{""refs"":""3""}"
+C14,main54p5,Main,p5,BA,54e4c36,quality_and_capacity,5400,a3ea5f28e547,c3edc50bea9290e203f771443db732283fc788fec5e669811fb12d149ded2a7a,"{""multipass"":""qres"",""preset"":""p5""}"
+C15,main54aq,Main,p4,BA,54e4c36,quality_and_capacity,5400,a3ea5f28e547,46e0e146e69d1373e05c52e4775a3498649441a38d6857f585c54b469770fc1b,"{""aq-strength"":""5"",""spatial-aq"":""1""}"
+C16,main54buf,Main,p4,BA,54e4c36,quality_and_capacity,5400,a3ea5f28e547,c2b16097ac7dbc919f9d9b21733db33772d436cccb009bc67101dc4cb9f94b01,"{""bufsize"":""540k"",""maxrate"":""5400k""}"
