@@ -1,0 +1,24 @@
+{
+  "browser": "158.0.4370.61",
+  "secure": true,
+  "configs": [
+    {
+      "codec": "avc1.4d002a",
+      "hw": false,
+      "any": true,
+      "sw": true,
+      "supported": true,
+      "powerEfficient": false,
+      "smooth": true
+    },
+    {
+      "codec": "avc1.42002a",
+      "hw": false,
+      "any": true,
+      "sw": true,
+      "supported": true,
+      "powerEfficient": false,
+      "smooth": true
+    }
+  ]
+}

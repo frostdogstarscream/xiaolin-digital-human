@@ -1,0 +1,40 @@
+{
+  "browser": "158.0.4370.61",
+  "mode": 1,
+  "capable": [
+    {
+      "profile": "42001f",
+      "asymmetry": true
+    },
+    {
+      "profile": "42e01f",
+      "asymmetry": true
+    },
+    {
+      "profile": "4d001f",
+      "asymmetry": true
+    },
+    {
+      "profile": "f4001f",
+      "asymmetry": true
+    }
+  ],
+  "offered": [
+    {
+      "profile": "42001f",
+      "asymmetry": true
+    },
+    {
+      "profile": "42e01f",
+      "asymmetry": true
+    },
+    {
+      "profile": "4d001f",
+      "asymmetry": true
+    },
+    {
+      "profile": "f4001f",
+      "asymmetry": true
+    }
+  ]
+}

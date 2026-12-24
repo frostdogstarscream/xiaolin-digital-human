@@ -20,6 +20,7 @@
 | [B4.6 起步限速](avatar-engine-rtc-b46.md) | 29 场中 27 场完整，匹配弱网组冻结增加 2532 ms，同源画质下降 | `f1646edb25c6` 不启用起步限速 |
 | [B4.7 提前语义判断](avatar-engine-voice-b47.md) | 50 场中 4 场误断，预定 1.2 秒组 4/6 → 6/6，提前探查另有 1 场失败 | `be931da50635` 关闭提前判断 |
 | [B4.13 同帧码率与画质](avatar-engine-rtc-b413.md) | 六组完成，一组编码异常，均未满足组合门槛 | 沿用原编码参数 |
+| [B4.15 H.264 Main](avatar-engine-rtc-b415.md) | p4 6800 正反向同帧筛选通过，均节省约 14.5% 字节，p7 耗时超限 | 离线候选，保留 Baseline 默认值 |
 
 [帧率和回调计数口径](avatar-engine-rtc-cadence.md)与[直连时段假设](avatar-engine-rtc-clock-protocol.md)用于复核。各行均为研究和开发验证，任何单组改善都不能替代完整回归、真人验收及用户明确发布确认。
 

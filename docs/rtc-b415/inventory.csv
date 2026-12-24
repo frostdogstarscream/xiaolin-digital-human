@@ -1,0 +1,13 @@
+slot,profile,order,result,guard,count,sha256
+K01,p4main68,AB,measured,eligible,312,9050981075190773662085d79cf26298645d2aa33fc31e54c45c8ed1a24b6562
+K02,p4high68,AB,not_run,capability,,
+K03,p7main68,AB,measured,timing_or_rate_B,312,85fa64941d3dc8f477c7f152e3d5e4bc1cd6a597d3bac9162bbe9b83e9f440b1
+K04,p7high68,AB,not_run,capability,,
+K05,p7high62,AB,not_run,capability,,
+K06,p7high54,AB,not_run,capability,,
+K07,p4main68,BA,measured,eligible,312,18e2b726a3820caec886dad54925345a5438451cca04d9874c25b67973058638
+K08,p4high68,BA,not_run,capability,,
+K09,p7main68,BA,not_run,forward_not_eligible,,
+K10,p7high68,BA,not_run,capability,,
+K11,p7high62,BA,not_run,capability,,
+K12,p7high54,BA,not_run,capability,,
