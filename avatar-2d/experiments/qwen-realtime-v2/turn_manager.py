@@ -191,6 +191,25 @@ def missing_words(transcript, independent):
             and (b.startswith(a) or b.endswith(a)))
 
 
+def streaming_pause(text):
+    """Hold a streaming VAD only for a likely unfinished construction.
+
+    Unlike a final transcript, the local probe precedes the model endpoint.
+    Short but valid questions such as a price or location must pass through.
+    """
+    verdict = classify(text)
+    if verdict != 'normal':
+        return verdict
+    words = re.sub(r'[\s，。！？、；：,.?!;:]+$', '', text.strip())
+    if re.search(
+        r'(?:是(?:在|从)?哪一?年|在哪一?年|是在哪一?|有多少(?:名|位|个|家|条|件|种|座)|'
+        r'有几(?:名|位|个|家|条|件|种|座)|能听(?:到|见|得到)?[你我他她](?:说)?|'
+        r'能听(?:到|见|得到)?|请帮我把|能不能帮我)$', words
+    ):
+        return 'hold'
+    return verdict
+
+
 def unfinished_clause(text):
     """A provider final can still be a dangling clause or an unfinished quantity."""
     words = re.sub(r'[\s，。！？、；：,.?!;:]+$', '', text.strip())

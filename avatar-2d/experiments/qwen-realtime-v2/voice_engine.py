@@ -38,6 +38,7 @@ class VoicePolicy:
     """Capabilities set by deployment. Capture format is 16 kHz mono PCM16."""
 
     guarded_commands: bool = False
+    streaming_pause_guard: bool = False
     packet_ms: int = 40
     early_wake: bool = False
     probe_duplex_stop: bool = False

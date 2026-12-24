@@ -29,6 +29,7 @@ def capture_policy(settings, studio, avatars, native, env=None):
     )
     return VoicePolicy(
         guarded_commands=studio and env.get("PEIZONG_GUARDED_STOP", "1") == "1",
+        streaming_pause_guard=studio and env.get("PEIZONG_STREAMING_PAUSE_GUARD", "1") == "1",
         packet_ms=20 if short_packets else 40,
         early_wake=env.get("XIAOLIN_SEED_WAKE") == "1",
         probe_duplex_stop=env.get("XIAOLIN_SEED_STOP") == "1",

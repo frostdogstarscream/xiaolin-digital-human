@@ -768,7 +768,13 @@ class Session(VoiceInteraction):
                 timeout=aiohttp.ClientTimeout(total=.36)) as reply:
             reply.raise_for_status()
             text=(await reply.json()).get('text','')
-            return classify_short(text) if getattr(self.endpoint,'short',False) else classify(text)
+            if getattr(self.endpoint,'short',False):
+                return classify_short(text)
+            if self.voice_policy.streaming_pause_guard:
+                verdict=turn_manager.streaming_pause(text)
+                self.lifetime.counts['pause_probe_'+verdict]+=1
+                return verdict
+            return classify(text)
     def clear_local(self,allow_idle=False):
         idle_only=(allow_idle and self.timing_mode=='fast' and AVATARS==('xiaolin',)
                    and self.p and not self.response and not self.playback_active and not self.turn

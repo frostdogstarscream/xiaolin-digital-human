@@ -9,7 +9,8 @@ from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock
 
-from turn_manager import recover_tail, unfinished_clause
+from adaptive_endpoint import ContinuationGuard
+from turn_manager import recover_tail, streaming_pause, unfinished_clause
 from voice_engine import VoiceInteraction, VoicePolicy
 from voice_input import InputWindow, PcmPacer, enqueue_pcm, finish_pcm, pcm_packets
 from voice_policy import capture_policy, command_policy
@@ -66,6 +67,9 @@ class PacketTests(TestCase):
         other = capture_policy({"avatar_id": "unrelated"}, True, ("unrelated",), False, {})
         self.assertEqual((policy.guarded_commands, policy.packet_ms), (True, 20))
         self.assertEqual(other, VoicePolicy())
+        self.assertTrue(policy.streaming_pause_guard)
+        self.assertFalse(capture_policy({"avatar_id":"peizong"}, True, (), False,
+                                        {"PEIZONG_STREAMING_PAUSE_GUARD":"0"}).streaming_pause_guard)
         self.assertFalse(command_policy(True, "unrelated", {}).use_catalog)
         self.assertFalse(command_policy(True, "peizong", {"PEIZONG_DIRECT_QUESTIONS": "0"}).direct_questions)
         with self.assertRaises(ValueError):
@@ -102,6 +106,28 @@ class Harness(VoiceInteraction):
 
 
 class InteractionTests(IsolatedAsyncioTestCase):
+    async def test_streaming_guard_delays_only_unfinished_probes(self):
+        for text in ('示例馆有多少展项', '这个多少钱', '示例馆是哪一年成立的', '门票价格是多少？',
+                     '你能听到我说话吗？', '现在几点', '示例馆在哪里', '请问有几个人'):
+            self.assertEqual(streaming_pause(text), 'normal', text)
+        self.assertEqual(streaming_pause(''), 'fallback')
+        for text in ('项目是哪一年？', '示例馆是在哪年', '团队有多少名', '你能听到我说',
+                     '你能听到我', '请帮我把', '大厅有几座'):
+            async def lookup(_):
+                return streaming_pause(text)
+            guard = ContinuationGuard(lookup)
+            voice = b'\x00\x08' * 1600
+            for _ in range(5):
+                self.assertEqual(guard.feed(voice, True), voice)
+            quiet = bytearray()
+            for _ in range(50):
+                quiet.extend(guard.feed(bytes(640), True))
+                await asyncio.sleep(0)
+            self.assertEqual(len(quiet), 140*32, text)
+            self.assertEqual(guard.feed(voice, True), bytes(80*32)+voice)
+            self.assertEqual(guard.resume_count, 1)
+            guard.reset()
+
     async def test_pause_extension_requires_syntax_and_continuation(self):
         for text in ('请问', '我们想了解一下关于', '参观团有多少名', '请帮我把', '请问现在能听到我'):
             self.assertTrue(unfinished_clause(text), text)
