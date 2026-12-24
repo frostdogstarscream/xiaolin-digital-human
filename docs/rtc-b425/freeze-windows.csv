@@ -1,0 +1,8 @@
+run,slot,arm,mode,category,prior_loss,next_loss,window,time_ms,window_ms,freezeCount,freeze_ms,route_id,send_gap_ms,receive_gap_ms,present_gap_ms,decode_peak_ms,rtt_ms,audio_lost,video_lost,audio_buffer_ms,video_buffer_ms,playout_target_ms,framesDropped,nackCount
+be4441c16457-memory,F01,B,memory,with_loss,1,1,89,1798152673815,1000,2,432,1,29.5,206,253,2,140,17,380,77,123,120,0,14
+be4441c16457-memory,F01,B,memory,with_loss,1,1,90,1798152674826,1001,1,186,1,47.4,145,189,2,140,22,496,91,86,120,0,11
+be4441c16457-memory,F01,B,memory,no_loss_receive_gap,0,0,601,1798153186842,999,1,192,1,335.2,331,192,2,28,0,0,121,39,90,0,0
+be4441c16457-memory,F01,B,memory,no_loss_receive_gap,0,0,841,1798153426837,1000,1,297,1,429.1,423,297,2,27,0,0,108,39,90,0,0
+be4441c16457-memory,F01,B,memory,no_loss_receive_gap,0,0,1081,1798153666832,1000,1,379,1,512.2,503,379,2,27,0,0,90,62,90,0,0
+be4441c16457-memory,F01,B,memory,no_loss_receive_gap,0,0,1321,1798153906843,1000,1,458,1,616.4,606,458,1,27,0,0,88,56,90,0,0
+be4441c16457-memory,F01,B,memory,with_loss,0,0,1475,1798154060831,1000,1,178,1,22.2,285,178,2,27,4,30,177,82,90,1,1

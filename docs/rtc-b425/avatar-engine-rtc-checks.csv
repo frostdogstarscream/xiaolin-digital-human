@@ -1,0 +1,2 @@
+run,slot,scenario,min_observations,exit_code,complete_summary,summary_count,reason,trial_idle,site_idle,site,snapshot
+be4441c16457-memory,F01,memory,6,0,1,6,,True,True,d3268c36bbea,aae7b59d6bf734b9

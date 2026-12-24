@@ -1,0 +1,2 @@
+run,slot,arm,block,mode,status,tcp_ms,tcp_bytes,tcp_mbps,startup_frames,startup_rtp_bytes,feedback_frames,exit_reason,early_windows,early_audio_buffer_peak,early_video_buffer_peak,early_rtt_peak,early_freeze_ms,later_freeze_ms,first_ms,browser_ms
+be4441c16457-memory,F01,B,F1,memory,ok,,,,,,,,6,70,50,27,0,2122,2270,221
