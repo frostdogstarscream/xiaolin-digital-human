@@ -17,6 +17,8 @@ def numeric(value):
 
 
 class NicObserver:
+    limit=LIMIT
+
     def __init__(self,read):
         self.read=read
         self.stop=threading.Event()
@@ -33,7 +35,7 @@ class NicObserver:
         return observer
 
     def sample(self):
-        if len(self.rows)>=LIMIT:
+        if len(self.rows)>=self.limit:
             return
         start=wall_ms()
         values=()
@@ -48,7 +50,7 @@ class NicObserver:
 
     def _collect(self):
         scheduled=time.monotonic()
-        while not self.stop.is_set() and len(self.rows)<LIMIT:
+        while not self.stop.is_set() and len(self.rows)<self.limit:
             self.sample()
             now=time.monotonic()
             scheduled+=1+max(0,math.floor(now-scheduled))
