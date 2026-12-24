@@ -1,0 +1,9 @@
+kind,batch,mode,arm,position,count,over3s,flagged,slower,sound_median,sound_p95,stop_median,stop_p95,model_median,model_p95,render_median,render_p95,after_notice_median,after_notice_p95,create_median,create_p95,after_create_median,after_create_p95,residual_median,residual_p95
+position,rtc-b410,calibrated,A,1,10,3,0,,2980.5,3239,750.5,780,995.0,1261,244.5,263,898.0,1152,432.0,482,537.5,837,0.0,1
+position,rtc-b410,calibrated,A,2,20,0,1,,2405.5,2739,760.5,793,731.5,817,222.5,269,716.0,888,158.5,223,550.0,646,0.0,2
+position,rtc-b410,calibrated,B,1,9,3,0,,2742,3510,751,780,950,1272,248,272,822,1251,434,501,516,806,0,3
+position,rtc-b410,calibrated,B,2,18,0,0,,2410.0,2960,751.5,781,709.0,926,225.5,270,686.5,1077,160.5,236,547.5,713,0.0,2
+position,rtc-b410,relay_tcp,A,1,6,0,0,,2109.5,2619,715.0,780,947.0,1485,206.5,286,225.0,259,281.5,494,702.5,999,0.0,1
+position,rtc-b410,relay_tcp,A,2,12,0,0,,1909.5,2230,727.5,787,671.0,842,234.5,331,265.5,449,177.5,218,495.5,684,0.0,1
+position,rtc-b410,relay_tcp,B,1,6,0,0,,2160.0,2340,729.0,762,966.5,1167,223.0,249,229.0,241,427.5,455,616.0,752,0.0,1
+position,rtc-b410,relay_tcp,B,2,12,0,0,,1904.5,2250,741.5,793,689.5,896,245.0,323,238.5,372,163.5,222,548.5,679,0.0,12
