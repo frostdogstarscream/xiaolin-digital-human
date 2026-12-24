@@ -1,4 +1,5 @@
 """One output session per owner. No presenter, provider or RTC dependencies."""
+from render_backend import RenderCapabilities
 from typing import Any, Optional, Protocol, runtime_checkable
 
 
@@ -9,6 +10,8 @@ class MediaSession(Protocol):
     stop() quiesces the producer. release() follows consumer shutdown and
     returns false while any producer still owns a buffer. Both are idempotent.
     """
+    @property
+    def capabilities(self) -> RenderCapabilities: ...
     @property
     def generation(self) -> int: ...
     @property

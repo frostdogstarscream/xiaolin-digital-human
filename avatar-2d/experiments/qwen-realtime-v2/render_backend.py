@@ -3,6 +3,110 @@ import asyncio
 import importlib
 import time
 import weakref
+from dataclasses import dataclass
+from enum import Enum
+
+
+class Delivery(str, Enum):
+    SERVER = "engine_webrtc"
+    LOCAL = "client_render"
+    EXTERNAL = "backend_transport"
+
+
+@dataclass(frozen=True)
+class RenderCapabilities:
+    """The advertised clock is independent of the observed browser cadence."""
+    backend: str
+    delivery: Delivery
+    fps: int
+    sample_rate: int
+    can_cancel: bool
+    resource_owner: str
+    prewarm: bool
+    actions: bool = False
+    switchable: bool = False
+
+    def __post_init__(self):
+        if not self.backend or not isinstance(self.delivery, Delivery):
+            raise ValueError("Unrecognized renderer or delivery mode")
+        if (type(self.fps) is not int or not 1 <= self.fps <= 240 or
+                type(self.sample_rate) is not int or not 8000 <= self.sample_rate <= 192000):
+            raise ValueError("Invalid media clock")
+        if not all(type(v) is bool for v in
+                   (self.can_cancel, self.prewarm, self.actions, self.switchable)):
+            raise ValueError("Capability flags must be booleans")
+        owners = {Delivery.SERVER: ("runtime", "session"),
+                  Delivery.LOCAL: ("client",),
+                  Delivery.EXTERNAL: ("backend",)}
+        if self.resource_owner not in owners[self.delivery]:
+            raise ValueError("Ambiguous media ownership")
+
+    def require(self, delivery, *, fps=None, interrupt=False, actions=False):
+        if self.delivery is not delivery:
+            raise ValueError("Unsupported output path")
+        if fps is not None and fps != self.fps:
+            raise ValueError("Unsupported frame rate")
+        if interrupt and not self.can_cancel:
+            raise ValueError("Renderer cannot cancel")
+        if actions and not self.actions:
+            raise ValueError("Renderer cannot play gestures")
+        return self
+
+    def sample_at(self, frame):
+        # Compute each timestamp from its absolute index, including 30/60 Hz.
+        if type(frame) is not int or frame < 0:
+            raise ValueError("Invalid frame index")
+        return frame * self.sample_rate // self.fps
+
+    def summary(self):
+        return dict(backend=self.backend, delivery=self.delivery.value, fps=self.fps,
+                    sample_rate=self.sample_rate, can_cancel=self.can_cancel,
+                    resource_owner=self.resource_owner, prewarm=self.prewarm,
+                    actions=self.actions, switchable=self.switchable)
+
+
+def live_capabilities(backend):
+    if backend not in ("wav2lip", "dit-v2", "musetalk"):
+        raise ValueError("Renderer must declare its capabilities")
+    return RenderCapabilities(backend, Delivery.SERVER, 25 if backend == "musetalk" else 50,
+                              16000, True, "runtime", True, True, backend == "dit-v2")
+
+
+class RenderRegistry:
+    """Only the host can register factories. Role data cannot import code."""
+    def __init__(self):
+        self._backends = {}
+
+    def register(self, spec, factory):
+        if not isinstance(spec, RenderCapabilities) or not callable(factory):
+            raise TypeError("Expected a render capability declaration and factory")
+        if spec.backend in self._backends:
+            raise ValueError("Duplicate renderer")
+        self._backends[spec.backend] = (spec, factory)
+
+    def describe(self, backend):
+        if backend not in self._backends:
+            raise ValueError("Unknown renderer")
+        return self._backends[backend][0]
+
+    async def open(self, backend, owner, delivery, *, fps=None, interrupt=False, actions=False):
+        spec = self.describe(backend).require(delivery, fps=fps, interrupt=interrupt, actions=actions)
+        media = await self._backends[backend][1](owner)
+        try:
+            if media.capabilities != spec:
+                raise ValueError("Renderer differs from its registration")
+            if delivery is Delivery.SERVER:
+                tracks = media.tracks
+                if (getattr(tracks, "audio", None) is None or
+                        getattr(tracks, "video", None) is None):
+                    raise ValueError("Missing server tracks")
+            elif media.tracks is not None:
+                raise ValueError("Unexpected engine tracks")
+            return media
+        except BaseException:
+            if await media.stop():
+                media.release()
+            raise
 
 
 class RenderRuntime:
@@ -10,7 +114,8 @@ class RenderRuntime:
 
     def __init__(self, module, backend, assets, elapsed):
         self.module, self.backend, self.assets = module, backend, assets
-        self.fps = 25 if backend == 'musetalk' else 50
+        self.capabilities = live_capabilities(backend)
+        self.fps = self.capabilities.fps
         self.load_ms = elapsed
         self.sessions = 0
         self.retired = False
@@ -76,7 +181,7 @@ class RenderRuntime:
 
     def summary(self):
         return dict(backend=self.backend, fps=self.fps, load_ms=self.load_ms,
-                    active=self.sessions, retired=self.retired,
+                    active=self.sessions, retired=self.retired, capabilities=self.capabilities.summary(),
                     device=str(getattr(self.assets, 'device', 'unknown')))
 
 

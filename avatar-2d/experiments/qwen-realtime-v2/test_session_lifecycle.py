@@ -1,5 +1,6 @@
 """Fault injection at the boundary between an aiohttp owner, RTC and the player."""
 import asyncio
+import queue
 import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock, patch
@@ -7,6 +8,10 @@ from unittest.mock import AsyncMock, Mock, patch
 from aiohttp import web
 import gateway50 as gw
 import livetalking_media as live
+
+
+def fake_player(_):
+    return NS(audio=NS(_queue=queue.Queue()), video=NS(_queue=queue.Queue()))
 
 
 def session():
@@ -85,8 +90,8 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         s = session()
         pc = NS(close=AsyncMock(), connectionState="closed")
         with patch.object(gw.rtc_manager, 'RTCPeerConnection', return_value=pc), \
-             patch.object(live, 'XiaolinPlayer', return_value=None), \
-             patch.object(live, 'HumanPlayer', return_value=None), \
+             patch.object(live, 'XiaolinPlayer', side_effect=fake_player), \
+             patch.object(live, 'HumanPlayer', side_effect=fake_player), \
              patch.object(gw, 'negotiate_media', side_effect=ValueError("bad SDP")):
             with self.assertRaises(web.HTTPBadRequest):
                 await s.offer({"type":"offer", "sdp":"v=0"})
@@ -103,8 +108,8 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
             started.set()
             await asyncio.sleep(1)
         with patch.object(gw.rtc_manager, 'RTCPeerConnection', return_value=pc), \
-             patch.object(live, 'XiaolinPlayer', return_value=None), \
-             patch.object(live, 'HumanPlayer', return_value=None), \
+             patch.object(live, 'XiaolinPlayer', side_effect=fake_player), \
+             patch.object(live, 'HumanPlayer', side_effect=fake_player), \
              patch.object(gw, 'negotiate_media', side_effect=negotiate):
             offer = asyncio.create_task(s.offer({"type":"offer", "sdp":"v=0"}))
             await asyncio.wait_for(started.wait(), .4)

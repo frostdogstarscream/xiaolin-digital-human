@@ -58,7 +58,7 @@ except ImportError:
     if os.environ.get('XIAOLIN_TURN_HOST'):raise
     cloud_runtime=None
 from server import rtc_manager
-from rtc_transport import TransportPolicy, negotiate_media, selected_video_codec
+from rtc_transport import TransportPolicy, negotiate_media, selected_video_codec, server_tracks
 sys.path.insert(0,str(RUNTIME_ROOT/'service'))
 from rtc_compat import prepare_local_offer
 from gesture_planner import ActionController
@@ -421,9 +421,10 @@ class Session(LegacyBindings, VoiceInteraction):
                                   and getattr(self.gateway.transport,'trial','') in ('headstart','combo','stable','b3')),
                     monitor=getattr(self,'performance',None) if kiosk.PEIZONG else None,
                     validation=getattr(self,'acceptance',False))
+                tracks=server_tracks(self.media)
                 self.pc=rtc_manager.RTCPeerConnection()
                 data,_=prepare_local_offer(data)
-                await self.lifetime.negotiate(negotiate_media(self.pc,self.media.tracks,data['sdp'],self.video_preparation,policy=getattr(self.gateway,'transport',None)))
+                await self.lifetime.negotiate(negotiate_media(self.pc,tracks,data['sdp'],self.video_preparation,policy=getattr(self.gateway,'transport',None)))
                 if self.closed or self.gateway.owner is not self:
                     raise web.HTTPConflict(text="Session expired")
                 self.video_codec=selected_video_codec(self.pc.localDescription.sdp)

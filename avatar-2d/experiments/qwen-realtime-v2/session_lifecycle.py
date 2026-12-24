@@ -209,23 +209,8 @@ class SessionLifetime:
     @staticmethod
     async def _release_media(s):
         if s.pc:
-            pacer = getattr(s.pc, "video_pacer", None)
-            if pacer:
-                if callable(finish := getattr(getattr(s,"performance",None),"finish_transport",None)):
-                    try:
-                        finish(pacer)
-                    except Exception:
-                        # Telemetry is best effort. Always detach and drain.
-                        pass
-                pacer.detach(s.pc)
-            # aiortc 1.14 keeps retransmit payloads after stop. Only discard
-            # this peer's copies after close has returned, never on reconnect.
-            for sender in getattr(s.pc, "getSenders", tuple)():
-                if getattr(s, "video_preparation", None):
-                    s.video_preparation.release_unused(sender)
-                history = getattr(sender, "_RTCRtpSender__rtp_history", None)
-                if isinstance(history, dict):
-                    history.clear()
+            from rtc_transport import release_peer
+            release_peer(s.pc, getattr(s, "video_preparation", None), getattr(s, "performance", None))
         if s.media and not s.media.release():
             s.lifetime.counts["media_release_deferred"] += 1
 

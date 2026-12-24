@@ -7,6 +7,7 @@ import time
 import engine50 as engine
 from server.webrtc import HumanPlayer
 import kiosk_policy as kiosk
+from render_backend import Delivery, live_capabilities
 
 RUNTIME_ROOT = engine.ROOT
 
@@ -68,7 +69,8 @@ class XiaolinPlayer(HumanPlayer):
 class LiveMedia:
     """Adapter for the pinned presenter and its single render thread."""
 
-    def __init__(self, presenter=None, release=None):
+    def __init__(self, presenter=None, release=None, *, capabilities=None):
+        self.capabilities = capabilities or live_capabilities("wav2lip")
         self.presenter = presenter
         self.release_render = release
         self.tracks = None
@@ -78,7 +80,9 @@ class LiveMedia:
     @classmethod
     def open(cls, renderer, options, callback, avatar, *, optimized, advance_idle,
              monitor=None, validation=False):
-        media = cls(*renderer.presenter(options, callback, avatar))
+        spec = getattr(renderer, 'capabilities', None) or live_capabilities("wav2lip")
+        spec.require(Delivery.SERVER, interrupt=True)
+        media = cls(*renderer.presenter(options, callback, avatar), capabilities=spec)
         try:
             if advance_idle:
                 media.presenter.asr.advance_idle = True

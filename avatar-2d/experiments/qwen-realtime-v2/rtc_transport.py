@@ -89,6 +89,39 @@ def direct_gather_budget(sender, enabled):
                 conn.get_component_candidates = original
 
 
+def release_peer(pc, preparation=None, monitor=None):
+    """Dispose an already closed aiortc peer. Never touch the next connection."""
+    pacer = getattr(pc, "video_pacer", None)
+    if pacer:
+        if callable(finish := getattr(monitor,"finish_transport",None)):
+            try:
+                finish(pacer)
+            except Exception:
+                # Telemetry is best effort. Always detach and drain.
+                pass
+        pacer.detach(pc)
+    # aiortc 1.14 keeps retransmit payloads after stop. Only discard
+    # this peer's copies after close has returned, never on reconnect.
+    for sender in getattr(pc, "getSenders", tuple)():
+        if preparation:
+            preparation.release_unused(sender)
+        history = getattr(sender, "_RTCRtpSender__rtp_history", None)
+        if isinstance(history, dict):
+            history.clear()
+
+
+def server_tracks(media):
+    from render_backend import Delivery, RenderCapabilities
+    spec = getattr(media, "capabilities", None)
+    if not isinstance(spec, RenderCapabilities):
+        raise ValueError("Missing renderer capabilities")
+    spec.require(Delivery.SERVER)
+    tracks = media.tracks
+    if getattr(tracks, "audio", None) is None or getattr(tracks, "video", None) is None:
+        raise ValueError("Server must provide both tracks")
+    return tracks
+
+
 async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     from aiortc import RTCSessionDescription, RTCRtpSender
     policy = policy or TransportPolicy()
