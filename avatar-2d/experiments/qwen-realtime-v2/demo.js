@@ -754,7 +754,7 @@ updateSubtitleBtn();
 
 /* ================= CONNECTION & STATE HELPERS ================= */
 let reconnectTimer=null,connectDeadline=null,disconnectTimer=null,reconnectAttempts=0,leaving=false;
-let handshakeTimer=null, retryQuota=false;
+let handshakeTimer=null, retryQuota=false, controlOnlyRetry=false;
 function connectionNotice(label,detail,manual=false){
   demo.connectionHint=label;
   stage.classList.remove('media-live');
@@ -780,8 +780,9 @@ function releaseMedia(){
   $('#avatar').srcObject=null;
   stage.classList.remove('media-live');
 }
-function reconnectMedia(reason){
+function reconnectMedia(reason,controlLost=false){
   if(leaving||reconnectTimer)return;
+  controlOnlyRetry=controlLost && !retryQuota && demo.ready && demo.pc?.connectionState==='connected';
   clearTimeout(handshakeTimer);
   clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
   releaseMedia();
@@ -937,11 +938,13 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
-  const policy=AvatarTransport.mediaRoute(config,reconnectAttempts,route,navigator.userAgent.includes('Firefox/'));
+  const attempt=AvatarTransport.routeAttempt(reconnectAttempts,retryConnectedMedia,controlOnlyRetry,route);
+  controlOnlyRetry=false;
+  const policy=AvatarTransport.mediaRoute(config,attempt,route,navigator.userAgent.includes('Firefox/'));
   const pc=demo.pc=new RTCPeerConnection(policy);
   // Let the dedicated gateway open its encoder while the browser gathers ICE.
   if(prepareVideo && demo.avatarId==='peizong')send({type:'prepare_video'});
@@ -976,8 +979,8 @@ async function connectRtc(prepareVideo=false){
   };
   pc.addTransceiver('audio',{direction:'recvonly'});pc.addTransceiver('video',{direction:'recvonly'});
   await pc.setLocalDescription(await pc.createOffer());
-  const connMs=reconnectAttempts?18000:10000;
-  await AvatarTransport.waitForCandidates(pc,!!reconnectAttempts,policy.iceTransportPolicy==='relay');
+  const connMs=attempt?18000:10000;
+  await AvatarTransport.waitForCandidates(pc,!!attempt,policy.iceTransportPolicy==='relay');
   if(owner!==demo.ws||demo.pc!==pc||leaving)return;
   const response=await fetch('/api/offer',{method:'POST',headers:{'Content-Type':'application/json','X-Demo-Session':demo.session},body:JSON.stringify(pc.localDescription)});
   if(!response.ok)throw Error('音视频协商失败：'+response.status);
@@ -1223,7 +1226,7 @@ function controlConnect(){
       return;
     }
     if(!wsGotReady){reconnectMedia('暂时无法连接语音服务');return;}
-    reconnectMedia('控制连接已断开');
+    reconnectMedia('控制连接已断开',true);
   };
   ws.onerror=()=>{if(demo.ws===ws&&wsGotReady)error('控制连接失败，正在尝试恢复');};
 }

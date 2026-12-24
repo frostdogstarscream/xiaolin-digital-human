@@ -2022,6 +2022,8 @@ class Gateway:
     async def rtc_config(self,request):
         config = dict(iceServers=cloud_runtime.ice_servers() if cloud_runtime else [])
         config['playoutMs'] = self.transport.playout_ms
+        if self.transport.trial in ('retry','combo'):
+            config['retryConnectedMedia'] = True
         if config['iceServers'] and self.transport.bundle_host:
             config['bundlePolicy'] = 'max-bundle'
         return web.json_response(config)

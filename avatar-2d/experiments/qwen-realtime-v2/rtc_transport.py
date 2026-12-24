@@ -25,7 +25,7 @@ class TransportPolicy:
         trial = ''
         if studio and (root/'.validating').is_file() and not (root/'activated.json').exists():
             trial = env.get('AVATAR_RTC_TRIAL', '')
-            if trial not in ('', 'smooth', 'buffer', 'quick', 'headstart', 'history', 'combo'):
+            if trial not in ('', 'smooth', 'buffer', 'quick', 'headstart', 'history', 'retry', 'combo'):
                 raise ValueError('Unknown media trial')
         smooth = trial in ('smooth','combo')
         return cls(bundle_host=bundle_host, early_render=studio,

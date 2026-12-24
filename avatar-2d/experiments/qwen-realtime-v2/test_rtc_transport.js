@@ -1,7 +1,20 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {frameStats,bindReceiver}=require('./rtc_transport.js');
+const {frameStats,bindReceiver,routeAttempt,mediaRoute}=require('./rtc_transport.js');
+
+test('only the first isolated control reconnect can reselect a direct route',()=>{
+  const config={iceServers:[{urls:'turns:example.test'}],bundlePolicy:'max-bundle'};
+  for(const [i,flag,control,route,expected] of [
+    [1,true,true,null,0],[2,true,true,null,2],[1,undefined,true,null,1],
+    [1,true,false,null,1],[1,true,true,'udp',1],[0,true,false,null,0]]){
+    const attempt=routeAttempt(i,flag,control,route);
+    assert.equal(attempt,expected);
+    const policy=mediaRoute(config,attempt,route,false);
+    assert.equal(policy.iceTransportPolicy,expected?'relay':'all');
+    assert.deepEqual(policy.iceServers,config.iceServers);
+  }
+});
 
 test('receiver timing is paired per peer and rolls back on partial support',()=>{
   const track=kind=>({track:{kind},jitterBufferTarget:null});

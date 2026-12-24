@@ -1,6 +1,11 @@
 // Connection policy only. State belongs to one peer, never to an avatar name.
 (function(root){
 'use strict';
+function routeAttempt(attempt,enabled,controlOnly,route){
+  // A control socket can close while media is healthy. Keep both ICE paths
+  // on the first retry only. Never reset the actual reconnect counter.
+  return enabled===true && controlOnly && !route && attempt===1 ? 0 : attempt;
+}
 function mediaRoute(config,attempt,route,firefox){
   // Never substitute a plaintext endpoint for TURN over TLS. Keep ordinary routing by default.
   if(!attempt&&route==='udp'&&Array.isArray(config.iceServers)){
@@ -121,7 +126,7 @@ function frameStats(){
     }
   };
 }
-const api={mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,frameStats};
+const api={routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,frameStats};
 if(typeof module==='object' && module.exports)module.exports=api;
 else root.AvatarTransport=api;
 })(globalThis);
