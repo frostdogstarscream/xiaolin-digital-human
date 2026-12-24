@@ -319,7 +319,7 @@ async function exercise(browser,origin,clips,mode='dialogue'){
           omitted:/^详细介绍一下示例馆的主要成果[。？?，,！!]*$/.test(checks.find(e=>e.type==='user_text')?.text||''),
           hasTeamQuestion:/多少.{0,3}党员/.test(question),
           hasYearQuestion:/哪.{0,2}年/.test(question),
-          team:/(?:^|[^\d一二三四五六七八九十百千])(?:12|十二)(?:名|位|人|个)/.test(last),
+          team:/(?:^|[^\d一二三四五六七八九十百千])(?:12|十二)\s*(?:名|位|人|个)/.test(last),
           year:/(?:^|\D)2014(?!\d)|二[〇零]一四/.test(last),
           ready:qwenDemo.ready && qwenDemo.listening && qwenDemo.pc?.connectionState==='connected' &&
             video.videoWidth===1080 && video.videoHeight===1920,

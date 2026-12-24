@@ -329,11 +329,13 @@ class RetransmissionHistory(unittest.IsolatedAsyncioTestCase):
 
     async def test_late_feedback_across_sequence_wrap_uses_real_aiortc_retransmit(self):
         from aiortc import rtcrtpsender as rtc
-        from video_policy import configure_history
-        for limit,expected in [(128,0),(512,1)]:
-            with self.subTest(limit=limit),patch.object(rtc,'RTP_HISTORY_SIZE',128),patch.dict(
-                os.environ,PEIZONG_RTP_HISTORY=str(limit)):
-                size=configure_history(rtc, peizong=True)
+        from rtc_transport import TransportPolicy
+        for limit,distance,expected in [(128,200,0),(512,200,1),(512,700,0),(1024,700,1),(1024,1025,0)]:
+            with self.subTest(limit=limit,distance=distance),patch.object(rtc,'RTP_HISTORY_SIZE',128),patch.dict(
+                os.environ,PEIZONG_RTP_HISTORY=str(min(limit,512))):
+                policy=TransportPolicy(trial='history' if limit==1024 else '')
+                size=policy.history(rtc,dedicated=True)
+                self.assertEqual(size,limit)
                 sent=AsyncMock()
                 sender=Obj(transport=Obj(_send_rtp=sent),
                            _RTCRtpSender__rtx_payload_type=None,
@@ -341,7 +343,7 @@ class RetransmissionHistory(unittest.IsolatedAsyncioTestCase):
                            _RTCRtpSender__rtp_header_extensions_map=None)
                 target=65500
                 history={}
-                for i in range(200):
+                for i in range(distance):
                     seq=(target+i)%65536
                     history[seq%size]=Obj(sequence_number=seq,serialize=lambda _:b'video')
                 sender._RTCRtpSender__rtp_history=history
