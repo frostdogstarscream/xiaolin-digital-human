@@ -10,10 +10,17 @@ from rtc_encode_summary import AREAS, describe, number, samples, summarize
 
 
 def summarize_profile(data,profile,reverse=False):
-    if (profile not in PROFILES or data.get('profile')!=profile or type(reverse) is not bool
+    if profile not in PROFILES:
+        raise ValueError('Unexpected profile')
+    return screen(data,profile,reverse,PROFILES[profile][0])
+
+
+def screen(data,profile,reverse,rate_kbps):
+    """Use identical admission thresholds for all registered experiments."""
+    if (data.get('profile')!=profile or type(reverse) is not bool
             or data.get('reverse') is not reverse):
         raise ValueError('Unexpected profile')
-    rows=samples(data,fixed_rate=PROFILES[profile][0]*1000)
+    rows=samples(data,fixed_rate=rate_kbps*1000)
     for clean,r in zip(rows,data['pairs'],strict=True):
         clean.update(encode_us=number(r,'encode_us',1,10_000_000,True),
                      nals=number(r,'nals',1,100_000,True),
@@ -57,6 +64,10 @@ def summarize_profile(data,profile,reverse=False):
 
 def export(source,dest,profile,reverse=False):
     rows,report=summarize_profile(json.loads(source.read_bytes()),profile,reverse)
+    return write(rows,report,dest)
+
+
+def write(rows,report,dest):
     dest.mkdir(parents=True,exist_ok=False)
     with (dest/'paired.csv').open('x',encoding='utf8',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=list(rows[-1]),lineterminator='\n')
