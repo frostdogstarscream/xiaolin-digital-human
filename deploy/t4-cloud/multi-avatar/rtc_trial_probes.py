@@ -63,11 +63,13 @@ async def main():
     flow = itertools.count(1)
     try:
         links = [('weak', 19485)] if sys.argv[1:] == ['--weak'] else [
-            ('tcp_probe', 19486), ('weak_probe', 19487)]
+            ('tcp_probe', 19486), ('weak_probe', 19487),
+            ('rate_only', 19490), ('stall_only', 19491)]
         for kind, port in links:
             ready = asyncio.Event()
             task = asyncio.create_task(serve_link(
                 '192.0.2.94', 6478, port, ready, [], shape=kind!='tcp_probe',
+                profile=kind if kind in ('rate_only', 'stall_only') else 'weak',
                 observer=LinkStats if kind=='weak' else lambda link, name=kind: Probe(name, next(flow), link)))
             tasks.append(task)
             await asyncio.wait_for(ready.wait(), 3)

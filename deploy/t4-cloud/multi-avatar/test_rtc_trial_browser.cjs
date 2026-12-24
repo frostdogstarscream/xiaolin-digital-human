@@ -16,7 +16,7 @@ test('reject any mixed model, non-test role, different release or active session
 
 test('only the approved plain TURN endpoint is redirected to the chosen loopback port',async()=>{
   const origin='turn:192.0.2.94:6478?transport=tcp';
-  for(const [mode,port] of [['weak',19485],['tcp_probe',19486],['weak_probe',19487]]){
+  for(const [mode,port] of [['weak',19485],['tcp_probe',19486],['weak_probe',19487],['rate_only',19490],['stall_only',19491]]){
     const scripts=[];
     const page={goto:url=>url,addInitScript:(fn,arg)=>scripts.push([fn,arg])};
     await instrument(page,mode);
@@ -48,4 +48,28 @@ test('capture diagnostics even on a failed measurement and close the page',async
   await assert.rejects(runTrial({browser,release,health,mode:'weak',run,
     collect:data=>events.push(data.frames.length)}),/measurement failed/);
   assert.deepEqual(events,[1,'closed']);
+});
+
+test('failed wake keeps its original count and distinguishes late, silent and unobserved',async()=>{
+  const {wakeVerdict,lateWake}=require('./rtc_trial_browser.cjs');
+  const sample={countAtCheck:0,doneMs:800,checkedMs:1320};
+  const play={type:'playing',at:30,audible:0,wakeSample:sample};
+  const checks=[play,{type:'playback_done',at:830}];
+  const stats=new Map([['rx',{type:'inbound-rtp',kind:'audio',packetsReceived:88}]]);
+  const pc={getStats:async()=>stats};
+  const window={checks,qwenDemo:{pc,mic:{context:{state:'running'}}}};
+  const page={evaluate:fn=>require('node:vm').runInNewContext('('+fn.toString()+')()',
+    {window,performance:{now:()=>1600},setTimeout:fn=>fn()})};
+  const tail=await lateWake(page);
+  assert.equal(wakeVerdict(sample,tail),'no_sound_observed');
+  assert.equal(wakeVerdict(sample,tail.slice(0,-1)),'incomplete');
+  tail.at(-1).audible=1;
+  assert.equal(wakeVerdict(sample,tail),'one_sample');
+  play.audible=2;
+  assert.equal(wakeVerdict(sample,await lateWake(page)),'late');
+  assert.equal(sample.countAtCheck,0);
+  checks.push({type:'interrupted'});
+  assert.equal((await lateWake(page)).length,0);
+  assert.equal(wakeVerdict({...sample,countAtCheck:2}),'on_time');
+  assert.equal(wakeVerdict({}),'unmeasured');
 });

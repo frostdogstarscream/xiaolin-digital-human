@@ -47,8 +47,8 @@ const records=/*OBSERVATIONS*/[];
 const $=id=>document.getElementById(id);
 const fields={framesDecoded:'解码帧数',freezeCount:'冻结次数',video_lost:'视频丢包',audio_lost:'音频丢包',video_kbps:'视频 kbps',rtt_ms:'往返 ms',send_gap_ms:'发送间隔 ms',max_burst_bytes:'最大发送突发 B',nack_requests:'请求补包',history_misses:'缓存未命中',receive_gap_ms:'接收间隔 ms',present_gap_ms:'提交间隔 ms',playout_target_ms:'缓冲目标 ms',video_buffer_ms:'视频缓冲 ms',audio_buffer_ms:'音频缓冲 ms',loop_delay_ms:'循环延迟 ms'};
 const reasons={freezeCount:'冻结',video_lost:'视频丢包',audio_lost:'音频丢包',framesDropped:'丢帧',decode_stall:'解码停顿',presentation:'提交间隔过长',reception:'接收间隔过长',recover_stream:'重新绑定',reconnect_idle:'空闲重连',refresh_requested:'刷新请求'};
-const modes={ordinary:'普通问答',relay:'TURN/UDP',relay_tcp:'TURN/TCP',weak:'TCP 弱网',reconnect:'重连',direct:'自动恢复',tcp_probe:'TCP 序号观测',weak_probe:'弱网序号观测'};
-const states={ok:'完成',wake_audio_missing:'未测到唤醒声音',review:'待复核',guard_stop:'保护中止'};
+const modes={ordinary:'普通问答',relay:'TURN/UDP',relay_tcp:'TURN/TCP',weak:'TCP 弱网',reconnect:'重连',direct:'自动恢复',tcp_probe:'TCP 序号观测',weak_probe:'弱网序号观测',rate_only:'仅限速',stall_only:'仅停发'};
+const states={late:'欢迎语迟到',one_sample:'仅一次声音',no_sound_observed:'观察期无声',incomplete:'计量不全',ok:'完成',wake_audio_missing:'未测到唤醒声音',review:'待复核',guard_stop:'保护中止'};
 // Old reports keep their original fields when send-side tracing was off.
 for(const [stream,label] of [['audio','音频'],['video','视频'],['rtx','视频重传']]){
  const prefix='tx_'+stream+'_';
@@ -57,6 +57,11 @@ for(const [stream,label] of [['audio','音频'],['video','视频'],['rtx','视�
   fields[prefix+kind]=label+'发送 · '+text;
   reasons[prefix+kind]=fields[prefix+kind];
  }
+}
+if(records.some(r=>r.row.wake_status)){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4 弱网与重传对照';
+ fields.nack_rtt_skips='按 RTT 合并重复重传';
+ fields.nack_rtt_guard_ms='重复重传等待上限 ms';
 }
 const fmt=x=>x==null||x===''?'—':x;
 function add(parent,tag,value){const e=document.createElement(tag);e.textContent=value;$(parent).append(e);return e}
@@ -67,6 +72,10 @@ function show(i){
  $('run').selectedIndex=i;rec=records[i];const r=rec.row;
  $('prev').disabled=i===0;$('next').disabled=i===records.length-1;
  $('context').textContent=[r.block==='0'?'独立观测':'对照组 '+r.block,new Date(r.utc).toISOString().slice(11,19)+' UTC',r.parallel==='1'?'现场有并行连接':'未标记并行',r.ice?[r.ice,r.relay||r.protocol].join('/'):'线路见窗口',r.width?r.width+' × '+r.height:'分辨率缺测'].join('　·　');
+ if(r.wake_status){
+  $('context').textContent+='　·　以播放通知为零点，播放完成通知 '+fmt(r.done_ms)+
+    ' ms，原判定 '+fmt(r.checked_ms)+' ms，首声 '+fmt(r.first_ms)+' ms，第二次声音 '+fmt(r.second_ms)+' ms';
+ }
  $('cards').replaceChildren();
  for(const [name,val] of [['提交 FPS',r.submit_fps],['回调 FPS',r.callback_fps],['冻结 ms',r.freeze_ms],['视频丢包',r.video_lost],['音频丢包',r.audio_lost],['音画 P95 ms',r.av_p95],['异常窗口',rec.media.filter(w=>w.why).length]]){
   const card=add('cards','div',name);const b=document.createElement('b');b.textContent=rec.media.length?fmt(val):'—';card.append(b)

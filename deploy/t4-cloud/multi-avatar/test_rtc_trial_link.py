@@ -18,6 +18,18 @@ class TrialLinkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Downlink(0, **opts)
 
+    def test_profile_components_and_matching_composite(self):
+        rate, stall, both = (Downlink.for_profile(0, name)
+                             for name in ('rate_only', 'stall_only', 'weak'))
+        for now in (0., 5., 6., 7., 12.):
+            delay = .30 if now in (6., 12.) else 0.
+            self.assertAlmostEqual(stall.schedule(now, 75000), now + delay)
+            self.assertAlmostEqual(rate.schedule(now, 75000), now + .1)
+            self.assertAlmostEqual(both.schedule(now, 75000), now + delay + .1)
+        self.assertEqual([rate.pauses, stall.pauses, both.pauses], [0, 2, 2])
+        with self.assertRaises(ValueError):
+            Downlink.for_profile(0, 'other')
+
     def test_receiver_skips_and_peer_change_are_not_loss(self):
         frames = list(frame_rows([[1, 10, 4, 2, 12], [4, 50, 44, 2, 54],
                                    [1, 700, None, 5, 709], [2, 720, None, 7, 725]]))

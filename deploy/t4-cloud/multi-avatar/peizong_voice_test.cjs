@@ -164,7 +164,7 @@ async function exercise(browser,origin,clips,mode='dialogue'){
     }
     await page.evaluate(()=>{
       window.checks=[];
-      window.probe={presentation:0,maxGap:0,over120:0,wakeMs:[],residualMs:[],wakeChecks:0};
+      window.probe={presentation:0,maxGap:0,over120:0,wakeMs:[],residualMs:[],wakeChecks:0,wakeTrace:[]};
       const display=document.querySelector('#avatar');
       let lastFrame=null;
       // One callback can cover multiple submissions to the browser compositor.
@@ -216,14 +216,23 @@ async function exercise(browser,origin,clips,mode='dialogue'){
         if(active?.type!=='playing'||data<active.clock||!Number.isFinite(data)||
             video.paused||video.muted||video.volume<=0)return;
         active.audible++;
+        if(active.wakeSample && active.audible<=2){
+          const field=active.audible===1?'firstMs':'secondMs';
+          active.wakeSample[field]=Math.round(performance.now()-active.at);
+        }
       });
       qwenDemo.ws.addEventListener('close',()=>checks.push({type:'close'}));
       qwenDemo.ws.addEventListener('message',m=>{
         const e=JSON.parse(m.data);
         if(e.type==='playing'){
           const welcome=checks.some(x=>x.type==='wake_detected')&&last?.t;
+          const wake=checks.findLast(x=>x.type==='wake_detected');
+          const at=performance.now();
+          const wakeSample=wake&&!checks.some(x=>x.type==='playing')?
+            {playMs:Math.round(at-wake.at),firstMs:null,secondMs:null}:null;
+          if(wakeSample)probe.wakeTrace.push(wakeSample);
           checks.push({type:e.type,welcome,id:e.response_id,voice:e.timing?.source==='voice',
-            clock:context.currentTime*1000,at:performance.now(),audible:0});
+            clock:context.currentTime*1000,at,audible:0,wakeSample});
         }else if(e.type==='speech_stopped'){
           tailStats.push(last && {workletMs:last.workletMs,sendMs:last.sendMs,bufferedBytes:last.bufferedBytes});
           last=null;
@@ -324,6 +333,14 @@ async function exercise(browser,origin,clips,mode='dialogue'){
         const ack=checks.filter(e=>e.type==='interrupted');
         const video=document.querySelector('#avatar');
         const plays=checks.filter(e=>e.type==='playing');
+        // Freeze the original verdict before any diagnostic tail measurement.
+        const sample=plays[0]?.wakeSample;
+        if(sample){
+          const done=checks.find(e=>e.type==='playback_done'&&e.at>=plays[0].at);
+          sample.doneMs=done?Math.round(done.at-plays[0].at):null;
+          sample.checkedMs=Math.round(performance.now()-plays[0].at);
+          sample.countAtCheck=plays[0].audible;
+        }
         const voice=plays.filter(e=>e.voice);
         const missing=voice.filter(e=>!qwenDemo.latency.history.some(row=>row.response_id===e.id));
         return {chars:question.replace(/[^\u4e00-\u9fff]/g,'').length,

@@ -2,7 +2,7 @@
 // Only install on the disposable test page. Redirect TCP solely when the
 // approved TURN origin matches, leaving TLS and other destinations alone.
 async function instrument(p,mode){
-   if(['weak','tcp_probe','weak_probe'].includes(mode))await p.addInitScript(port=>{
+   if(['weak','tcp_probe','weak_probe','rate_only','stall_only'].includes(mode))await p.addInitScript(port=>{
     const Peer=window.RTCPeerConnection;
     window.RTCPeerConnection=class extends Peer{
      constructor(config){
@@ -14,7 +14,7 @@ async function instrument(p,mode){
       super({...config,iceServers,iceTransportPolicy:'relay'});
      }
     };
-   },{weak:19485,tcp_probe:19486,weak_probe:19487}[mode]);
+   },{weak:19485,tcp_probe:19486,weak_probe:19487,rate_only:19490,stall_only:19491}[mode]);
    await p.addInitScript(()=>{
     window.trialFrames=[];
     document.addEventListener('DOMContentLoaded',()=>{
@@ -25,7 +25,7 @@ async function instrument(p,mode){
      };v.requestVideoFrameCallback(tick);
     });
    });
-   if(['relay_tcp','weak','tcp_probe','weak_probe'].includes(mode)){
+   if(['relay_tcp','weak','tcp_probe','weak_probe','rate_only','stall_only'].includes(mode)){
     const goto=p.goto.bind(p);
     p.goto=(url,...args)=>goto(url+'?rtc_route=tcp',...args);
    }
@@ -93,13 +93,20 @@ async function lateWake(page) {
   return page.evaluate(async () => {
     const play=window.checks?.findLast(e=>e.type==='playing');
     const end=window.checks?.findLast(e=>e.type==='playback_done');
-    if(!play?.welcome || !end || play.audible>=2)return [];
+    const sample=play?.wakeSample;
+    if(!sample || !end || end.at<play.at || !(sample.countAtCheck<2))return [];
+    const pc=window.qwenDemo.pc;
     const timeline=[];
     for(let i=0;i<=40;i++){
-      const rows=await window.qwenDemo.pc.getStats();
+      if(!pc||pc!==window.qwenDemo.pc||window.checks.findLast(e=>
+        ['playing','interrupted','close'].includes(e.type))!==play)break;
+      const rows=await pc.getStats().catch(()=>null);
+      if(!rows)break;
       const a=[...rows.values()].find(s=>s.type==='inbound-rtp'&&s.kind==='audio');
       timeline.push({sincePlay:Math.round(performance.now()-play.at),
         sinceDone:Math.round(performance.now()-end.at),audible:play.audible,
+        firstMs:sample.firstMs,secondMs:sample.secondMs,
+        meterRunning:window.qwenDemo.mic?.context?.state==='running',
         packets:a?.packetsReceived,lost:a?.packetsLost,concealed:a?.concealedSamples,
         energy:a?.totalAudioEnergy,bufferSeconds:a?.jitterBufferDelay,
         emitted:a?.jitterBufferEmittedCount});
@@ -112,7 +119,7 @@ async function lateWake(page) {
 // The caller owns the idle-session guard, TLS pin and disposable browser.
 // Pass the preparation result of peizong_voice_test.prepare and the session health.
 async function runTrial({browser,run,mode,health,release,collect,observeLate=false}) {
-  if(!['ordinary','reconnect','relay','relay_tcp','weak','tcp_probe','weak_probe','direct'].includes(mode))
+  if(!['ordinary','reconnect','relay','relay_tcp','weak','tcp_probe','weak_probe','rate_only','stall_only','direct'].includes(mode))
     throw Error('Unknown B3 test');
   if(!/^[a-f0-9]{12}$/.test(release)||health.release_id!==release||
      health.model!=='qwen-audio-3.1-realtime-flash'||health.avatar_id!=='peizong'||
@@ -125,18 +132,30 @@ async function runTrial({browser,run,mode,health,release,collect,observeLate=fal
       await instrument(page,mode);
       page.close=async(...args)=>{
         try{
-          const follow=['tcp_probe','weak_probe'].includes(mode)||(mode==='weak'&&observeLate);
+          const follow=['tcp_probe','weak_probe','rate_only','stall_only'].includes(mode)||(mode==='weak'&&observeLate);
           const late=follow?await lateWake(page):[];
           const data=await page.evaluate(()=>({frames:window.trialFrames,events:window.trialEvents}));
-          await collect({...data,late});
+          const wakes=await page.evaluate(()=>window.probe?.wakeTrace||[]);
+          await collect({...data,late,wakes});
         }finally{await close(...args);}
       };
       return page;
     }catch(error){await close();throw error;}
   }};
   const scenario=mode==='direct'?'basic':
-    ['weak','tcp_probe','weak_probe'].includes(mode)?'relay_tcp':mode;
+    ['weak','tcp_probe','weak_probe','rate_only','stall_only'].includes(mode)?'relay_tcp':mode;
   return run(wrapper,'https://127.0.0.1:6445',scenario);
 }
 
-module.exports={instrument,lateWake,runTrial};
+// Only label the audio criterion. Transport or content checks can fail separately.
+function wakeVerdict(sample,tail=[]){
+  if(!Number.isInteger(sample?.countAtCheck)||sample.countAtCheck<0||
+     !Number.isFinite(sample.doneMs)||!Number.isFinite(sample.checkedMs))return 'unmeasured';
+  if(sample.countAtCheck>=2)return 'on_time';
+  if(tail.some(row=>row.audible>=2))return 'late';
+  if(tail.length!==41||tail.some(row=>!row.meterRunning||!Number.isFinite(row.packets)))
+    return 'incomplete';
+  return tail.at(-1).audible===1?'one_sample':'no_sound_observed';
+}
+
+module.exports={instrument,lateWake,runTrial,wakeVerdict};
