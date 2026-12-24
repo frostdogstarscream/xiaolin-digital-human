@@ -47,6 +47,7 @@ SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'repair': ('b4observe', 'b4rtt'),
             'early': ('b4slice','b4early'), 'probe': ('b4margin','b4early'),
             'grace': ('b4early','b4grace'),
+            'opus': ('b4slice','b4slice'),
             'pressure': ('b4slice','b4slice'),
             'receiver': ('b4slice','b4slice'),
             'clock': ('b4slice','b4clock'),
@@ -64,6 +65,14 @@ def verify_switch(row, switch, enabled):
             or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
         raise ValueError('Unverified runtime switch '+row['run'])
+    if switch=='opus':
+        if (row.get('opus_result')!=('guard' if enabled else 'control')
+                or row.get('opus_traced')!='False' or not row.get('windows')
+                or row.get('opus_windows')!=row.get('windows')
+                or int(row['windows'])<=0 or row.get('mode') not in ('ordinary','calibrated')):
+            raise ValueError('Opus trial state unverified '+row['run'])
+    elif row.get('opus_result'):
+        raise ValueError('Unexpected Opus group '+row['run'])
     if switch=='clock':
         if (row.get('clock_result')!=('observed' if enabled else 'off')
                 or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'

@@ -81,3 +81,83 @@ class OpusCompatibility(unittest.TestCase):
             self.assertIn("log", obj.__dict__)
             self.assertEqual((obj.errno, obj.strerror, obj.filename, obj.log),
                              (code, value, name, log))
+
+
+class TrialWiring(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from rtc_opus_binding import OpusTrial
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.env = dict(AVATAR_RTC_OPUS="guard", MULTI_AVATAR_RELEASE_ID="112233aabbff",
+                        AVATAR_RTC_TRIAL="b3", AVATAR_RTC_SLICE="1",
+                        QWEN_DEMO_PORT="8792", QWEN_DEMO_ORIGIN="https://127.0.0.1:6445")
+        self.flag = self.root / ".validating"
+        self.flag.write_text("112233aabbff")
+        self.trial = OpusTrial()
+
+    def test_must_be_unactivated_and_local(self):
+        from rtc_opus_binding import opus_mode
+        for key in self.env:
+            broken = self.env.copy()
+            broken.pop(key)
+            self.assertIsNone(opus_mode(self.root, broken))
+        self.assertEqual(opus_mode(self.root, self.env), "guard")
+        for env in [dict(QWEN_DEMO_PORT="6444"), dict(AVATAR_RTC_RAM_TRACE="0"),
+                    dict(QWEN_DEMO_ORIGIN="https://remote:6445"),
+                    dict(AVATAR_RTC_OPUS="1")]:
+            self.assertIsNone(opus_mode(self.root, {**self.env, **env}))
+        (self.root / "activated.json").write_text("{}")
+        self.assertIsNone(opus_mode(self.root, self.env))
+
+    def test_unrequested_path_needs_no_libraries(self):
+        self.assertIsNone(self.trial.start(self.root, {}, False))
+        with self.assertRaises(RuntimeError):
+            self.trial.start(self.root, self.env, 1)
+        self.flag.write_text("ffffffffffff")
+        with self.assertRaises(RuntimeError):
+            self.trial.start(self.root, self.env, True)
+
+    def test_worker_cannot_switch_or_silently_lose_guard(self):
+        from unittest.mock import patch
+        av = fake_av()
+        modules = {"aiortc": types.SimpleNamespace(__version__="1.14.0"), "av": av}
+        with patch.dict("sys.modules", modules):
+            self.assertEqual(self.trial.start(self.root, self.env, True), 1)
+            self.assertEqual(self.trial.start(self.root, self.env, True), 1)
+            with self.assertRaises(RuntimeError):
+                self.trial.start(self.root, dict(self.env, AVATAR_RTC_OPUS="control"), True)
+            del av.error.BlockingIOError.__init__
+            with self.assertRaises(RuntimeError):
+                self.trial.start(self.root, self.env, True)
+
+    def test_confirm_control(self):
+        from unittest.mock import patch
+        modules = {"aiortc": types.SimpleNamespace(__version__="1.14.0"), "av": fake_av()}
+        with patch.dict("sys.modules", modules):
+            self.assertEqual(self.trial.start(self.root, dict(self.env, AVATAR_RTC_OPUS="control"), True), 0)
+
+    def test_reject_unexpected_parent(self):
+        from rtc_opus_trial import instrument, package
+        with self.assertRaises(ValueError):
+            instrument(b"other")
+        with self.assertRaises(ValueError):
+            package(self.flag, self.root / "invalid.zip")
+
+    def test_each_feedback_row_and_heap_mode_required(self):
+        from rtc_opus_audit import verify_opus
+        plan = dict(arm="B", config="b4slice", mode="ordinary", harness="a", opus_worker="guard")
+        stats = dict(media=[dict(opus_arm=1)] * 4, opus_worker="guard", ram_trace=False, allocations=[])
+        def result(**overrides):
+            return verify_opus(plan, dict(harness="a", stats={**stats, **overrides}), "a")["opus_result"]
+        self.assertEqual(result(), "guard")
+        for m in [None, True, 0, "1", 2]:
+            self.assertEqual(result(media=[dict(opus_arm=1),dict(opus_arm=m)]), "mismatch")
+        self.assertEqual(result(media=[]), "mismatch")
+        self.assertEqual(result(opus_worker="control"), "mismatch")
+        self.assertEqual(result(ram_trace=True), "mismatch")
+        self.assertEqual(result(allocations=[{}]), "mismatch")
+        with self.assertRaises(ValueError):
+            verify_opus(dict(plan, arm="A"), dict(harness="a", stats=stats), "a")
