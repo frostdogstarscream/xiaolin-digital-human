@@ -111,7 +111,7 @@ async function lateWake(page) {
 
 // The caller owns the idle-session guard, TLS pin and disposable browser.
 // Pass the preparation result of peizong_voice_test.prepare and the session health.
-async function runTrial({browser,run,mode,health,release,collect}) {
+async function runTrial({browser,run,mode,health,release,collect,observeLate=false}) {
   if(!['ordinary','reconnect','relay','relay_tcp','weak','tcp_probe','weak_probe','direct'].includes(mode))
     throw Error('Unknown B3 test');
   if(!/^[a-f0-9]{12}$/.test(release)||health.release_id!==release||
@@ -125,7 +125,8 @@ async function runTrial({browser,run,mode,health,release,collect}) {
       await instrument(page,mode);
       page.close=async(...args)=>{
         try{
-          const late=['tcp_probe','weak_probe'].includes(mode)?await lateWake(page):[];
+          const follow=['tcp_probe','weak_probe'].includes(mode)||(mode==='weak'&&observeLate);
+          const late=follow?await lateWake(page):[];
           const data=await page.evaluate(()=>({frames:window.trialFrames,events:window.trialEvents}));
           await collect({...data,late});
         }finally{await close(...args);}

@@ -16,7 +16,7 @@ def cloud_bundle_host(*, peizong):
     return None
 
 
-def public_bundle_offer(sdp, relay_host):
+def public_bundle_offer(sdp, relay_host, *, direct_trial=False):
     """Skip non-routable mDNS lookups only on the proven, shared audio transport.
 
     aiortc discards the second transport's candidates when bundling. Never
@@ -54,7 +54,10 @@ def public_bundle_offer(sdp, relay_host):
                     routes.add(kind)
             except ValueError:
                 continue
-    if (not remove or routes != {"srflx", "relay"} or media != ["audio", "video"]
+    # In the mapped B3 direct tier there is deliberately no relay in
+    # this offer. The next attempt will use a distinct TURN-only peer.
+    direct = direct_trial and routes == {"srflx"} and " typ relay" not in sdp
+    if (not remove or (not direct and routes != {"srflx", "relay"}) or media != ["audio", "video"]
             or len(set(mids)) != 2 or len(mids) != 2 or mids != group):
         return sdp
     return "".join(line for n, line in enumerate(lines) if n not in remove)

@@ -11,6 +11,27 @@ from peizong_search import instructions
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_budget_is_peer_local_and_restored_on_failure(self):
+        from rtc_transport import direct_gather_budget
+        class Connection:
+            async def get_component_candidates(self,component,addresses,timeout=5):
+                return timeout
+        conn=Connection()
+        ice=SimpleNamespace(_connection=conn,state='new')
+        sender=SimpleNamespace(transport=SimpleNamespace(transport=SimpleNamespace(iceGatherer=ice)))
+        with self.assertRaises(RuntimeError):
+            with direct_gather_budget(sender,True):
+                self.assertEqual(await conn.get_component_candidates(1,[]),.35)
+                self.assertEqual(await conn.get_component_candidates(1,[],.1),.1)
+                self.assertEqual(await Connection().get_component_candidates(1,[]),5)
+                raise RuntimeError()
+        self.assertNotIn('get_component_candidates',vars(conn))
+        with direct_gather_budget(sender,False):
+            self.assertEqual(await conn.get_component_candidates(1,[]),5)
+        ice.state='completed'
+        with direct_gather_budget(sender,True):
+            self.assertEqual(await conn.get_component_candidates(1,[]),5)
+
     def test_trial_requires_inactive_studio_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

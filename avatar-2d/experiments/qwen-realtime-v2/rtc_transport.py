@@ -1,5 +1,6 @@
 """WebRTC transport policy, per-peer video pacing and decoder recovery."""
 import asyncio
+from contextlib import contextmanager
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -47,6 +48,32 @@ class TransportPolicy:
                     smooth=self.smooth, trial=self.trial)
 
 
+@contextmanager
+def direct_gather_budget(sender, enabled):
+    """Bound redundant server discovery for a single mapped, bundled peer."""
+    ice = getattr(getattr(getattr(sender, 'transport', None), 'transport', None), 'iceGatherer', None)
+    conn = getattr(ice, '_connection', None)
+    gather = getattr(conn, 'get_component_candidates', None)
+    if not enabled or not callable(gather) or getattr(ice, 'state', '') != 'new':
+        yield
+        return
+    # The pinned cloud transport creates the mapped host candidate first.
+    # Its timeout applies only to supplementary STUN/TURN discovery.
+    async def bounded(component, addresses, timeout=5):
+        return await gather(component, addresses, timeout=min(timeout, .35))
+
+    original = vars(conn).get('get_component_candidates')
+    conn.get_component_candidates = bounded
+    try:
+        yield
+    finally:
+        if conn.get_component_candidates is bounded:
+            if original is None:
+                del conn.get_component_candidates
+            else:
+                conn.get_component_candidates = original
+
+
 async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     from aiortc import RTCSessionDescription, RTCRtpSender
     policy = policy or TransportPolicy()
@@ -57,7 +84,11 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     video=next(t for t in pc.getTransceivers() if t.kind=='video')
     codecs=RTCRtpSender.getCapabilities('video').codecs
     video.setCodecPreferences(sorted(codecs,key=lambda c:c.name not in ('H264','rtx')))
-    sdp = public_bundle_offer(sdp, policy.bundle_host)
+    direct = (policy.trial == 'b3' and getattr(pc, '_xiaolin_cloud', False)
+              and ' typ relay' not in sdp)
+    filtered = public_bundle_offer(sdp, policy.bundle_host, direct_trial=direct)
+    short_gather = direct and filtered != sdp
+    sdp = filtered
     await pc.setRemoteDescription(RTCSessionDescription(type='offer',sdp=sdp))
     if preparation is not None:
         await preparation.bind(video)
@@ -67,7 +98,8 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
         player.prepare_render()
-    await pc.setLocalDescription(answer)
+    with direct_gather_budget(video.sender, short_gather):
+        await pc.setLocalDescription(answer)
 
 
 def selected_video_codec(sdp):

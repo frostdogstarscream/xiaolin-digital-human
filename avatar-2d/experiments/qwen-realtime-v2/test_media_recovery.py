@@ -259,6 +259,16 @@ class PublicBundleTests(unittest.TestCase):
                 with patch.dict(os.environ, change):
                     self.assertIsNone(cloud_bundle_host(peizong=True))
 
+    def test_b3_mapped_direct_requires_public_srflx_and_one_bundle(self):
+        from video_policy import public_bundle_offer
+        sdp=self.offer.replace(self.relay, "")
+        self.assertEqual(public_bundle_offer(sdp, "8.8.8.8", direct_trial=True),
+                         sdp.replace(self.mdns, ""))
+        for unsafe in [sdp.replace(self.primary,""), sdp.replace("1.1.1.1","10.0.0.1"),
+                       sdp.replace("BUNDLE 0 1","BUNDLE 1 0"),sdp+self.relay]:
+            self.assertEqual(public_bundle_offer(unsafe, "8.8.8.8", direct_trial=True),unsafe)
+        self.assertEqual(public_bundle_offer(sdp, None, direct_trial=True),sdp)
+
     def test_keep_payloads_and_candidate_order_and_only_remove_local_names(self):
         from video_policy import public_bundle_offer
         literal = self.mdns.replace("host-a.local", "10.0.0.1")
