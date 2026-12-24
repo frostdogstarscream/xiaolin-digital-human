@@ -938,7 +938,7 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,preferUdpRelay,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
@@ -953,7 +953,7 @@ async function connectRtc(prepareVideo=false){
   });
   const media=new MediaStream();$('#avatar').srcObject=media;
   pc.ontrack=event=>{if(demo.pc!==pc)return;media.addTrack(event.track);
-    AvatarTransport.bindReceiver(pc,event.receiver,playoutMs);
+    AvatarTransport.bindReceiver(pc,event.receiver,playoutMs,adaptivePlayout);
     if(event.track.kind==='audio')attachReplyMeter(demo.mic);};
   pc.onconnectionstatechange=()=>{
     if(demo.pc!==pc)return;

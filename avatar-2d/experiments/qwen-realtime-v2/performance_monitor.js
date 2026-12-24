@@ -46,7 +46,7 @@
     return out;
   }
 
-  const {recoveryPlan,idle} = typeof module==='object' && module.exports
+  const {recoveryPlan,idle,observeBuffer} = typeof module==='object' && module.exports
     ? require('./rtc_transport.js') : root.AvatarTransport;
 
   function watch(demo,video,label,onStall){
@@ -86,7 +86,10 @@
         const timing=frames.read();
         if(row)Object.assign(row,timing);
         last=snap;
-        recovery.observe(video.paused||video.ended?null:row,performance.now(),idle(demo));
+        const playing=video.paused||video.ended?null:row;
+        const quiet=idle(demo);
+        recovery.observe(playing,performance.now(),quiet);
+        observeBuffer(pc,playing,quiet);
         if(!row)return;
         const videoStatus=row.framesDecoded===0?(row.video_received?'收到包但未解码':'未收到视频'):'';
         label.textContent=['解码 '+(row.decoded_fps??'—')+' fps','呈现 '+(row.presented_fps??'—')+' fps',

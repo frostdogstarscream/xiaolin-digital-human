@@ -131,7 +131,11 @@ class VideoPacer:
             # One slot per history entry. Suppress only immediate repeats for
             # the very same video packet, never its first RTX or a wrapped seq.
             recent = {} if coalesce else None
+            pressure_start = None
+            pressure_count = 0
+            pressure_until = 0.
             async def observe_nack(seq):
+                nonlocal pressure_start, pressure_count, pressure_until
                 slot = seq % RTP_HISTORY_SIZE
                 packet = history.get(slot)
                 pacer.requests += 1
@@ -143,9 +147,20 @@ class VideoPacer:
                     pacer.extended += 1
                 if recent is not None and packet and packet.sequence_number == seq:
                     now = pacer.clock()
+                    # Repeated feedback during a relay backlog can otherwise
+                    # multiply a burst faster than feedback can round-trip.
+                    # Limit repeats only. A new video packet is always eligible.
+                    if pressure_start is None or now - pressure_start >= .100:
+                        pressure_start, pressure_count = now, 0
+                    pressure_count += 1
+                    if pressure_count >= 32:
+                        pressure_until = now + .300
                     previous = recent.get(slot)
-                    if previous and previous[0] is packet and now - previous[1] < .020:
+                    interval = .080 if now < pressure_until else .020
+                    if previous and previous[0] is packet and now - previous[1] < interval:
                         pacer.duplicates += 1
+                        if now - previous[1] >= .020:
+                            pacer.pressure_skips += 1
                         return
                     result = await retransmit(seq)
                     recent[slot] = (packet, now)
@@ -157,6 +172,7 @@ class VideoPacer:
 
     def reset_stats(self):
         self.peak = self.waits = self.frames = self.duplicates = 0
+        self.pressure_skips = 0
         self.requests = self.misses = self.late = self.extended = self.peak_burst = 0
         self.longest = self.oversleep = self.frame_gap = 0.
 
@@ -164,7 +180,7 @@ class VideoPacer:
         row = dict(send_gap_ms=round(self.frame_gap*1000, 1), sent_frames=self.frames,
                    paced_frames=self.frames if self.enabled else 0, max_frame_bytes=self.peak,
                    nack_requests=self.requests, history_misses=self.misses, nack_coalesced=self.duplicates,
-                   nack_age_128_511=self.late,
+                   nack_pressure_skips=self.pressure_skips, nack_age_128_511=self.late,
                    nack_age_512_1023=self.extended, max_burst_bytes=self.peak_burst,
                    pacing_waits=self.waits, max_pacing_ms=round(self.longest*1000, 2),
                    max_pacing_oversleep_ms=round(self.oversleep*1000, 2))

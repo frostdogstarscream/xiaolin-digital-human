@@ -2061,6 +2061,7 @@ class Gateway:
             config['retryConnectedMedia'] = True
         if self.transport.trial=='stable':
             config['preferUdpRelay'] = True
+            config['adaptivePlayout'] = True
         if config['iceServers'] and self.transport.bundle_host:
             config['bundlePolicy'] = 'max-bundle'
         return web.json_response(config)

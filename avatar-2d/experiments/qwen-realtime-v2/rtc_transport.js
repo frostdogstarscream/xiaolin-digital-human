@@ -94,7 +94,7 @@ function waitForCandidates(pc,retry,relayOnly=false){
 
 
 const pairs=new WeakMap();
-function bindReceiver(pc, receiver, target){
+function bindReceiver(pc, receiver, target,adaptive=false){
   if(!receiver || ![60,90].includes(target))return;
   const kind=receiver.track?.kind;
   if(kind!=='audio' && kind!=='video')return;
@@ -102,15 +102,48 @@ function bindReceiver(pc, receiver, target){
   if(!pair){pair={};pairs.set(pc,pair);}
   pair[kind]=receiver;
   if(!pair.video || !pair.audio)return;
+  pair.active=false;
+  pair.high=pair.quiet=0;
+  if(setPair(pair,target)){
+    pair.target=target;
+    pair.active=adaptive===true && target===60;
+  }
+}
+function setPair(pair,target){
   const tracks=[pair.audio,pair.video];
   if(!tracks.every(r=>'jitterBufferTarget' in r))return;
   let prior;
   try{
     prior=tracks.map(r=>r.jitterBufferTarget);
     for(const r of tracks)r.jitterBufferTarget=target;
+    if(tracks.some(r=>r.jitterBufferTarget!==target))throw Error('Receiver ignored buffer target');
+    return true;
   }catch{
     if(prior)tracks.forEach((r,i)=>{try{r.jitterBufferTarget=prior[i];}catch{}});
   }
+}
+function observeBuffer(pc,row,quiet){
+  const pair=pairs.get(pc);
+  if(!pair?.active||!row)return;
+  if(row.window_ms<500||row.window_ms>1800||!(row.framesDecoded>0)){
+    pair.high=pair.quiet=0;
+    return;
+  }
+  const impaired=row.freezeCount>0 || row.video_lost>0 || row.audio_lost>0 ||
+    row.rtt_ms>=180 || (row.receive_gap_ms>=140 && row.present_gap_ms>=100);
+  pair.high=impaired?pair.high+1:0;
+  pair.quiet=impaired?0:pair.quiet+1;
+  // Wait for a pause between turns before changing either hint. A single
+  // delayed callback never raises latency and an external override wins.
+  const next=pair.high>=2?120:pair.quiet>=6?60:pair.target;
+  if(quiet && next!==pair.target){
+    try{
+      if([pair.audio,pair.video].some(r=>r.jitterBufferTarget!==pair.target)||
+          !setPair(pair,next)){pair.active=false;return;}
+      pair.target=next;
+    }catch{pair.active=false;return;}
+  }
+  row.playout_target_ms=pair.target;
 }
 function frameStats(){
   let present,receive,number,peak=0,network=0,decode=0,skipped=0;
@@ -133,7 +166,7 @@ function frameStats(){
     }
   };
 }
-const api={routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,frameStats};
+const api={routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,frameStats};
 if(typeof module==='object' && module.exports)module.exports=api;
 else root.AvatarTransport=api;
 })(globalThis);

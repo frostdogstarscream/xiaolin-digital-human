@@ -24,6 +24,11 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(policy(False).playout_ms)
             self.assertTrue(policy().smooth)
             self.assertTrue(policy().pacing)
+            env['AVATAR_RTC_TRIAL']='stable'
+            self.assertEqual(policy().trial,'stable')
+            self.assertEqual(policy().playout_ms,60)
+            self.assertTrue(policy().smooth)
+            self.assertEqual(policy(False).trial,'')
             env['AVATAR_RTC_TRIAL']='buffer'
             self.assertEqual(policy().playout_ms,90)
             env['AVATAR_RTC_TRIAL']='typo'
@@ -34,7 +39,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
     def test_history_changes_only_on_isolated_startup(self):
         with patch.dict(os.environ,{},clear=True):
-            for trial,size in [('',512),('quick',512),('smooth',512),('history',1024),('combo',1024)]:
+            for trial,size in [('',512),('quick',512),('smooth',512),('history',1024),('combo',1024),('stable',1024)]:
                 sender=SimpleNamespace(RTP_HISTORY_SIZE=128)
                 policy=TransportPolicy(trial=trial)
                 self.assertEqual(policy.history(sender,dedicated=True),size)

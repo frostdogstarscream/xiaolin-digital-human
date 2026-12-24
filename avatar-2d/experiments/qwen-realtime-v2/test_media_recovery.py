@@ -12,6 +12,31 @@ from performance_monitor import PerformanceMonitor, VideoPacer
 
 
 class PacingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_relay_feedback_storm_never_blocks_new_packets_and_decays(self):
+        retry, pc = AsyncMock(), Obj()
+        history = {i: Obj(sequence_number=i) for i in range(33)}
+        sender = Obj(transport=Obj(_send_rtp=AsyncMock()), _ssrc=44,
+                     _next_encoded_frame=AsyncMock(), _retransmit=retry,
+                     _RTCRtpSender__rtp_history=history)
+        VideoPacer.install(pc, sender, coalesce=True)
+        now = [0.]
+        pc.video_pacer.clock = lambda: now[0]
+        for i in range(32):
+            await sender._retransmit(i)
+        now[0]=.055
+        await sender._retransmit(1)
+        await sender._retransmit(32)
+        self.assertEqual(retry.await_count,33)
+        self.assertEqual(pc.video_pacer.snapshot()['nack_pressure_skips'],1)
+        now[0]=.081
+        await sender._retransmit(1)
+        now[0]=.5
+        await sender._retransmit(1)
+        now[0]=.53
+        await sender._retransmit(1)
+        self.assertEqual(retry.await_count,36)
+        pc.video_pacer.detach(pc)
+
     async def test_only_same_packet_repeats_inside_one_frame_are_coalesced(self):
         for enabled in (False, True):
             retry, pc = AsyncMock(), Obj()

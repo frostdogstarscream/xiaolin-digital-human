@@ -1,7 +1,44 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {frameStats,bindReceiver,routeAttempt,mediaRoute}=require('./rtc_transport.js');
+const {frameStats,bindReceiver,routeAttempt,mediaRoute,observeBuffer}=require('./rtc_transport.js');
+
+test('sustained jitter raises both targets only at idle and restores after six quiet windows',()=>{
+  const pc={}, tracks=['audio','video'].map(kind=>({track:{kind},jitterBufferTarget:null}));
+  for(const r of tracks)bindReceiver(pc,r,60,true);
+  const observe=(rtt_ms,quiet=true)=>{
+    const row={rtt_ms,window_ms:1000,framesDecoded:50};
+    observeBuffer(pc,row,quiet);
+    return row.playout_target_ms;
+  };
+  assert.equal(observe(200),60);
+  assert.equal(observe(220,false),60);
+  assert.equal(observe(240),120);
+  assert.deepEqual(tracks.map(r=>r.jitterBufferTarget),[120,120]);
+  for(let i=0;i<5;i++)assert.equal(observe(20),120);
+  assert.equal(observe(20,false),120);
+  assert.equal(observe(20),60);
+  tracks[0].jitterBufferTarget=90;
+  observe(220);
+  assert.equal(observe(250),undefined);
+  assert.deepEqual(tracks.map(r=>r.jitterBufferTarget),[90,60]);
+});
+
+test('unflagged and unrelated peers ignore playout changes, failed pair restores prior targets',()=>{
+  for(const enabled of [true,false]){
+    const pc={},audio={track:{kind:'audio'},jitterBufferTarget:null};
+    const video={track:{kind:'video'},get jitterBufferTarget(){return 60;},
+      set jitterBufferTarget(x){if(x!==60)throw Error('rejected');}};
+    for(const r of [audio,video])bindReceiver(pc,r,60,enabled);
+    const row={freezeCount:1,framesDecoded:30,window_ms:1000};
+    observeBuffer(pc,row,true);
+    assert.equal(row.playout_target_ms,enabled?60:undefined);
+    observeBuffer({},row,true);
+    observeBuffer(pc,row,true);
+    assert.equal(audio.jitterBufferTarget,60);
+    assert.equal(video.jitterBufferTarget,60);
+  }
+});
 
 test('isolated media failure tries UDP relay once and preserves TLS fallback',()=>{
   const config={bundlePolicy:'max-bundle',iceServers:[

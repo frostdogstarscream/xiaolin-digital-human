@@ -236,6 +236,37 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.s.collecting_wake)
         self.assertFalse(self.s.wake_pending.data)
 
+    async def test_preconnect_scoped_to_current_wake_and_released_without_input(self):
+        self.gateway.transport=SimpleNamespace(trial='stable')
+        self.gateway.settings.value['model']=gw.MODEL
+        self.s.acceptance=True
+        link=SimpleNamespace(open_link=AsyncMock(),close=AsyncMock())
+        with patch.object(gw,'QwenConnection',return_value=link) as factory:
+            self.s.prepare_voice_link('peizong',20)
+            await asyncio.sleep(0)
+            self.s.prepare_voice_link('peizong',21)
+            factory.assert_called_once_with(model=gw.MODEL)
+            link.open_link.assert_awaited_once_with()
+            await asyncio.create_task(self.s.release_voice_link())
+            link.close.assert_not_awaited()
+            await self.s.release_voice_link()
+            link.close.assert_awaited_once()
+            self.assertIsNone(self.s._warm)
+            self.s.prepare_voice_link('peizong',22)
+            self.assertIsNone(self.s._warm)
+
+    async def test_flash_idle_advance_never_trims_audio_or_arms_for_text(self):
+        self.gateway.transport=SimpleNamespace(trial='stable')
+        self.s.p.asr.advance_idle=True
+        for trial,source,ms,eligible in ((False,'voice',400,False),(True,'text',400,False),
+                                         (True,'voice',399,False),(True,'voice',400,True)):
+            self.s.acceptance=trial
+            raw=b'\x55\xaa'*(24*ms)
+            job={'turn':dict(model=gw.MODEL,source=source)}
+            with patch.object(gw,'AVATARS',('peizong',)):
+                self.assertIs(self.s.first_voice_chunk(job,raw),raw)
+            self.assertEqual(job.get('burst_head',False),eligible)
+
     async def test_wake_retries_only_transient_local_recognition_in_trial(self):
         self.gateway.transport=SimpleNamespace(trial='stable')
         self.s.acceptance=True
