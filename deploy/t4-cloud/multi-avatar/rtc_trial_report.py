@@ -20,7 +20,8 @@ def export(root, dest):
                 target = data[r.pop('run')][name]
                 if name == 'frames':
                     target.append([r.get(k) for k in
-                                   ('frame','presentation_ms','present_gap_ms','receive_gap_ms','decode_ms','skipped')])
+                                   ('frame','presentation_ms','present_gap_ms','receive_gap_ms','decode_ms','skipped',
+                                    'display_ms','received_ms')])
                 else:
                     coincidence = label(r)
                     if coincidence:
@@ -41,7 +42,10 @@ def export(root, dest):
         'events': 'attempt selected tier probe ms frameMs failureMs closedMs',
         'voice': ('server_index requests pcm_arrival_ms playback stop_to_play_ms browser tail_to_reply_ms '
                   'endpoint_path endpoint_holds endpoint_resumes endpoint_release_ms endpoint_probe_start_ms '
-                  'endpoint_expired endpoint_late_resumes endpoint_probe_peak_ms endpoint_hold_peak_ms'),
+                  'endpoint_expired endpoint_late_resumes endpoint_probe_peak_ms endpoint_hold_peak_ms '
+                  'endpoint_unfinished endpoint_pending_peak_ms endpoint_timed_out endpoint_failed '
+                  'endpoint_grace_entries endpoint_grace_peak_ms endpoint_grace_holds endpoint_grace_normal '
+                  'endpoint_grace_resumes endpoint_grace_pending endpoint_grace_other'),
         'wake': 'sample playMs firstMs secondMs doneMs checkedMs countAtCheck',
     }.items():
         if (root/f'avatar-engine-rtc-{kind}.csv').is_file():

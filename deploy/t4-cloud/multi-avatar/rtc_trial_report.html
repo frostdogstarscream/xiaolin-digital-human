@@ -51,6 +51,7 @@ canvas{width:100%;height:125px;background:#f4f8f8;cursor:crosshair}input{width:1
 <p>服务器以窗口结束时间向前匹配 TCP 样本。发送队列含未确认数据。未发送字节、重传和内核丢包缺测时不补零。RTP 丢包来自接收端统计。</p>
 </section>
 <section><h2>逐帧回调</h2>
+<div class="bar"><button id="earlierGap">上一处长间隔</button><button id="laterGap">下一处长间隔</button><small id="gapCount"></small></div>
 <p><span class="green">绿色为提交间隔</span>，<span class="rust">橙色为接收间隔</span>，虚线为 50 FPS 对应的 20 ms。拖动滑块或点击曲线查看具体回调。浏览器时钟与服务器窗口独立。</p>
 <div id="frame"></div><canvas id="plot" width="2100" height="250"></canvas><input id="seek" aria-label="选择帧回调" type="range" min="0" step="1">
 <p>跳过数是相邻回调的 presentedFrames 计数差减一。浏览器回调无法证明显示器实际显示的每一帧。中途失败的场次可能只有部分记录。</p></section>
@@ -87,6 +88,8 @@ if(records.some(r=>r.row.wake_status)){
      tcp_small_spread:'TCP 小帧实际分批数',feedback_gap_ms:'距上次反馈 ms',
      initial_video_bytes:'前 50 帧累计 RTP 字节',relay_start_frames:'起步目标累计帧数',relay_target_bps:'编码目标 bps',
      playout_target_ms:'成对缓冲目标 ms',playout_held:'暂停升档',
+     repair_meter:'重传计数开启',repair_guard:'额外重试保护开启',repair_first:'首次命中',
+     repair_repeats:'重复命中',repair_candidates:'符合额外保护',repair_payload:'候选净载荷 B',
      playout_align:'成对缓冲实验',playout_eligible:'符合升档条件',freeze_ms:'窗口冻结 ms',decode_peak_ms:'解码峰值 ms'}))
    if(records.some(r=>r.media.some(w=>w[k]!=null)))fields[k]=t;
 }
@@ -95,7 +98,10 @@ const sampleLabels={
  turns:['浏览器首声分段','turn 问答','firstMs 首声','asrMs 判停','modelMs 模型','renderMs 渲染','browserMs 浏览器'],
  voice:['服务端请求','server_index 序号','requests 请求阶段','pcm_arrival_ms 首段语音','playback 播放','stop_to_play_ms 判停至播放','browser 浏览器上报','tail_to_reply_ms 末声至回答',
  'endpoint_path 判定','endpoint_holds 保护次数','endpoint_resumes 续说次数','endpoint_release_ms 放行点','endpoint_probe_start_ms 探测起点',
- 'endpoint_expired 到期次数','endpoint_late_resumes 放行后续说','endpoint_probe_peak_ms 最慢探测','endpoint_hold_peak_ms 最慢保护判断'],
+ 'endpoint_expired 到期次数','endpoint_late_resumes 放行后续说','endpoint_probe_peak_ms 最慢探测','endpoint_hold_peak_ms 最慢保护判断',
+ 'endpoint_unfinished 判断未完成','endpoint_pending_peak_ms 未完成等待峰值','endpoint_timed_out 探测超时','endpoint_failed 探测失败',
+ 'endpoint_grace_entries 额外等待','endpoint_grace_peak_ms 额外静音峰值','endpoint_grace_holds 等到未完句','endpoint_grace_normal 等到正常',
+ 'endpoint_grace_resumes 等待中续说','endpoint_grace_pending 等待中结束','endpoint_grace_other 其余退回'],
  wake:['唤醒计量','sample 次序','firstMs 首次声音','secondMs 第二次','doneMs 播放结束','checkedMs 检查时刻','countAtCheck 有效次数'],
  interrupt:['打断与追问','interruption 次序','start_to_notice_ms 开始至通知','residual_ms 通知后残声','follow_delay_ms 追问间隔','follow_first_ms 追问首声'],
  idle:['待机区间','interval 次序','seconds 秒','decoded 解码帧','freezes 冻结次数','dropped 丢帧','lost 视频丢包'],
@@ -137,7 +143,13 @@ function renderEvents(rec){
  if(check?.reason)$('voicePanel').open=true;
 }
 Object.assign(modes,{long:'长问题',dialogue:'连续交谈',basic:'普通三问'});
-if(records.some(r=>r.row.config==='b4align')){
+if(records.some(r=>r.row.config==='b4grace')){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.11 未完成语义判断对照';
+}else if(records.some(r=>r.row.config==='b4observe'||r.row.config==='b4rtt')){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.10 中继重复重传对照';
+}else if(records.some(r=>r.row.mode==='extended'&&/^W\d+$/.test(r.row.slot))){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.9 长待机与再次唤醒';
+}else if(records.some(r=>r.row.config==='b4align')){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.8 成对缓冲对照';
 }else if(records.some(r=>r.row.config==='b4early')){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.7 语义探测与长停顿';
@@ -172,11 +184,19 @@ function show(i){
  if(+r.initial_frames===50)cards.push(['前 50 帧 RTP kB',Math.round(r.initial_bytes/1000)]);
  if(r.start_frames)cards.push(['起步帧数',r.start_frames]);
  if(r.align_samples)cards.push(['升档窗口 / 观测',fmt(r.align_active)+' / '+r.align_samples]);
+ if(r.repair_meter){
+   cards.push(['首次 / 重复命中',fmt(r.repair_first)+' / '+fmt(r.repair_repeats)],
+              ['符合额外保护',fmt(r.repair_candidates)],['按 RTT 合并',fmt(r.rtt_skips)]);
+ }
  for(const [name,val] of cards){
   const card=add('cards','div',name);const b=document.createElement('b');b.textContent=rec.media.length?fmt(val):'—';card.append(b)
  }
  at=Math.max(0,rec.media.findIndex(w=>w.why));bars();
  const frames=rec.frames;$('seek').disabled=!frames.length;$('seek').max=Math.max(0,frames.length-1);
+ rec.alerts=[];
+ frames.forEach((row,index)=>{if(row[2]>=140||row[3]>=140)rec.alerts.push(index)});
+ $('earlierGap').disabled=$('laterGap').disabled=!rec.alerts.length;
+ $('gapCount').textContent='接收或提交间隔 ≥140 ms 共 '+rec.alerts.length+' 处，按回调计数，冻结另计。';
  $('seek').value=frames.reduce((p,f,i)=>f[2]>frames[p][2]?i:p,0);
  rec.peak=frames.reduce((p,f)=>Math.max(p,f[2]||0,f[3]||0),50);
  rec.curves=[2,3].map(k=>{
@@ -244,9 +264,21 @@ function plot(){
   g.stroke()
  }
  line(x(i),0,x(i),250,'#11354a');
- const [n,t,a,b,d,s]=f[i];$('frame').textContent='帧 '+n+'　提交时刻 '+t+' ms　提交间隔 '+fmt(a)+' ms　接收间隔 '+fmt(b)+' ms　解码 '+fmt(d)+' ms　跳过 '+fmt(s)+'　纵轴上限 '+top+' ms';
+ const [n,t,a,b,d,s,display,received]=f[i];$('frame').textContent='帧 '+n+'　提交时刻 '+t+' ms　提交间隔 '+fmt(a)+' ms　接收间隔 '+fmt(b)+' ms　解码 '+fmt(d)+' ms　跳过 '+fmt(s)+'　纵轴上限 '+top+' ms'
+   +'　接收时刻 '+fmt(received)+' ms　预计显示 '+fmt(display)+' ms';
 }
-$('seek').oninput=plot;$('plot').onclick=e=>{$('seek').value=Math.round(e.offsetX/$('plot').clientWidth*(rec.frames.length-1));plot()};
+function jumpGap(forward){
+ const points=rec.alerts,i=+$('seek').value;
+ if(!points.length)return;
+ $('seek').value=forward?(points.find(n=>n>i)??points[0]):(points.findLast(n=>n<i)??points.at(-1));
+ plot();
+}
+$('earlierGap').onclick=()=>jumpGap(false);$('laterGap').onclick=()=>jumpGap(true);
+$('seek').oninput=plot;$('plot').onclick=e=>{
+ if(!rec.frames.length)return;
+ const x=Math.min(1,Math.max(0,e.offsetX/$('plot').clientWidth));
+ $('seek').value=Math.round(x*(rec.frames.length-1));plot()
+};
 $('metric').onchange=bars;$('fault').onclick=()=>{const m=rec.media;for(let i=1;i<=m.length;i++){const j=(at+i)%m.length;if(m[j].why)return selectWindow(j)}};
 $('freeze').onclick=()=>{const m=rec.media;for(let i=1;i<=m.length;i++){const j=(at+i)%m.length;if(m[j].freeze_observation)return selectWindow(j)}};
 $('run').onchange=()=>show(+$('run').value);$('prev').onclick=()=>show($('run').selectedIndex-1);$('next').onclick=()=>show($('run').selectedIndex+1);
