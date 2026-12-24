@@ -41,6 +41,16 @@ class TrialLinkTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             media_delta([8,9], [1,2,3])
 
+    def test_send_incidents_keep_transport_errors_separate(self):
+        rows = list(incidents([dict(tx_audio_completed=50, tx_video_pending=1),
+                               dict(tx_video_gaps=3, tx_audio_errors=1, tx_rtx_late=1)]))
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['reasons'],'tx_audio_errors|tx_video_gaps|tx_rtx_late')
+
+    def test_archived_windows_keep_original_index_and_recompute_reasons(self):
+        rows = list(incidents([dict(window=27, reasons='old', tx_audio_errors=1)]))
+        self.assertEqual(rows, [dict(window=27, reasons='tx_audio_errors', tx_audio_errors=1)])
+
     def test_separate_frames_from_network_and_audio_faults(self):
         rows = list(incidents([dict(framesDecoded=50),dict(freezeCount=1, audio_lost=1),
                                dict(receive_gap_ms=150, framesDecoded=0)]))

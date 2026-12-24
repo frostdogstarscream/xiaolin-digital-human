@@ -58,6 +58,96 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             (root/'activated.json').touch()
             self.assertEqual(policy().trial,'')
 
+    def test_trace_requires_explicit_switch_on_inactive_b3(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {'AVATAR_RTC_TRIAL': 'b3', 'AVATAR_RTC_TX_TRACE': '1'}
+            def policy(studio=True):
+                return TransportPolicy.resolve(bundle_host=None, studio=studio, root=root, env=env)
+            self.assertFalse(policy().trace_sends)
+            (root/'.validating').touch()
+            self.assertTrue(policy().summary()['trace_sends'])
+            self.assertFalse(policy(False).trace_sends)
+            env['AVATAR_RTC_TRIAL'] = 'stable'
+            self.assertFalse(policy().trace_sends)
+            env['AVATAR_RTC_TRIAL'] = 'b3'
+            env.pop('AVATAR_RTC_TX_TRACE')
+            self.assertNotIn('trace_sends', policy().summary())
+            env['AVATAR_RTC_TX_TRACE'] = '1'
+            (root/'activated.json').touch()
+            self.assertFalse(policy().trace_sends)
+
+    @staticmethod
+    def install_trace(send, enabled=True):
+        async def encode(codec):
+            return None
+        transport = SimpleNamespace(_send_rtp=send)
+        video = SimpleNamespace(transport=transport, _ssrc=11, _rtx_ssrc=33,
+                                _next_encoded_frame=encode, track=SimpleNamespace(kind='video'))
+        audio = SimpleNamespace(transport=transport, _ssrc=22, track=SimpleNamespace(kind='audio'))
+        pc = SimpleNamespace(getSenders=lambda: [video, audio])
+        VideoPacer.install(pc, video, enabled=False, trace_sends=enabled)
+        return pc, transport
+
+    @staticmethod
+    def rtp(ssrc, seq, pt=96):
+        return bytes([128,pt])+seq.to_bytes(2,'big')+bytes(4)+ssrc.to_bytes(4,'big')
+
+    async def test_send_counters_keep_streams_peers_and_windows_separate(self):
+        sent = []
+        async def send(data):
+            sent.append(data)
+            return len(data)
+        pc, transport = self.install_trace(send)
+        other, _ = self.install_trace(send)
+        default, _ = self.install_trace(send, False)
+        self.assertFalse(any(k.startswith('tx_') for k in default.video_pacer.snapshot()))
+        frames = [self.rtp(11,65535),self.rtp(22,7),self.rtp(33,45),
+                  self.rtp(22,8,200),self.rtp(99,0),b'']
+        for packet in frames:
+            self.assertEqual(await transport._send_rtp(packet),len(packet))
+        self.assertEqual(sent,frames)
+        row=pc.video_pacer.snapshot()
+        for stream in ['audio','video','rtx']:
+            self.assertEqual(row['tx_'+stream+'_completed'],1)
+        self.assertEqual(other.video_pacer.snapshot()['tx_video_attempts'],0)
+        for ssrc,seq in [(11,0),(11,2),(11,1),(11,3),(22,8),(33,47)]:
+            await transport._send_rtp(self.rtp(ssrc,seq))
+        row=pc.video_pacer.snapshot()
+        self.assertEqual(row['tx_video_attempts'],4)
+        self.assertEqual(row['tx_video_gaps'],1)
+        self.assertEqual(row['tx_video_late'],1)
+        self.assertEqual(row['tx_rtx_gaps'],1)
+        self.assertEqual(row['tx_audio_gaps'],0)
+        pc.video_pacer.detach(pc)
+        self.assertIs(transport._send_rtp,send)
+
+    async def test_send_exceptions_and_cross_window_pending(self):
+        import asyncio
+        clock=[0.]
+        async def send(data):
+            if data[3] == 1:
+                clock[0] += .025
+                raise OSError('test')
+            if data[3] == 2:
+                raise asyncio.CancelledError()
+            row=pc.video_pacer.snapshot()
+            self.assertEqual(row['tx_audio_pending'],1)
+            self.assertEqual(row['tx_audio_attempts'],1)
+        pc,transport=self.install_trace(send)
+        pc.video_pacer.clock=lambda: clock[0]
+        with self.assertRaises(OSError):
+            await transport._send_rtp(self.rtp(22,1))
+        with self.assertRaises(asyncio.CancelledError):
+            await transport._send_rtp(self.rtp(22,2))
+        row=pc.video_pacer.snapshot()
+        self.assertEqual(row['tx_audio_errors'],1)
+        self.assertEqual(row['tx_audio_cancelled'],1)
+        self.assertEqual(row['tx_audio_peak_ms'],25)
+        await transport._send_rtp(self.rtp(22,3))
+        row=pc.video_pacer.snapshot()
+        self.assertEqual((row['tx_audio_attempts'],row['tx_audio_completed'],row['tx_audio_pending']),(0,1,0))
+
     def test_history_changes_only_on_isolated_startup(self):
         with patch.dict(os.environ,{},clear=True):
             for trial,size in [('',512),('quick',512),('smooth',512),('history',1024),('combo',1024),('stable',1024),('b3',1024)]:

@@ -49,6 +49,15 @@ const fields={framesDecoded:'解码帧数',freezeCount:'冻结次数',video_lost
 const reasons={freezeCount:'冻结',video_lost:'视频丢包',audio_lost:'音频丢包',framesDropped:'丢帧',decode_stall:'解码停顿',presentation:'提交间隔过长',reception:'接收间隔过长',recover_stream:'重新绑定',reconnect_idle:'空闲重连',refresh_requested:'刷新请求'};
 const modes={ordinary:'普通问答',relay:'TURN/UDP',relay_tcp:'TURN/TCP',weak:'TCP 弱网',reconnect:'重连',direct:'自动恢复',tcp_probe:'TCP 序号观测',weak_probe:'弱网序号观测'};
 const states={ok:'完成',wake_audio_missing:'未测到唤醒声音',review:'待复核',guard_stop:'保护中止'};
+// Old reports keep their original fields when send-side tracing was off.
+for(const [stream,label] of [['audio','音频'],['video','视频'],['rtx','视频重传']]){
+ const prefix='tx_'+stream+'_';
+ if(!records.some(r=>r.media.some(w=>w[prefix+'attempts']!=null)))continue;
+ for(const [kind,text] of Object.entries({attempts:'发起',completed:'返回成功',pending:'未返回',errors:'报错',cancelled:'取消',gaps:'跳号',late:'迟到或重复',peak_ms:'最长发送 ms'})){
+  fields[prefix+kind]=label+'发送 · '+text;
+  reasons[prefix+kind]=fields[prefix+kind];
+ }
+}
 const fmt=x=>x==null||x===''?'—':x;
 function add(parent,tag,value){const e=document.createElement(tag);e.textContent=value;$(parent).append(e);return e}
 let rec,at=0;

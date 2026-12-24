@@ -19,6 +19,7 @@ class TransportPolicy:
     playout_ms: int | None = None
     smooth: bool = False
     trial: str = ''
+    trace_sends: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -33,7 +34,8 @@ class TransportPolicy:
                    pacing=smooth or env.get('XIAOLIN_RTP_PACING')=='1',
                    probe=env.get('XIAOLIN_RTP_PROBE')=='1',
                    playout_ms=(90 if trial=='buffer' else 60) if studio else None,
-                   smooth=smooth, trial=trial)
+                   smooth=smooth, trial=trial,
+                   trace_sends=trial=='b3' and env.get('AVATAR_RTC_TX_TRACE')=='1')
 
     def history(self, sender_module, *, dedicated):
         # aiortc reads the same ring size for insertion and retransmission.
@@ -45,7 +47,8 @@ class TransportPolicy:
 
     def summary(self):
         return dict(pacing=self.pacing, playout_ms=self.playout_ms,
-                    smooth=self.smooth, trial=self.trial)
+                    smooth=self.smooth, trial=self.trial,
+                    **({'trace_sends': True} if self.trace_sends else {}))
 
 
 @contextmanager
@@ -94,7 +97,8 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
         await preparation.bind(video)
     if policy.pacing or policy.probe or getattr(player,'trace_sender',False):
         VideoPacer.install(pc, video.sender, enabled=policy.pacing, smooth=policy.smooth,
-                           coalesce=policy.trial in ('stable','b3'), fine=policy.trial=='b3')
+                           coalesce=policy.trial in ('stable','b3'), fine=policy.trial=='b3',
+                           trace_sends=policy.trace_sends)
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
         player.prepare_render()
@@ -109,6 +113,38 @@ def selected_video_codec(sdp):
     return match.group(1) if match else None
 
 
+class SendCounters:
+    """Per-stream counters at the DTLS send boundary, without packet retention."""
+
+    def __init__(self):
+        self.expected = None
+        self.pending = 0
+        self.reset()
+
+    def reset(self):
+        self.attempts = self.completed = self.errors = self.cancelled = 0
+        self.gaps = self.late = self.peak = 0
+
+    def begin(self, sequence):
+        self.attempts += 1
+        self.pending += 1
+        if self.expected is not None:
+            jump = (sequence - self.expected) & 0xffff
+            if jump >= 0x8000:
+                self.late += 1
+                return
+            self.gaps += jump
+        self.expected = (sequence + 1) & 0xffff
+
+    def snapshot(self, row, name):
+        prefix = 'tx_' + name + '_'
+        for key in ('attempts', 'completed', 'errors', 'cancelled', 'pending', 'gaps', 'late'):
+            row[prefix + key] = getattr(self, key)
+        row[prefix + 'peak_ms'] = round(self.peak * 1000, 2)
+        # Keep the next sequence and in-flight sends across window boundaries.
+        self.reset()
+
+
 class VideoPacer:
     """Pace only the original video SSRC, without queuing frames or touching PTS."""
 
@@ -119,6 +155,7 @@ class VideoPacer:
         self.fine = False
         self.smooth = enabled and smooth
         self._hooks = []
+        self.tx = None
         self.packet_count = 0
         self.last_seq = None
         self.timestamp = self.last_frame = None
@@ -142,7 +179,7 @@ class VideoPacer:
             del pc.video_pacer
 
     @classmethod
-    def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False):
+    def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -150,6 +187,18 @@ class VideoPacer:
             return
         pacer = cls(transport._send_rtp, sender._ssrc, enabled=enabled, smooth=smooth)
         pacer.fine = fine
+        if trace_sends:
+            streams = {'video': sender._ssrc, 'rtx': getattr(sender, '_rtx_ssrc', None)}
+            for other in pc.getSenders():
+                if (other.transport is transport and
+                        getattr(getattr(other, 'track', None), 'kind', None) == 'audio'):
+                    streams['audio'] = getattr(other, '_ssrc', None)
+                    break
+            # Skip unknown or ambiguous IDs rather than labelling unrelated traffic.
+            pacer.tx = {value.to_bytes(4, 'big'): (name, SendCounters())
+                        for name, value in streams.items()
+                        if type(value) is int and 0 <= value < 2**32
+                        and list(streams.values()).count(value) == 1}
         encode = getattr(sender, '_next_encoded_frame', None)
         if not callable(encode):
             return
@@ -218,6 +267,9 @@ class VideoPacer:
                    nack_age_512_1023=self.extended, max_burst_bytes=self.peak_burst,
                    pacing_waits=self.waits, max_pacing_ms=round(self.longest*1000, 2),
                    max_pacing_oversleep_ms=round(self.oversleep*1000, 2))
+        if self.tx:
+            for name, counters in self.tx.values():
+                counters.snapshot(row, name)
         self.reset_stats()
         return row
 
@@ -261,7 +313,26 @@ class VideoPacer:
             self.peak_burst = max(self.peak_burst,self.burst)
             self.size += len(packet)
             self.peak = max(self.peak,self.size)
-        return await self.send(packet)
+        if (not self.tx or len(packet) < 12 or packet[0] >> 6 != 2
+                or 192 <= packet[1] <= 223 or packet[8:12] not in self.tx):
+            return await self.send(packet)
+        _, counters = self.tx[packet[8:12]]
+        counters.begin(int.from_bytes(packet[2:4], 'big'))
+        start = self.clock()
+        try:
+            result = await self.send(packet)
+        except asyncio.CancelledError:
+            counters.cancelled += 1
+            raise
+        except Exception:
+            counters.errors += 1
+            raise
+        else:
+            counters.completed += 1
+            return result
+        finally:
+            counters.pending -= 1
+            counters.peak = max(counters.peak, self.clock() - start)
 
 
 def recover_video(self, pc, now, row):

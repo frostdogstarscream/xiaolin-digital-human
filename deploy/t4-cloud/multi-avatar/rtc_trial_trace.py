@@ -62,6 +62,11 @@ def incidents(windows):
                   'reconnect_idle','refresh_requested'):
             if row.get(k,0)>0:
                 flags.append(k)
+        for stream in ('audio', 'video', 'rtx'):
+            for kind in ('gaps', 'late', 'errors', 'cancelled'):
+                field = f'tx_{stream}_{kind}'
+                if row.get(field, 0) > 0:
+                    flags.append(field)
         if row.get('framesDecoded') == 0:
             flags.append('decode_stall')
         if row.get('present_gap_ms',0) >= 120:
@@ -69,4 +74,4 @@ def incidents(windows):
         if row.get('receive_gap_ms',0) >= 140:
             flags.append('reception')
         if flags:
-            yield dict(window=i, reasons='|'.join(flags), **row)
+            yield dict(row, window=row.get('window', i), reasons='|'.join(flags))
