@@ -19,7 +19,7 @@ def number(row, key, low, high, integer=False):
     return v
 
 
-def samples(data, expected=156):
+def samples(data, expected=156, *, fixed_rate=None):
     """Order and common input matter. Do not drop a side or align two unrelated frames."""
     if ('error' in data or 'lines' in data or data.get('frames') != expected or expected <= 100
             or len(data.get('pairs', [])) != 2*expected):
@@ -29,7 +29,9 @@ def samples(data, expected=156):
         i, side = divmod(n, 2)
         if (number(row, 'i', 0, expected-1, True) != i or row.get('arm') != 'AB'[side]):
             raise ValueError('Pair is out of order')
-        target = 5_000_000 if side and i < START else 8_000_000
+        target = 8_000_000
+        if side:
+            target = fixed_rate if fixed_rate is not None else (5_000_000 if i < START else 8_000_000)
         if number(row, 'target', 1, 100_000_000, True) != target:
             raise ValueError('Unexpected target')
         item = dict(i=i, arm='AB'[side], target=target,

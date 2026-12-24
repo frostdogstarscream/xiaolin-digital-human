@@ -1,6 +1,7 @@
 """Pair two NVENC outputs from one in-memory render. No image, PCM or NAL export."""
 from fractions import Fraction
 import json
+import time
 from pathlib import Path
 import sys
 
@@ -63,25 +64,29 @@ class PairedEncode:
         self.last = {}
         self.clock = Fraction(1,90000)
 
+    def configure(self, arm, enc):
+        from rtc_transport import RelayEncoder
+        enc.open_display()
+        if enc.target_bitrate!=8_000_000:
+            raise RuntimeError('Unexpected starting rate')
+        hint = RelayEncoder.wrap(enc) if arm=='B' else None
+        if hint:
+            hint.begin()
+        return hint
+
     def open(self):
         import av
         import cv2
         from aiortc import codecs
         import encoder50
         from video_policy import adaptive_nvenc
-        from rtc_transport import RelayEncoder
         cv2.setNumThreads(1)
         if encoder50.configure()!='h264_nvenc':
             raise RuntimeError('Expected NVENC')
         cls = adaptive_nvenc(codecs.H264Encoder, allow_network_trials=False)
         for arm in ('A','B'):
             enc = cls()
-            enc.open_display()
-            if enc.target_bitrate!=8_000_000:
-                raise RuntimeError('Unexpected starting rate')
-            hint = RelayEncoder.wrap(enc) if arm=='B' else None
-            if hint:
-                hint.begin()
+            hint=self.configure(arm,enc)
             dec=av.CodecContext.create('h264','r')
             dec.thread_count=1
             self.codecs.append((arm,enc,hint,dec))
@@ -97,7 +102,9 @@ class PairedEncode:
         regions = {'image':(slice(None),slice(None)),'face':region(box,False),'mouth':region(box,True)}
         for arm,encoder,hint,decoder in self.codecs:
             target=encoder.target_bitrate
+            start=time.perf_counter_ns()
             nals=list(encoder._encode_frame(src,False))
+            elapsed=time.perf_counter_ns()-start
             if hint:
                 hint.sent()
             if not nals:
@@ -110,6 +117,8 @@ class PairedEncode:
             reconstructed=luma(frames[0])
             row=dict(i=i,arm=arm,target=target,reported=encoder.codec.bit_rate,
                      bytes=packet.size,idr=int(any((n[0]&31)==5 for n in nals)))
+            if hasattr(self,'telemetry'):
+                self.telemetry(row,src,frames[0],encoder,nals,elapsed)
             for name,roi in regions.items():
                 quality=compare(ref[roi],reconstructed[roi])
                 row.update({name+'_'+k:v for k,v in quality.items()})
