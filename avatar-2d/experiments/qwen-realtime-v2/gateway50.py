@@ -2064,6 +2064,8 @@ class Gateway:
             config['adaptivePlayout'] = True
         if self.transport.trial=='b3':
             config['smartRouting'] = True
+            if self.transport.tcp_buffer:
+                config['tcpBuffer'] = self.transport.tcp_buffer
             # Only the isolated test service has verified TURN over UDP at
             # the same port. Do not rewrite credentials or downgrade TLS.
             for server in config['iceServers']:

@@ -22,6 +22,7 @@ class TransportPolicy:
     trace_sends: bool = False
     yield_repeats: bool = False
     slice_tcp: bool = False
+    tcp_buffer: str = ''
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -32,6 +33,9 @@ class TransportPolicy:
             if trial not in ('', 'smooth', 'buffer', 'quick', 'headstart', 'history', 'retry', 'combo', 'stable', 'b3'):
                 raise ValueError('Unknown media trial')
         smooth = trial in ('smooth','combo','stable','b3')
+        buffer = env.get('AVATAR_RTC_BUFFER','') if trial=='b3' else ''
+        if buffer not in ('','1','fixed'):
+            raise ValueError('Unknown TCP playout trial')
         return cls(bundle_host=bundle_host, early_render=studio,
                    pacing=smooth or env.get('XIAOLIN_RTP_PACING')=='1',
                    probe=env.get('XIAOLIN_RTP_PROBE')=='1',
@@ -39,6 +43,7 @@ class TransportPolicy:
                    smooth=smooth, trial=trial,
                    trace_sends=trial=='b3' and env.get('AVATAR_RTC_TX_TRACE')=='1',
                    slice_tcp=trial=='b3' and env.get('AVATAR_RTC_SLICE')=='1',
+                   tcp_buffer='hold' if buffer=='1' else buffer,
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -53,6 +58,7 @@ class TransportPolicy:
         return dict(pacing=self.pacing, playout_ms=self.playout_ms,
                     smooth=self.smooth, trial=self.trial,
                     **({'slice_tcp': True} if self.slice_tcp else {}),
+                    **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
                     **({'yield_repeats': True} if self.yield_repeats else {}),
                     **({'trace_sends': True} if self.trace_sends else {}))
 

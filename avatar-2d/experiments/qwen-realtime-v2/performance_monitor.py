@@ -72,7 +72,7 @@ class PerformanceMonitor:
     limits = dict(route_id=3,window_ms=4000,rtt_ms=120000,decoded_fps=500,presented_fps=500,
                   framesReceived=10000,framesDecoded=10000,framesDropped=10000,keyFramesDecoded=10000,
                   nackCount=100000,pliCount=10000,freezeCount=10000,can_refresh=1,
-                  stall_ms=3600000,recover_stream=1,reconnect_idle=1,playout_target_ms=120,
+                  stall_ms=3600000,recover_stream=1,reconnect_idle=1,playout_target_ms=120,playout_held=1,
                   callback_skips=10000,present_gap_ms=60000,receive_gap_ms=60000,
                   freeze_ms=60000,decode_peak_ms=60000,video_jitter_ms=60000,
                   audio_jitter_ms=60000,av_estimate_ms=60000)

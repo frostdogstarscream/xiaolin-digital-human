@@ -94,9 +94,9 @@
         const playing=video.paused||video.ended?null:row;
         const quiet=idle(demo);
         recovery.observe(playing,performance.now(),quiet);
+        if(demo.checkRoute&&row&&snap.route_id)row.route_id=snap.route_id;
         observeBuffer(pc,playing,quiet,!!demo.checkRoute);
         if(demo.checkRoute && row){
-          if(snap.route_id)row.route_id=snap.route_id;
           demo.checkRoute();
         }
         if(!row)return;

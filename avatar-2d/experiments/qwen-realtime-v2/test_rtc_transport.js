@@ -3,6 +3,26 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {frameStats,bindReceiver,routeAttempt,mediaRoute,observeBuffer}=require('./rtc_transport.js');
 
+test('TCP hints respect measured queueing, idle pairs and route changes',()=>{
+  for(const mode of ['','fixed','hold']){
+    const pc={},tracks=['audio','video'].map(kind=>({track:{kind},jitterBufferTarget:null}));
+    for(const r of tracks)bindReceiver(pc,r,60,true,mode);
+    function step(id,a,v,quiet=true){
+      const row={route_id:id,rtt_ms:250,window_ms:1000,framesDecoded:50,
+        audio_buffer_ms:a,video_buffer_ms:v,freezeCount:1};
+      observeBuffer(pc,row,quiet,true);
+      assert.deepEqual(tracks.map(r=>r.jitterBufferTarget),[row.playout_target_ms,row.playout_target_ms]);
+      return row;
+    }
+    assert.equal(step(3,160,35).playout_target_ms,mode?60:90);
+    assert.equal(step(3,110,151).playout_held,mode==='hold'?1:undefined);
+    assert.equal(step(3,30,30,false).playout_target_ms,mode?60:120);
+    assert.equal(step(3,30,30).playout_target_ms,mode==='fixed'?60:120);
+    assert.equal(step(2,200,200).playout_target_ms,120);
+    assert.equal(step(3,200,200,false).playout_target_ms,120);
+  }
+});
+
 test('sustained jitter raises both targets only at idle and restores after six quiet windows',()=>{
   const pc={}, tracks=['audio','video'].map(kind=>({track:{kind},jitterBufferTarget:null}));
   for(const r of tracks)bindReceiver(pc,r,60,true);

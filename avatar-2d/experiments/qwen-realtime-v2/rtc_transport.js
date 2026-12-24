@@ -163,7 +163,7 @@ function waitForCandidates(pc,retry,relayOnly=false){
 
 
 const pairs=new WeakMap();
-function bindReceiver(pc, receiver, target,adaptive=false){
+function bindReceiver(pc, receiver, target,adaptive=false,tcpBuffer=''){
   if(!receiver || ![60,90].includes(target))return;
   const kind=receiver.track?.kind;
   if(kind!=='audio' && kind!=='video')return;
@@ -176,6 +176,7 @@ function bindReceiver(pc, receiver, target,adaptive=false){
   if(setPair(pair,target)){
     pair.target=target;
     pair.active=adaptive===true && target===60;
+    pair.tcpBuffer=tcpBuffer;
   }
 }
 function setPair(pair,target){
@@ -204,8 +205,17 @@ function observeBuffer(pc,row,quiet,graded=false){
   pair.quiet=impaired?0:pair.quiet+1;
   // Wait for a pause between turns before changing either hint. A single
   // delayed callback never raises latency and an external override wins.
-  const next=pair.high>=2?120:pair.quiet>=6?60:
+  let next=pair.high>=2?120:pair.quiet>=6?60:
     graded && pair.target===60 && (row.freezeCount>0||row.receive_gap_ms>=200)?90:pair.target;
+  if(row.route_id===3){
+    const queued=Math.max(row.audio_buffer_ms??0,row.video_buffer_ms??0);
+    // The hint is a floor. Raising it cannot drain an already long queue.
+    if(pair.tcpBuffer==='fixed')next=60;
+    if(pair.tcpBuffer==='hold' && queued>=150 && next>pair.target){
+      next=pair.target;
+      row.playout_held=1;
+    }
+  }
   if(quiet && next!==pair.target){
     try{
       if([pair.audio,pair.video].some(r=>r.jitterBufferTarget!==pair.target)||

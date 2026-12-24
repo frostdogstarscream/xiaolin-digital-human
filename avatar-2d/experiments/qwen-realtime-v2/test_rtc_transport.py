@@ -11,6 +11,23 @@ from peizong_search import instructions
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    def test_tcp_buffer_policy_is_absent_outside_inactive_b3(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            env={'AVATAR_RTC_TRIAL':'b3','AVATAR_RTC_BUFFER':'1'}
+            def policy():
+                return TransportPolicy.resolve(bundle_host=None,studio=True,env=env,root=root).summary()
+            self.assertNotIn('tcp_buffer',policy())
+            (root/'.validating').touch()
+            self.assertEqual(policy()['tcp_buffer'],'hold')
+            env['AVATAR_RTC_BUFFER']='fixed'
+            self.assertEqual(policy()['tcp_buffer'],'fixed')
+            env['AVATAR_RTC_BUFFER']='invalid'
+            with self.assertRaises(ValueError):
+                policy()
+            (root/'activated.json').touch()
+            self.assertNotIn('tcp_buffer',policy())
+
     def test_slicing_requires_opt_in_b3_and_validation_environment(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
