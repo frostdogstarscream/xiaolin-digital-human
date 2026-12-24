@@ -1,0 +1,110 @@
+{
+  "scope": "offline",
+  "steps": [
+    {
+      "phase": "appearance",
+      "version": 1,
+      "digest": "9cbc4cd0f9ba",
+      "switch_ms": 92.367,
+      "primary_ms": 12.073,
+      "secondary_ms": 2.386,
+      "restricted_ms": 13.877,
+      "sessions": 1
+    },
+    {
+      "phase": "dialogue",
+      "version": 2,
+      "digest": "553fb2fb387b",
+      "switch_ms": 55.871,
+      "primary_ms": 13.097,
+      "secondary_ms": 17.502,
+      "restricted_ms": 2.569,
+      "sessions": 1
+    },
+    {
+      "phase": "knowledge",
+      "version": 3,
+      "digest": "f51bdf6310b8",
+      "switch_ms": 92.918,
+      "primary_ms": 4.252,
+      "secondary_ms": 2.37,
+      "restricted_ms": 6.071,
+      "sessions": 1
+    },
+    {
+      "phase": "guide",
+      "version": 4,
+      "digest": "842f0171b78e",
+      "switch_ms": 94.325,
+      "primary_ms": 13.109,
+      "secondary_ms": 15.008,
+      "restricted_ms": 2.715,
+      "sessions": 1
+    },
+    {
+      "phase": "consult",
+      "version": 5,
+      "digest": "d71ddd3994d5",
+      "switch_ms": 93.187,
+      "primary_ms": 12.064,
+      "secondary_ms": 14.784,
+      "restricted_ms": 2.453,
+      "sessions": 1
+    },
+    {
+      "phase": "fay",
+      "version": 6,
+      "digest": "33377e91f147",
+      "switch_ms": 93.222,
+      "primary_ms": 12.058,
+      "secondary_ms": 15.283,
+      "restricted_ms": 2.286,
+      "sessions": 1
+    }
+  ],
+  "gates": [
+    {
+      "id": "transport",
+      "label": "4090 弱网与音画",
+      "status": "blocked",
+      "note": "弱网冻结和音频丢包仍存在"
+    },
+    {
+      "id": "speech",
+      "label": "长停顿与打断",
+      "status": "blocked",
+      "note": "长停顿拆句，仍需复测"
+    },
+    {
+      "id": "primary",
+      "label": "新引擎整体验收",
+      "status": "pending",
+      "note": "七项能力联合回归和长稳待验"
+    },
+    {
+      "id": "human",
+      "label": "真人验收",
+      "status": "pending",
+      "note": "新候选需单独确认"
+    },
+    {
+      "id": "secondary",
+      "label": "真实角色迁移",
+      "status": "locked",
+      "note": "只允许虚构角色离线演练"
+    },
+    {
+      "id": "release",
+      "label": "正式发布",
+      "status": "locked",
+      "note": "未获得发布确认，工作台无发布接口"
+    }
+  ],
+  "index": "bge-small-zh-v1.5-8dbf15180694",
+  "rollback": true,
+  "fault_rollback": true,
+  "memory_retained": true,
+  "other_visitor_empty": true,
+  "remaining": 0,
+  "affected_primary": false
+}

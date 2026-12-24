@@ -1,0 +1,42 @@
+{
+  "scope": "offline",
+  "source_sha256": "e225caad1e191c604f15eeee6508c549d7dcf116ee9466e8859c1fbb7c624fba",
+  "source_samples": 49172,
+  "roles": [
+    {
+      "role": "studio-amber",
+      "model": "flash-replay",
+      "route": "local",
+      "version": 1,
+      "playback_blocks": 154,
+      "end_blocks": 1,
+      "dropped_old": true,
+      "prior_cancelled": true,
+      "sample_equal": true,
+      "second_wake": true,
+      "samples": 49171,
+      "frames": 93,
+      "inference_ms": 359.03,
+      "connections_closed": 2
+    },
+    {
+      "role": "studio-cyan",
+      "model": "seed-replay",
+      "route": "fay",
+      "version": 1,
+      "playback_blocks": 154,
+      "end_blocks": 1,
+      "dropped_old": true,
+      "prior_cancelled": true,
+      "sample_equal": true,
+      "second_wake": true,
+      "samples": 49171,
+      "frames": 93,
+      "inference_ms": 305.25,
+      "connections_closed": 2
+    }
+  ],
+  "remaining": 0,
+  "worker_returncode": 0,
+  "requests": 2
+}
