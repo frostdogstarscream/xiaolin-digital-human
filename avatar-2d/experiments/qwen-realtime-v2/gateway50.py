@@ -752,12 +752,12 @@ class Session(VoiceInteraction):
                 self.lifetime.counts['pause_probe_'+verdict]+=1
                 return verdict
             return classify(text)
-    def clear_local(self,allow_idle=False):
+    def clear_local(self,allow_idle=False,*,phase='interrupted'):
         idle_only=(allow_idle and self.timing_mode=='fast' and AVATARS==('xiaolin',)
                    and self.p and not self.response and not self.playback_active and not self.turn
                    and not getattr(self.p,'motion',None) and not getattr(self.p,'pending_audio',None)
                    and not self.jobs and hasattr(self.p,'asr') and self.p.asr.queue.empty())
-        self.end_trace("interrupted")
+        self.end_trace(phase)
         if self.playback_active:self.last_playback_ended_at=time.monotonic()
         self.playback_active=False;self.user_speaking=False
         self._reset_barge()
@@ -1297,11 +1297,19 @@ class Session(VoiceInteraction):
                                 await self._finish_unplayed(job,'provider_cancelled')
                                 continue
                             else:
-                                self.clear_local()
+                                # finish() is first-writer-wins. Do not label an
+                                # empty provider failure as a human interruption.
+                                self.lifetime.counts['provider_reply_failed']+=1
+                                if code=='InternalError':
+                                    self.lifetime.counts['provider_internal_error']+=1
+                                if not job.get('audio_bytes'):
+                                    self.lifetime.counts['provider_failed_before_audio']+=1
+                                self.clear_local(phase='failed')
                                 human_msg=f'模型回复失败（{code}）'+(f'：{detail_msg[:120]}' if detail_msg else '，请重新提问。')
                                 await self.report_error('provider_response',human_msg,error_code=code,turn_id=job['turn']['id'],
                                     status=rstatus,status_details=status_details)
-                        self.end_trace('completed' if rstatus=='completed' else 'failed',job['turn'])
+                        if rstatus not in ('failed','incomplete'):
+                            self.end_trace('completed' if rstatus=='completed' else 'failed',job['turn'])
                         await self.emit('response_done',response_id=response['id'],status=rstatus,
                             audio_seconds=job['audio_bytes']/48000,input_to_pcm_ms=(job.get('first_pcm_at',job['created_at'])-(self.last_input_at or job['created_at']))*1000)
                 elif rid and rid==self.response and rid not in self.blocked and not self.jobs[rid].get('ended'):

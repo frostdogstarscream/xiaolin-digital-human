@@ -7,6 +7,7 @@ import re
 
 VOICE_COUNTS = frozenset("""
     opened closed background_errors provider_close_errors asr_failed
+    provider_reply_failed provider_internal_error provider_failed_before_audio
     wake_link_reused wake_asr_retry wake_asr_retry_ok wake_recheck
     pause_waited pause_checked early_voice_end post_stop_inputs
     pause_probe_normal pause_probe_hold pause_probe_complete pause_probe_fallback

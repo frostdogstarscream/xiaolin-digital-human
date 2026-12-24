@@ -624,6 +624,49 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         await self.s.sleep_voice()
         self.assertEqual([c.kwargs.get('status') for c in self.s.dlog.update_turn.call_args_list],['provider_cancelled'])
 
+    async def test_internal_error_is_not_an_interrupt_or_a_second_user_request(self):
+        self.s.awake=True
+        self.provider.send=AsyncMock()
+        first=self.s.begin_turn(item_id='a')
+        trace=first['trace']=Mock()
+        failure=dict(type='response.done',response={'id':'r1','status':'failed',
+                     'status_details':{'error':{'code':'InternalError'}}})
+        await self.inject_events(dict(type='response.created',response={'id':'r1'}),failure,failure)
+        trace.finish.assert_called_once_with('failed')
+        for key in ('provider_reply_failed','provider_internal_error','provider_failed_before_audio'):
+            self.assertEqual(self.s.lifetime.counts[key],1)
+        self.provider.send.assert_not_awaited()
+        self.assertEqual(sum(e['type']=='error' for e in self.events),1)
+        self.assertTrue(self.s.idle.is_set() and first['cancelled'])
+        self.assertFalse(self.s.is_playback_shielded())
+        await self.inject_events(dict(type='input_audio_buffer.speech_started',item_id='b'),
+            dict(type='response.created',response={'id':'r2'}),
+            dict(type='response.audio.delta',response_id='r1',delta='irrelevant'),failure)
+        self.assertEqual(self.s.response,'r2')
+        self.assertIsNot(self.s.turn,first)
+        self.assertFalse(self.s.idle.is_set() or self.s.turn.get('cancelled'))
+        self.assertEqual(self.s.lifetime.counts['provider_internal_error'],1)
+        self.assertEqual(self.s.jobs['r2']['audio_bytes'],0)
+
+    async def test_partial_failure_and_provider_cancellation_have_distinct_counts(self):
+        self.s.awake=True
+        t=self.s.begin_turn()
+        t['trace']=Mock()
+        await self.inject_events(dict(type='response.created',response={'id':'partial'}))
+        self.s.jobs['partial']['audio_bytes']=960
+        await self.inject_events(dict(type='response.done',response={'id':'partial','status':'incomplete',
+                                    'status_details':{'error':{'code':'other'}}}))
+        t['trace'].finish.assert_called_once_with('failed')
+        self.assertEqual(self.s.lifetime.counts['provider_reply_failed'],1)
+        self.assertEqual(self.s.lifetime.counts['provider_failed_before_audio'],0)
+        self.assertEqual(self.s.lifetime.counts['provider_internal_error'],0)
+        self.s.begin_turn()
+        await self.inject_events(dict(type='response.created',response={'id':'cancel'}),
+            dict(type='response.done',response={'id':'cancel','status':'incomplete',
+                 'status_details':{'reason':'turn_detected'}}))
+        self.assertEqual(self.s.lifetime.counts['provider_reply_failed'],1)
+        self.assertEqual(self.events[-1]['status'],'provider_cancelled')
+
     async def test_late_cancel_does_not_clear_new_response(self):
         self.s.awake=True
         self.s.begin_turn()
