@@ -12,8 +12,8 @@ import runtime_layout
 
 
 PROJECT = Path(__file__).resolve().parents[3]
-BASELINE_ID = "b633a5ed7ce8"
-BASELINE_SHA = "1bbaeb13ad582be74bc8ff35d9ff7a3a43e9041cadd45b73354e976875b241ab"
+BASELINE_ID = "8fd84869151b"
+BASELINE_SHA = "4b144bebf05fa113591f0abaa7862b1786e94930f6428b7926b2343d0e2d7b7a"
 APP = "avatar-2d/experiments/"
 GW = APP + runtime_layout.QWEN
 RENDER = APP + runtime_layout.PRESENTER

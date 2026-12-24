@@ -1202,7 +1202,8 @@ class Session(VoiceInteraction):
                         continue
                     if turn.get('_m31_transcript'):
                         turn['_m31_transcript'].set()
-                    if (kiosk.ENABLED and not self.validation and turn.get('model')==MODEL
+                    # StudioLibrary already supplies its curated QA in session instructions.
+                    if (kiosk.ENABLED and not kiosk.PEIZONG and not self.validation and turn.get('model')==MODEL
                             and getattr(self.gateway.router,'m31',None)):
                         self.gateway.router.m31.prefetch(self.gateway.router,turn,transcript)
                     await self.emit('user_text',text=transcript,item_id=event.get('item_id'))
@@ -1555,7 +1556,8 @@ class Gateway:
             kiosk.check_profile(self.settings.value)
             if not kiosk.ADMIN.is_file():raise RuntimeError('Missing local admin credential')
             if kiosk.PEIZONG:
-                if not seed_available():raise RuntimeError('Missing validated Seeduplex credential')
+                if self.settings.value['model']==SEED_MODEL and not seed_available():
+                    raise RuntimeError('Missing validated Seeduplex credential')
                 if not await self.get_welcome_pcm(SHORT_WELCOME,'peizong'):raise RuntimeError('Missing Peizong greeting')
             else:await kiosk.M31().request('list')
         if self.needs_knowledge_bridge():
@@ -1789,8 +1791,59 @@ class Gateway:
             fay=self.fay_summary(updated['avatar_id']),
             avatars=public_avatar_catalog(updated['model']),
         ))
+    def _require_peizong_standby(self):
+        owner=self.owner
+        if owner and (owner.awake or owner.provider or owner.connect_lock.locked()
+                      or owner.user_speaking or owner.playback_active or not owner.idle.is_set()
+                      or owner.collecting_wake or owner.wake_buffer.parts
+                      or (owner.wake_task and not owner.wake_task.done())):
+            raise web.HTTPConflict(text='请先让范总回到待唤醒状态')
+
+    async def _switch_peizong_model(self,patch):
+        # Called under settings_lock. Keep the display and the current model intact
+        # until the new provider acknowledges both the model and its scoped voice.
+        kiosk.validate_settings(patch)
+        model=patch['model']
+        if model==self.settings.value['model']:
+            return self.settings.public()
+        self._require_peizong_standby()
+        cfg=self.settings.validate(patch)
+        kiosk.check_profile(cfg)
+        voice=voice_for('peizong',model)
+        connection=SeedConnection if model==SEED_MODEL else QwenConnection
+        try:
+            if model==SEED_MODEL and not seed_available():
+                raise ProviderError('Seeduplex unavailable')
+            probe=connection(model=model,voice=voice,instructions=self.router.m31.instructions,
+                             coordinated=self.settings.active(),tools=[],
+                             vad_threshold=cfg['vad_threshold'],vad_silence_ms=cfg['vad_silence_ms'])
+            try:
+                session=await asyncio.wait_for(probe.connect(),15)
+                if session.get('model')!=model or session.get('voice')!=voice:
+                    raise ProviderError('Unexpected realtime session')
+            finally:
+                await asyncio.wait_for(probe.close(),4)
+        except Exception as exc:
+            logging.getLogger('qwen').warning('Model preflight failed for %s (%s)',model,type(exc).__name__)
+            raise web.HTTPServiceUnavailable(text='模型或音色验证失败，原配置已保留') from None
+        # A visitor may have woken the display while the network request was pending.
+        # No await between this check and the atomic settings file replacement.
+        self._require_peizong_standby()
+        updated=self.settings.update(cfg)
+        owner=self.owner
+        if owner and not owner.closed:
+            owner.has_greeted=False
+            owner.last_interrupted=None
+            owner.last_assistant_reply=''
+            owner._last_instruction_sig=None
+            await owner.emit('settings_changed',settings=updated,avatar_id='peizong',
+                             voice=voice,avatars=public_avatar_catalog(model),fay=self.fay_summary('peizong'))
+        return updated
+
     async def _apply_settings_locked(self,raw_patch):
         async with self.settings_lock:
+            if kiosk.PEIZONG:
+                return await self._switch_peizong_model(raw_patch)
             previous_value=self.settings.public()
             old_aid=previous_value.get('avatar_id','xiaolin')
             patch=dict(raw_patch or {})

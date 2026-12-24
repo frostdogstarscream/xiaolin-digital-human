@@ -104,6 +104,23 @@ class CommandOwnership(unittest.IsolatedAsyncioTestCase):
             pcm+sample(0),history=True, command_prefixes=('打断', '打断一下'))
         self.assertFalse(self.s.is_playback_shielded())
 
+    async def test_streaming_provider_gets_followup_and_concurrent_tail_once(self):
+        self.cfg.update(model=gw.MODEL)
+        self.result.return_value = dict(text='打断一下，示例馆有多少展项？')
+        packets = []
+
+        async def send(kind, **fields):
+            if kind != 'input_audio_buffer.append':
+                return
+            packets.append(gw.base64.b64decode(fields['audio']))
+            if len(packets) == 1:
+                await self.s.audio(sample(2500))
+
+        self.s.provider = NS(send=send)
+        await self.feed(3000)
+        self.assertEqual(b''.join(packets), sample(3000)*16 + sample(0)*22 + sample(2500))
+        self.assertIsNone(self.s.turn_watch.followup)
+
     async def test_only_loud_complete_unquoted_catalog_question_can_interrupt_directly(self):
         phrase = '示例馆有多少展项？'
         self.gateway.router = NS(m31=NS(standalone_question=lambda text: text == phrase))

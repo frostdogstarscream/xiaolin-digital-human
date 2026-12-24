@@ -3,6 +3,7 @@ from collections import deque
 import asyncio
 import re
 import aiohttp
+from adaptive_endpoint import classify
 
 
 def input_key(event):
@@ -190,6 +191,20 @@ def missing_words(transcript, independent):
             and (b.startswith(a) or b.endswith(a)))
 
 
+def unfinished_clause(text):
+    """A provider final can still be a dangling clause or an unfinished quantity."""
+    words = re.sub(r'[\s，。！？、；：,.?!;:]+$', '', text.strip())
+    if not words or words.endswith(('吗','呢','么','啊','吧','呀')):
+        return False
+    if classify(words) == 'hold':
+        return True
+    return bool(re.search(
+        r'(?:是(?:在|哪|从)?|在哪一?|哪一|多少(?:名|位|个)?|有几[个名位]?|'
+        r'在(?:哪一?年|什么时候)|能不能|能否|听到|听得到|听见|[你我他她]的|'
+        r'[能可]以?听(?:到|见|得到)?[我你他她]?|(?:请问|我想问|我想了解).{1,6})$', words
+    ))
+
+
 async def recover_tail(session, provider, turn, now):
     """Recover only the active input, before publishing its first result."""
     window = getattr(provider, 'input_window', None)
@@ -207,6 +222,16 @@ async def recover_tail(session, provider, turn, now):
                 and provider.input_window is window and window.generation == generation)
 
     early = window.premature(now, provider.input_progress()[2])
+    if (not early and current() and not window.resumed and not turn.get('tail_retried')
+            and not window.overflow and window.voiced >= 160*32 and provider.pending):
+        final = provider.pending[0]
+        if (final.get('type') == 'conversation.item.input_audio_transcription.completed'
+                and session.inputs.get(input_key(final)) is turn
+                and unfinished_clause(final.get('transcript') or '')):
+            session.lifetime.counts['pause_waited'] += 1
+            early = await window.wait_for_continuation(now)
+            if not current():
+                return session.provider is not provider
     if (not early and current() and not window.overflow and window.max_pause >= 540*32
             and not turn.get('tail_retried') and provider.pending):
         # The adapter queues the final transcript immediately behind the stop.

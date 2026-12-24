@@ -245,15 +245,24 @@ class PlaybackCommands:
         prefix = 'held_' if holding else 'stop_'
         session.lifetime.counts[prefix + ('renewed' if adopted else 'retained')] += 1
         if not holding and valid() and probe.speech.is_set():
-            self._forward_onset(session, probe, probe.continuation_floor)
+            await self._forward_onset(session, probe, probe.continuation_floor)
             session.lifetime.counts['stop_dial_speech'] += 1
 
-    @staticmethod
-    def _forward_onset(session, probe, listen_db):
+    async def _send_history(self, session, probe, pcm):
+        # Streaming-only adapters do not expose an audio queue or input clock.
+        # Keep the original samples, including any arrivals while send yields.
+        while pcm and self.probe is probe and probe.current(session):
+            await session.send_voice_input(probe.provider, pcm)
+            pcm = probe.tail.take()
+
+    async def _forward_onset(self, session, probe, listen_db):
         # A single delivery to the current owner, including on dial failure.
         # A short noise must not arm the 240 ms follow-up watchdog.
         session.last_playback_ended_at = 0.
         pcm = probe.tail.take()
+        if not hasattr(probe.provider, 'append_pcm'):
+            await self._send_history(session, probe, pcm)
+            return
         probe.provider.append_pcm(pcm, history=True)
         now = time.monotonic()
         for i in range(0, len(pcm), 640):
@@ -285,7 +294,7 @@ class PlaybackCommands:
                 return
             await self._renew_after_stop(session, probe, holding=True)
             if self.probe is probe and probe.current(session):
-                self._forward_onset(session, probe, listen_db)
+                await self._forward_onset(session, probe, listen_db)
                 counts['stop_onsets_preserved'] += 1
             return
         if not probe.provider or not probe.current(session) or self.probe is not probe:
@@ -303,7 +312,7 @@ class PlaybackCommands:
         original = pcm if action == 'question' else b''
         spec = session.current_wake_spec()
         prefixes = acknowledged_prefix(text, spec) if original else ()
-        if prefixes and session.command_policy().verify_followup:
+        if prefixes and session.command_policy().verify_followup and hasattr(probe.provider, 'new_kiosk_connection'):
             suffix = await self._prepare_question(session, probe, pcm, text, spec)
             if not probe.current(session) or self.probe is not probe:
                 return
@@ -314,11 +323,14 @@ class PlaybackCommands:
                 counts['verified_followups'] += 1
         followup = original + probe.tail.take()
         session.last_playback_ended_at = 0.
-        if prefixes:
+        if not hasattr(probe.provider, 'append_pcm'):
+            await self._send_history(session, probe, followup)
+        elif prefixes:
             probe.provider.append_pcm(followup, history=True, command_prefixes=prefixes)
         else:
             probe.provider.append_pcm(followup, history=True)
-        session.turn_watch.awaiting_followup(session, time.monotonic())
+        if hasattr(probe.provider, 'input_progress') and probe.current(session):
+            session.turn_watch.awaiting_followup(session, time.monotonic())
         counts['command_followups'] += 1
 
     @staticmethod

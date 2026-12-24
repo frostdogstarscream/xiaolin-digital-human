@@ -50,7 +50,8 @@ async def gate(request,handler):
 
 
 def validate_settings(data):
-    if PEIZONG:raise web.HTTPForbidden(text='范总测试配置只读')
+    if PEIZONG and (not isinstance(data,dict) or set(data)!={'model'}):
+        raise web.HTTPForbidden(text='范总展厅仅允许管理员切换实时模型')
     if (not isinstance(data,dict) or not data or set(data)-EDITABLE
             or ('model' in data and (not isinstance(data['model'],str) or data['model'] not in MODELS))):
         raise web.HTTPBadRequest(text='此配置未开放')
@@ -58,7 +59,7 @@ def validate_settings(data):
 
 def check_profile(cfg):
     if (cfg['model'] not in MODELS or cfg['avatar_id']!=('peizong' if PEIZONG else 'xiaolin') or cfg['dialogue_mode']!='qwen_realtime'
-            or (PEIZONG and (cfg['model']!='doubao-seeduplex-3.0' or not cfg['knowledge_enabled'] or not cfg['coordinator_enabled']))
+            or (PEIZONG and (not cfg['knowledge_enabled'] or not cfg['coordinator_enabled']))
             or cfg['memory_enabled'] or cfg['mcp_enabled'] or cfg['lipsync_backend']!='wav2lip'):
         raise RuntimeError('Unsafe kiosk configuration')
 

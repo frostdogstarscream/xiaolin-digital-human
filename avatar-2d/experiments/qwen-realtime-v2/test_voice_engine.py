@@ -9,7 +9,7 @@ from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock
 
-from turn_manager import recover_tail
+from turn_manager import recover_tail, unfinished_clause
 from voice_engine import VoiceInteraction, VoicePolicy
 from voice_input import InputWindow, PcmPacer, enqueue_pcm, finish_pcm, pcm_packets
 from voice_policy import capture_policy, command_policy
@@ -102,6 +102,37 @@ class Harness(VoiceInteraction):
 
 
 class InteractionTests(IsolatedAsyncioTestCase):
+    async def test_pause_extension_requires_syntax_and_continuation(self):
+        for text in ('请问', '我们想了解一下关于', '参观团有多少名', '请帮我把', '请问现在能听到我'):
+            self.assertTrue(unfinished_clause(text), text)
+        for text in ('请介绍一下展厅的主要成果。', '示例馆是哪一年成立的？', '我说的话能听到吗？', '示例馆有多少展项？'):
+            self.assertFalse(unfinished_clause(text), text)
+        for reset in (False, True):
+            w = InputWindow()
+            w.feed(b'\0\x08'*3200 + bytes(800*32), 10.)
+            pending = asyncio.create_task(w.wait_for_continuation(10.8))
+            await asyncio.sleep(0)
+            w.feed(b'\0\x08'*320, 10.9)
+            self.assertFalse(pending.done())
+            if reset:
+                w.clear()
+            w.feed(b'\0\x08'*320, 10.92)
+            self.assertEqual(await pending, not reset)
+        self.assertFalse(await w.wait_for_continuation(14.))
+
+    async def test_complete_question_does_not_wait_for_silence(self):
+        s = Harness(revision=1)
+        s.turn = {}
+        s.inputs = {"q": s.turn}
+        w = InputWindow()
+        w.feed(b'\0\x08'*3200, 10.)
+        w.wait_for_continuation = AsyncMock()
+        s.provider = NS(input_window=w,duplex=False,input_progress=lambda:(0,0,0),
+                        pending=[dict(type="conversation.item.input_audio_transcription.completed",
+                                      item_id="q",transcript="这个产品能订购吗？")])
+        self.assertFalse(await recover_tail(s,s.provider,s.turn,10.8))
+        w.wait_for_continuation.assert_not_awaited()
+
     async def test_old_interrupt_notification_never_cancels_new_owner(self):
         for change in ("provider", "wake", "turn", "closed"):
             with self.subTest(change=change):

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>小霖 · 展厅管理</title>
+<title>数字人 · 展厅管理</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#102e42;font:15px/1.65 system-ui,"Microsoft Yahei",sans-serif}header{background:#112f45;color:white;padding:26px 5vw}main{max-width:960px;margin:32px auto;padding:0 18px}
 section{background:white;border:1px solid #dce5eb;padding:22px;border-radius:14px;margin-bottom:18px}
@@ -8,7 +8,7 @@ h1,h2{font-weight:600;margin:0 0 15px;font-size:21px}h1{margin:0;font-size:24px}
 input,select,textarea,button{font:inherit;padding:8px 12px;border:1px solid #c4d2de;border-radius:7px;margin:5px;max-width:95%}button{background:#146d72;color:white;cursor:pointer;border:0}button.secondary{color:#22495f;background:#e8f1f5}button:hover{filter:brightness(.94)}
 input[type=password],textarea{width:95%}#msg{color:#9b4213}details{padding:12px 0;border-top:1px solid #dae6eb}li{margin:6px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#exit{float:right}
 </style>
-<header><button class="secondary" hidden id="exit">退出管理</button><h1>小霖 · 展厅管理</h1></header>
+<header><button class="secondary" hidden id="exit">退出管理</button><h1>数字人 · 展厅管理</h1></header>
 <main>
 <section id="login"><h2>管理员验证</h2>
 <form id="auth"><input id="key" type="password" autocomplete="off" required placeholder="输入管理密钥"><button>进入后台</button></form>
@@ -16,14 +16,15 @@ input[type=password],textarea{width:95%}#msg{color:#9b4213}details{padding:12px 
 <p role="status" id="msg"></p>
 <div id="console" hidden>
 <section><h2>展示配置</h2>
+<p id="current" hidden></p>
 <label>实时模型<select id="model"><option value="qwen-audio-3.1-realtime-flash">千问 Flash</option><option value="doubao-seeduplex-3.0">豆包 Seeduplex 3.0 · 仅麦克风</option></select></label>
-<label>唤醒词<input id="wake_word"></label><p>
+<div id="options"><label>唤醒词<input id="wake_word"></label><p>
 <label><input type="checkbox" id="knowledge_enabled">业务知识</label>
 <label><input type="checkbox" id="gestures_enabled">自动动作</label>
-<label><input type="checkbox" id="barge_in_enabled">语音插话</label></p>
+<label><input type="checkbox" id="barge_in_enabled">语音插话</label></p></div>
 <button id="save">保存配置</button><button class="secondary" id="reload">刷新</button>
 <button class="secondary" id="handoff">释放展示窗口</button>
-<p><small>更换模型后请重新唤醒。展厅模式关闭个人记忆、Fay 认知切换与业务工具写入。</small></p></section>
+<p><small id="hint">更换模型后请重新唤醒。展厅模式关闭个人记忆、Fay 认知切换与业务工具写入。</small></p></section>
 <section><h2>小霖独立知识库 · M3.1</h2><div id="count"></div>
 <ul id="docs"></ul>
 <form id="add"><input id="title" placeholder="资料标题" maxlength="120" required><br>
@@ -33,12 +34,12 @@ input[type=password],textarea{width:95%}#msg{color:#9b4213}details{padding:12px 
 </div></main>
 <script>
 const el=id=>document.getElementById(id);
-let token='';
+let token='',peizong=false;
 function signout(){token=''; location.reload();}
 el('exit').onclick=signout;
 async function api(path,method='GET',data){
  const r=await fetch('/api/'+path,{method,cache:'no-store',headers:{'X-Xiaolin-Admin':token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
- if(!r.ok)throw Error(r.status===403?'管理员验证失败':r.status===409?'请先结束当前对话':'操作未完成，请检查服务状态或参数');
+ if(!r.ok)throw Error(r.status===403?'管理员验证失败':r.status===409?'请先结束当前对话，等待回到待唤醒状态':peizong&&r.status===503?'目标模型或音色暂不可用，请刷新核对当前模型':'操作未完成，请刷新核对当前配置');
  if(path==='logs/export')return r.blob();
  return r.json();
 }
@@ -56,13 +57,31 @@ async function list(){
 const flags=['gestures_enabled','knowledge_enabled','barge_in_enabled'];
 async function refresh(){
  const cfg=await api('settings');
+ peizong=cfg.avatar_id==='peizong';
+ document.title=document.querySelector('h1').textContent=(peizong?'范晓晴':'小霖')+' · 展厅管理';
+ el('options').hidden=el('add').hidden=peizong;
+ el('current').hidden=!peizong;
+ if(peizong){
+  const names={'qwen-audio-3.1-realtime-flash':'千问 Flash 3.1 · 范总克隆音色','doubao-seeduplex-3.0':'豆包 Seeduplex 3.0 · 知性女声'};
+  for(const o of el('model').options)o.textContent=names[o.value];
+  el('current').textContent='当前使用 '+names[cfg.model];
+  el('save').textContent='验证并切换';
+  el('hint').textContent='请先说“再见”让范总回到待唤醒状态。切换成功后重新唤醒，无需刷新展示页。';
+  el('count').previousElementSibling.textContent='范晓晴示例馆知识库 · 只读试查';
+ }
  for(const k of flags)el(k).checked=cfg[k];
  for(const k of ['model','wake_word'])el(k).value=cfg[k];
  el('login').hidden=true;el('console').hidden=el('exit').hidden=false;
- await list();
+ if(!peizong)await list();
 }
 el('auth').onsubmit=task(async()=>{token=el('key').value.trim();el('key').value='';await refresh();});
-el('save').onclick=task(async()=>{await api('settings','PATCH',{model:el('model').value,wake_word:el('wake_word').value,...Object.fromEntries(flags.map(k=>[k,el(k).checked]))});await refresh();});
+el('save').onclick=task(async()=>{
+ const data={model:el('model').value};
+ if(!peizong)Object.assign(data,{wake_word:el('wake_word').value},Object.fromEntries(flags.map(k=>[k,el(k).checked])));
+ el('save').disabled=el('model').disabled=el('reload').disabled=true;
+ try{await api('settings','PATCH',data);await refresh();}
+ finally{el('save').disabled=el('model').disabled=el('reload').disabled=false;}
+});
 el('reload').onclick=task(refresh);
 el('handoff').onclick=task(async()=>{if(confirm('确认断开当前展示窗口？'))await api('admin/release','POST');});
 el('add').onsubmit=task(async()=>{await api('knowledge','POST',{title:el('title').value,content:el('body').value});el('add').reset();await list();});

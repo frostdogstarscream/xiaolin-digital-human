@@ -1,5 +1,6 @@
 """PCM16 packet boundaries, resampling and in-memory utterance recovery."""
 
+import asyncio
 import audioop
 from dataclasses import dataclass
 import numpy as np
@@ -72,6 +73,9 @@ class InputWindow:
         self.clear()
 
     def clear(self):
+        if getattr(self, '_continued', None) is not None:
+            self._continued.set()
+        self._continued = None
         self.generation = getattr(self, 'generation', 0) + 1
         self.pcm = bytearray()
         self.voiced = self.quiet = 0
@@ -88,6 +92,8 @@ class InputWindow:
                     self.resumed = True
                     self.max_pause = max(self.max_pause, self.quiet)
                 self.voiced += len(part)
+                if self._continued is not None and self.voiced - self._waiting_at >= 40 * 32:
+                    self._continued.set()
                 self.last_voice = now
                 self.quiet = 0
             else:
@@ -100,6 +106,22 @@ class InputWindow:
             if len(self.pcm) > self.LIMIT:
                 self.pcm.clear()
                 self.overflow = True
+
+    async def wait_for_continuation(self, now):
+        """Watch only a syntactically unfinished input, never a complete question."""
+        remaining = min(.55, 1.38 - (now - self.last_voice)) if self.last_voice is not None else 0
+        if remaining <= 0 or self.overflow or self._continued is not None:
+            return False
+        event = self._continued = asyncio.Event()
+        self._waiting_at = self.voiced
+        try:
+            await asyncio.wait_for(event.wait(), remaining)
+            return self._continued is event and not self.overflow
+        except asyncio.TimeoutError:
+            return False
+        finally:
+            if self._continued is event:
+                self._continued = None
 
     def premature(self, now, pending):
         return (
