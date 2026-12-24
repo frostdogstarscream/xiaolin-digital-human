@@ -18,10 +18,10 @@ def distribution(values, *, signed=False):
 
 def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='ordinary',
               previous_control=False):
-    if mode not in ('ordinary','relay','relay_tcp') or model not in ('flash','plus'):
+    if mode not in ('ordinary','relay','relay_tcp','weak') or model not in ('flash','plus'):
         raise ValueError('Unsupported comparison')
     count = 6 if mode=='ordinary' else 3
-    path = {'ordinary':('prflx',''), 'relay':('relay','udp'), 'relay_tcp':('relay','tcp')}[mode]
+    path = {'ordinary':('prflx',''), 'relay':('relay','udp'), 'relay_tcp':('relay','tcp'), 'weak':('relay','tcp')}[mode]
     if reference == candidate or not blocks:
         raise ValueError("Distinct arms and at least one block required")
     if previous_control:
@@ -49,6 +49,11 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
         if key in seen or row['status'] != 'ok' or row['route_ok'] != '1':
             raise ValueError('Review window '+key)
         seen.add(key)
+        if mode=='weak' and (row.get('profile')!='tcp6-stall300-period6'
+                             or int(row.get('pauses') or 0)<1 or int(row.get('link_bytes') or 0)<1):
+            raise ValueError('Unverified impairment '+key)
+        if mode!='weak' and (int(row.get('pauses') or 0) or int(row.get('link_bytes') or 0)):
+            raise ValueError('Unexpected link shaping '+key)
         if ((row['width'],row['height'],row['stable']) != ('1080','1920','True')
                 or row['released'] != 'True' or int(row['restarts']) or not int(row['windows'])
                 or row['model'] != 'qwen-audio-3.1-realtime-'+model
@@ -105,6 +110,7 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
     change = {field:{which:round((results[candidate][field][which]/results[reference][field][which]-1)*100,2)
                      for which in ('median','p95')} for field in ('firstMs','renderMs')}
     return dict(model=model,mode=mode,results=results,percent=change,
+                parallel_review=any(r['parallel'] for r in results.values()),
                 media_review=bool(results[candidate]['media_incidents']),
                 latency_review=any(x>5 for row in change.values() for x in row.values()))
 
@@ -138,7 +144,7 @@ if __name__=='__main__':
     parser.add_argument('candidate')
     parser.add_argument('blocks',nargs='+')
     parser.add_argument('--model',choices=['plus','flash'],default='plus')
-    parser.add_argument('--mode',choices=['ordinary','relay','relay_tcp'],default='ordinary')
+    parser.add_argument('--mode',choices=['ordinary','relay','relay_tcp','weak'],default='ordinary')
     parser.add_argument('--previous-control',action='store_true',
                         help='Use the adjacent closing control of the preceding block as the opening control.')
     parser.add_argument('--observed',action='store_true',

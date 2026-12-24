@@ -103,3 +103,22 @@ class MatchedTrials(unittest.TestCase):
         with self.assertRaises(ValueError):compare()
         with self.assertRaises(ValueError):
             observed(self.runs,turns,'A','B',['1'],model='flash',mode='relay_tcp')
+
+    def test_link_shaping_requires_observed_bytes_and_scheduled_stalls(self):
+        turns=[t for t in self.turns if int(t['turn'])<=3]
+        for r in self.runs:
+            r.update(mode='weak',model='qwen-audio-3.1-realtime-flash',ice='relay',relay='tcp',
+                     observed='3',metered='3',shape_checks='3',head_tail='3',
+                     profile='tcp6-stall300-period6',link_bytes='123456',pauses='4')
+        def compare(mode='weak'):
+            return summarize(self.runs,turns,'A','B',['1'],mode=mode,model='flash')
+        self.assertFalse(compare()['parallel_review'])
+        self.runs[2]['parallel']='1'
+        self.assertTrue(compare()['parallel_review'])
+        self.runs[1]['pauses']='0'
+        with self.assertRaises(ValueError):
+            compare()
+        for r in self.runs:
+            r['mode']='relay_tcp'
+        with self.assertRaises(ValueError):
+            compare('relay_tcp')
