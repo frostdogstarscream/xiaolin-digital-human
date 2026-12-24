@@ -54,6 +54,13 @@ canvas{width:100%;height:125px;background:#f4f8f8;cursor:crosshair}input{width:1
 <div class="bar"><button id="earlierGap">上一处长间隔</button><button id="laterGap">下一处长间隔</button><small id="gapCount"></small></div>
 <p><span class="green">绿色为提交间隔</span>，<span class="rust">橙色为接收间隔</span>，虚线为 50 FPS 对应的 20 ms。拖动滑块或点击曲线查看具体回调。浏览器时钟与服务器窗口独立。</p>
 <div id="frame"></div><canvas id="plot" width="2100" height="250"></canvas><input id="seek" aria-label="选择帧回调" type="range" min="0" step="1">
+<div id="clockPanel" hidden>
+<h2>音频与视频进度差</h2>
+<p id="clockSummary"></p>
+<div id="clockReadout"></div>
+<canvas id="clockPlot" width="2100" height="184" aria-label="音频领先在上，视频领先在下"></canvas>
+<p>横轴沿用上图的回调顺序。蓝线在中线上方表示音频进度领先，在下方表示视频进度领先。无法配对的帧和长间隔断开显示。时间戳不能单独证明口型正确。</p>
+</div>
 <p>跳过数是相邻回调的 presentedFrames 计数差减一。浏览器回调无法证明显示器实际显示的每一帧。中途失败的场次可能只有部分记录。</p></section>
 </main>
 <script>
@@ -65,11 +72,11 @@ const fields={framesDecoded:'解码帧数',freezeCount:'冻结次数',video_lost
 const reasons={freezeCount:'冻结',video_lost:'视频丢包',audio_lost:'音频丢包',framesDropped:'丢帧',decode_stall:'解码停顿',presentation:'提交间隔过长',reception:'接收间隔过长',recover_stream:'重新绑定',reconnect_idle:'空闲重连',refresh_requested:'刷新请求'};
 const modes={ordinary:'普通问答',relay:'TURN/UDP',relay_tcp:'TURN/TCP',weak:'TCP 弱网',reconnect:'重连',direct:'自动恢复',tcp_probe:'TCP 序号观测',weak_probe:'弱网序号观测',rate_only:'仅限速',stall_only:'仅停发',calibrated:'校准计时弱网',calibrated_rate:'校准计时仅限速'};
 const states={late:'欢迎语迟到',one_sample:'仅一次声音',no_sound_observed:'观察期无声',incomplete:'计量不全',ok:'完成',wake_audio_missing:'未测到唤醒声音',review:'待复核',guard_stop:'保护中止'};
-Object.assign(modes,{barge:'直接打断追问',media_failure:'媒体故障回切',fallback:'三级回退',extended:'两小时待机',
+Object.assign(modes,{barge:'直接打断追问',media_failure:'媒体故障回切',fallback:'三级回退',extended:'两小时待机',memory:'内存定位',
   edge:'紧接追问',gap800:'句中停顿 800 ms',gap1000:'句中停顿 1000 ms',gap1200:'句中停顿 1200 ms',
   onset:'弱起音',idle:'待机',standby:'麦克风恢复',soak:'连续待机',phrases:'打断口令',stops:'连续打断'});
 Object.assign(states,{parallel:'并行',plan_mismatch:'条件不符',environment_review:'环境待核',
-  speech_review:'语音待核',timing_review:'计量待核',unmeasured:'未测量'});
+  clock_review:'音画数据不足',memory_review:'内存数据不足',speech_review:'语音待核',timing_review:'计量待核',unmeasured:'未测量'});
 // Old reports keep their original fields when send-side tracing was off.
 for(const [stream,label] of [['audio','音频'],['video','视频'],['rtx','视频重传']]){
  const prefix='tx_'+stream+'_';
@@ -88,7 +95,7 @@ if(records.some(r=>r.row.wake_status)){
      tcp_small_spread:'TCP 小帧实际分批数',feedback_gap_ms:'距上次反馈 ms',
      initial_video_bytes:'前 50 帧累计 RTP 字节',relay_start_frames:'起步目标累计帧数',relay_target_bps:'编码目标 bps',
      playout_target_ms:'成对缓冲目标 ms',playout_held:'暂停升档',
-     repair_meter:'重传计数开启',repair_guard:'额外重试保护开启',repair_first:'首次命中',
+     stats_timeouts:'统计超时累计',stats_skips:'统计跳读累计',repair_meter:'重传计数开启',repair_guard:'额外重试保护开启',repair_first:'首次命中',
      repair_repeats:'重复命中',repair_candidates:'符合额外保护',repair_payload:'候选净载荷 B',
      playout_align:'成对缓冲实验',playout_eligible:'符合升档条件',freeze_ms:'窗口冻结 ms',decode_peak_ms:'解码峰值 ms'}))
    if(records.some(r=>r.media.some(w=>w[k]!=null)))fields[k]=t;
@@ -104,6 +111,7 @@ const sampleLabels={
  'endpoint_grace_resumes 等待中续说','endpoint_grace_pending 等待中结束','endpoint_grace_other 其余退回'],
  wake:['唤醒计量','sample 次序','firstMs 首次声音','secondMs 第二次','doneMs 播放结束','checkedMs 检查时刻','countAtCheck 有效次数'],
  interrupt:['打断与追问','interruption 次序','start_to_notice_ms 开始至通知','residual_ms 通知后残声','follow_delay_ms 追问间隔','follow_first_ms 追问首声'],
+ 'allocation-samples':['分配记录，含额外测量开销','index 次序','elapsed_ms 经过毫秒','sample_ms 采集毫秒','anon_kib 匿名内存(KiB)','file_kib 文件映射(KiB)','traced_bytes 跟踪字节','overhead_bytes 跟踪器字节','site_count 来源数','threads 线程数'],
  idle:['待机区间','interval 次序','seconds 秒','decoded 解码帧','freezes 冻结次数','dropped 丢帧','lost 视频丢包'],
  events:['线路切换','attempt 尝试','tier 级别','probe 探测','selected 选中','ms 开始','frameMs 首帧','failureMs 故障','closedMs 关闭']
 };
@@ -150,6 +158,16 @@ if(records.some(r=>r.row.meter_result)){
    rate_first_rtp:'首帧 RTP 字节',rate_requested:'第一次反馈 bps',rate_accepted:'首次采纳 bps'});
 }else if(records.some(r=>r.row.encoding_case)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.17 H.264 Main 对照';
+}else if(records.some(r=>r.row.clip_order)){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.21 首问顺序对照';
+}else if(records.some(r=>r.row.memory_samples)){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.25 待机内存诊断';
+}else if(records.some(r=>r.row.clock_result)){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.23 音画时钟核验';
+}else if(records.some(r=>['stuck','guarded'].includes(r.row.recovery_case))){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.24 网络统计超时恢复';
+}else if(records.some(r=>['blocked','bounded'].includes(r.row.recovery_case))){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.22 直连探测超时';
 }else if(records.some(r=>r.row.recovery_case)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.16 待机线路恢复';
 }else if(records.some(r=>r.row.nic_verdict)){
@@ -190,6 +208,16 @@ function show(i){
  }
  if(r.config)$('context').textContent+='　·　'+r.config;
  if(r.tcp_reason)$('context').textContent+=r.tcp_reason==='consistent'?'　·　TCP 流量匹配':'　·　TCP 归属不明';
+ if(r.clip_order){
+   const labels={y:'year',t:'team',l:'listen'};
+   const sequence=[...r.clip_order].map(c=>labels[c]||'未知').join(' → ');
+   $('context').textContent+='　·　两组录音顺序 '+sequence+'　·　'+(r.order_verified==='1'?'已核对':'待核对');
+ }
+ if(r.memory_samples)$('context').textContent+='　·　内存定位样本 '+r.memory_samples+' / 6　·　包含分配记录开销，排除在延迟对照之外';
+ if(r.clock_result){
+   const result={observed:'音画采样可用',off:'未开启音画采样',sparse:'配对比例不足',absent:'未收到时间轴',invalid:'时间轴无效'};
+   $('context').textContent+='　·　'+(result[r.clock_result]||'时间轴待核');
+ }
  if(r.meter_result){
    const order={before:'首帧编码前',after:'首帧编码后',concurrent:'与首帧编码重合',none:'未收到'};
    const detail=r.meter_result==='observed' ? '首次反馈'+(order[r.feedback_order]||'待查')+
@@ -205,7 +233,8 @@ function show(i){
  }
  if(r.recovery_case){
    const verdict=r.recovery_issues?'待查 '+r.recovery_issues:'线路记录完整';
-   const label={stay:'保持 TCP',recover:'恢复 UDP 中继',rollback:'重试失败后回退',direct:'恢复 UDP 直连'}[r.recovery_case];
+   const label={stay:'保持 TCP',recover:'恢复 UDP 中继',rollback:'重试失败后回退',direct:'恢复 UDP 直连',
+      blocked:'等待直连探测',bounded:'直连探测超时后重试',stuck:'网络统计未返回',guarded:'统计超时后重试'}[r.recovery_case]||r.recovery_case;
    const time=r.recovery_ms?'　·　切换至出画 '+r.recovery_ms+' ms':'';
    $('context').textContent+='　·　'+label+'　·　直连 / 中继探测 '+r.recovery_probes+' / '+r.recovery_allocation+
      '　·　成功 '+r.recovery_votes+' 次'+time+'　·　'+verdict+'。含浏览器故障注入，问答从线路观察期后开始。';
@@ -236,6 +265,14 @@ function show(i){
  }
  at=Math.max(0,rec.media.findIndex(w=>w.why));bars();
  const frames=rec.frames;$('seek').disabled=!frames.length;$('seek').max=Math.max(0,frames.length-1);
+ $('clockPanel').hidden=!rec.clock||!frames.length;
+ rec.offsets=rec.clock?frames.map(([n,t])=>rec.clock[n+'-'+t]):null;
+ if(rec.offsets){
+   const peak=rec.offsets.reduce((m,c)=>Math.max(m,Math.abs(c?.[0]??0)),50);
+   rec.clockLimit=Math.ceil(peak/25)*25;
+   $('clockSummary').textContent='有效配对 '+r.clock_joined+' / '+r.clock_total+' 帧　中位数 '+fmt(r.clock_signed_ms)
+        +' ms　绝对偏差 P95 '+fmt(r.clock_abs_p95_ms)+' ms　高电平样本 '+r.clock_voiced+' 帧，绝对偏差 P95 '+fmt(r.clock_level_p95_ms)+' ms';
+ }
  rec.alerts=[];
  frames.forEach((row,index)=>{
    if(row[2]>=140||row[3]>=140||(r.nic_verdict&&row[2]>120))rec.alerts.push(index)
@@ -294,6 +331,30 @@ function selectWindow(i){
   const a=s.filter(t=>t[k]!=null&&t[k]!=='').map(t=>+t[k]);add('detail','span',v+'　'+(a.length?Math.max(...a):'—'))
  }
 }
+function plotClock(f,i,x){
+ const c=$('clockPlot'),g=c.getContext('2d');
+ const a=rec.offsets;
+ if(!a)return;
+ const limit=rec.clockLimit;
+ const y=v=>92-86*v/limit;
+ g.clearRect(0,0,c.width,c.height);
+ g.lineWidth=2;g.beginPath();g.strokeStyle='#829aa4';
+ g.moveTo(0,92);g.lineTo(2100,92);g.stroke();
+ g.lineWidth=3;g.beginPath();g.strokeStyle='#1362a4';
+ a.forEach((w,j)=>{
+    if(w?.[0]==null)return;
+    if(!j || a[j-1]?.[0]==null || f[j][0]!==f[j-1][0]+1 || f[j][2]>100)
+      g.moveTo(x(j),y(w[0]));
+    else g.lineTo(x(j),y(w[0]));
+ });
+ g.stroke();
+ g.beginPath();g.strokeStyle='#102d42';g.moveTo(x(i),0);g.lineTo(x(i),184);g.stroke();
+ const entry=a[i],why={unmatched:'帧号或时刻不匹配',no_video_source:'缺少同帧视频源',
+       uncertain_display:'源时间偏差超出范围',no_bracket:'两侧没有对应音频',wide_bracket:'音频采样间隔过大'};
+ const detail=!entry?'此回调未匹配':entry[3]?why[entry[3]]:
+    '音频进度减视频进度 '+(entry[0]>0?'+':'')+entry[0]+' ms　视频单元 '+entry[1]+'　音频插值跨度 '+entry[2]+' ms';
+ $('clockReadout').textContent='回调 '+f[i][0]+'　'+detail+'　纵轴 ±'+limit+' ms';
+}
 function plot(){
  const c=$('plot'),g=c.getContext('2d'),f=rec.frames,i=+$('seek').value;
  g.clearRect(0,0,c.width,c.height);
@@ -312,6 +373,7 @@ function plot(){
  line(x(i),0,x(i),250,'#11354a');
  const [n,t,a,b,d,s,display,received]=f[i];$('frame').textContent='帧 '+n+'　提交时刻 '+t+' ms　提交间隔 '+fmt(a)+' ms　接收间隔 '+fmt(b)+' ms　解码 '+fmt(d)+' ms　跳过 '+fmt(s)+'　纵轴上限 '+top+' ms'
    +'　接收时刻 '+fmt(received)+' ms　预计显示 '+fmt(display)+' ms';
+ if(rec.offsets)plotClock(f,i,x);
  const net=rec.reception?.[n+'-'+t];
  if(net){
    const meaning={no_long_receive_interval:'没有可核实的长收帧间隔',coarse:'低频对照不归因',
@@ -330,9 +392,9 @@ function jumpGap(forward){
  plot();
 }
 $('earlierGap').onclick=()=>jumpGap(false);$('laterGap').onclick=()=>jumpGap(true);
-$('seek').oninput=plot;$('plot').onclick=e=>{
+$('seek').oninput=plot;$('plot').onclick=$('clockPlot').onclick=e=>{
  if(!rec.frames.length)return;
- const x=Math.min(1,Math.max(0,e.offsetX/$('plot').clientWidth));
+ const x=Math.min(1,Math.max(0,e.offsetX/e.currentTarget.clientWidth));
  $('seek').value=Math.round(x*(rec.frames.length-1));plot()
 };
 $('metric').onchange=bars;$('fault').onclick=()=>{const m=rec.media;for(let i=1;i<=m.length;i++){const j=(at+i)%m.length;if(m[j].why)return selectWindow(j)}};

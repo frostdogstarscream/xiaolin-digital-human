@@ -112,3 +112,25 @@ class MediaClock(unittest.TestCase):
                 verify_switch(dict(row,**delta),'clock',True)
         with self.assertRaises(ValueError):
             verify_switch(dict(row,clock_result='off',config='b4slice'),'clock',False)
+
+    def test_offline_graph_uses_relative_clocks_only(self):
+        import gzip
+        from rtc_trial_report import attach_clocks
+        rows=[dict(run='sample',**w) for w in join(self.clock,[self.meta],self.frames)]
+        measurement=self.measure()
+        with tempfile.TemporaryDirectory() as td:
+            trace=Path(td)/'clocks.jsonl.gz'
+            def emit(records,**changes):
+                data={'sample':dict(row=dict(measurement,**changes))}
+                trace.write_bytes(gzip.compress(''.join(json.dumps(w)+'\n' for w in records).encode()))
+                attach_clocks(data,trace)
+                return data['sample']['clock']
+            rows[0].update(clock_audio_phase=666,ignored='omit')
+            result=emit(rows)
+            self.assertEqual(result['1-70'],[30.0,0,20.0,''])
+            self.assertNotIn('omit',str(result))
+            for records in (rows[:-1],rows+[rows[0]],[dict(rows[0],reason='unknown')]+rows[1:]):
+                with self.assertRaises(ValueError):
+                    emit(records)
+            with self.assertRaises(ValueError):
+                emit(rows,clock_result='off')

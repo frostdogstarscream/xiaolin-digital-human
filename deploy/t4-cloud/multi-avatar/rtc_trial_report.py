@@ -7,6 +7,32 @@ import sys
 from rtc_freeze_windows import label
 
 
+def attach_clocks(data,path):
+    reasons={'','unmatched','no_video_source','uncertain_display','no_bracket','wide_bracket'}
+    with gzip.open(path,'rt',encoding='utf8') as source:
+        for line in source:
+            r=json.loads(line)
+            rec=data[r["run"]]
+            if rec["row"].get("clock_result") not in ("observed","sparse"):
+                raise ValueError("Unexpected clock trace")
+            by_frame=rec.setdefault("clock",{})
+            key=f"{int(r['frame'])}-{int(r['presentation_ms'])}"
+            values=[r.get('clock_difference_ms'),r.get('video_unit'),r.get('audio_span_ms')]
+            if (key in by_frame or r['reason'] not in reasons or
+                    (values[0] is None)!=bool(r['reason']) or type(values[1]) is not int or
+                    not 0<=values[1]<6000 or len(by_frame)>=6000 or
+                    any(v is not None and (type(v) not in (float,int) or not abs(v)<120000) for v in values)):
+                raise ValueError("Invalid clock frame")
+            by_frame[key]=values+[r["reason"]]
+    for rec in data.values():
+        row=rec['row']
+        if row.get('clock_result') in ('observed','sparse'):
+            values=list(rec.get('clock',{}).values())
+            if (len(values)!=int(row['clock_measured']) or
+                    sum(v[0] is not None for v in values)!=int(row['clock_joined'])):
+                raise ValueError("Missing media clock frames")
+
+
 def export(root, dest):
     def table(kind):
         with (root / f'avatar-engine-rtc-{kind}.csv').open(encoding='utf-8-sig', newline='') as f:
@@ -27,6 +53,8 @@ def export(root, dest):
                     if coincidence:
                         r['freeze_observation'] = coincidence
                     target.append(r)
+    if (root/'clocks.jsonl.gz').is_file():
+        attach_clocks(data,root/'clocks.jsonl.gz')
     for r in table('tcp'):
         data[r['run']]['tcp'].append(r)
     if (root/'avatar-engine-rtc-relay.csv').is_file():
@@ -47,6 +75,8 @@ def export(root, dest):
         'turns': 'turn firstMs asrMs modelMs renderMs browserMs',
         'interrupt': 'interruption start_to_notice_ms residual_ms follow_delay_ms follow_first_ms',
         'idle': 'interval seconds decoded freezes dropped lost',
+        'allocation-samples': ('index elapsed_ms sample_ms anon_kib file_kib traced_bytes '
+                               'overhead_bytes site_count threads'),
         'events': 'attempt selected tier probe ms frameMs failureMs closedMs',
         'voice': ('server_index requests pcm_arrival_ms playback stop_to_play_ms browser tail_to_reply_ms '
                   'endpoint_path endpoint_holds endpoint_resumes endpoint_release_ms endpoint_probe_start_ms '
