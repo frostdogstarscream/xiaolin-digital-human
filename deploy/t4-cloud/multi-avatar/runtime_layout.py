@@ -7,7 +7,7 @@ GATEWAY = (
     "admin.html", "index.html", "demo.js", "capture_session.js", "performance_monitor.js",
     "gateway50.py", "session_lifecycle.py", "turn_manager.py", "kiosk_policy.py", "kiosk_page.py",
     "role_profiles.py", "provider.py", "seeduplex.py", "seed_events.py", "wake_gate.py", "adaptive_endpoint.py",
-    "video_policy.py", "playback_commands.py", "voice_engine.py", "voice_input.py", "voice_policy.py", "realtime_models.py", "human_turn_helpers.py", "capabilities.py", "knowledge_bridge.py",
+    "video_policy.py", "playback_commands.py", "voice_engine.py", "voice_input.py", "voice_policy.py", "realtime_models.py", "render_backend.py", "human_turn_helpers.py", "capabilities.py", "knowledge_bridge.py",
     "fay_audio.py", "fay_bridge.py", "dialogue_logger.py", "log_writer.py",
     "performance_monitor.py", "reply_trace.py",
 )
@@ -25,7 +25,7 @@ def sources(*, peizong):
         QWEN + "cloud_runtime.py": cloud + "cloud_runtime.py",
         PRESENTER + "encoder50.py": app + PRESENTER + "encoder50.py",
     }
-    for name in ("engine50.py", "render50.py", "lip_stability.py"):
+    for name in ("engine50.py", "render50.py", "lip_stability.py", "render_profiles.py", "render_assets.py"):
         files[PRESENTER + name] = cloud + "multi-avatar/" + PRESENTER + name
     for name in GATEWAY + (("peizong_library.py",) if peizong else ()):
         files[QWEN + name] = app + QWEN + name

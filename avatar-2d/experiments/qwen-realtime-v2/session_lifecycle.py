@@ -228,6 +228,8 @@ class SessionLifetime:
                 clear_queue(track._queue)
         if callable(release := getattr(s.p, "release_session_buffers", None)):
             release()
+        if callable(release_render := getattr(s, "release_render", None)):
+            release_render()
 
     async def _stop_player(self, clear_queue):
         player = self.session.player

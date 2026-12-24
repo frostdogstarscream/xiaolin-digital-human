@@ -29,6 +29,10 @@ from transformers import AutoFeatureExtractor, WhisperModel
 cv2.setNumThreads(1)
 from server import webrtc
 from idle_scheduler import IdleScheduler
+from render_assets import RenderAssets, load_clips
+from render_profiles import materials, session_options
+
+BACKEND_ID = "dit-v2"
 from lip_stability import LipStability, speech_weights, stabilize_lip_line
 try:
     from render50_dit_v2 import render, LEFT_HIST_CHUNKS
@@ -251,24 +255,11 @@ class AvatarBundle:
         self.cache = Path(cache_dir)
         self.idle_plan = json.loads((self.cache / "idle-plan.json").read_text(encoding="utf-8"))
         self.transition_plan = json.loads((self.cache / "transition-plan.json").read_text(encoding="utf-8")) if (self.cache / "transition-plan.json").exists() else None
-        bridge_frames = int((self.transition_plan or {}).get("bridge_frames", 22))
-
         self.full_frames = {}
         self.faces = {}
         self.clips = {}
         self.smooth_boxes = {} if smooth_boxes else None
-
-        items = [self.profile["idle"], *self.profile["actions"]]
-        if self.transition_plan:
-            items.append({"id": "transitions"})
-        for item in items:
-            name = item["id"]
-            directory = self.cache / name
-            coords = json.loads((directory / "coords.json").read_text(encoding="utf-8"))
-            self.clips[name] = (directory, coords)
-            self.full_frames[name] = np.load(directory / "frames.npy", mmap_mode="r")
-            if self.smooth_boxes is not None:
-                self.smooth_boxes[name] = _smooth_boxes_clip(coords, name, bridge_frames=bridge_frames, sigma=1.5)
+        load_clips(self, np.load, lambda p: json.loads(p.read_text(encoding="utf-8")), _smooth_boxes_clip)
 
         self.start_descriptors = {
             s["start"]: desc(self.full_frames["idle"][s["start"]]) for s in self.idle_plan["segments"]
@@ -289,7 +280,22 @@ class AvatarBundle:
         return {name: len(value[1]) for name, value in self.clips.items()}
 
 
-class Assets:
+def load_bundle(profile, device, dtype, encoder):
+    bundle = AvatarBundle(
+        avatar_id=profile.avatar_id, profile_path=profile.profile_path,
+        ckpt_path=profile.ckpt_path, cache_dir=profile.cache_dir,
+        lipsync_model=profile.lipsync_model, device=device, dtype=dtype,
+        whisper_50hz=encoder, closed_whisper_path=profile.closed_whisper_path,
+        smooth_boxes=profile.smooth_boxes, ema_alpha=profile.ema_alpha,
+        lab_detail_gain=profile.lab_detail_gain, pure_black_bg=profile.pure_black_bg)
+    bundle.render_profile = profile
+    if profile.stable_version and (bundle.transition_plan or {}).get("version") == profile.stable_version:
+        if bundle.w_closed_t is None:
+            raise RuntimeError("Missing configured closed-mouth reference")
+    return bundle
+
+
+class Assets(RenderAssets):
     read = staticmethod(previous.Assets.read)
 
     def __init__(self):
@@ -302,62 +308,10 @@ class Assets:
             torch.backends.cudnn.benchmark = os.environ.get("XIAOLIN_CUDNN_BENCHMARK", "1") == "1"
 
         muse_root = Path(os.environ.get("MUSE_ROOT", "/muse"))
-        self.whisper_50hz = FastWhisper50Hz(muse_root / "models/whisper", self.device, self.dtype)
-
-        self.bundles: dict[str, AvatarBundle] = {}
-        preview = os.getenv("PEIZONG_PREVIEW") == "1"
-        if not preview:
-            self.bundles["xiaolin"] = AvatarBundle(
-                avatar_id="xiaolin",
-                profile_path=ROOT / "assets/presenter-v2-1080/profile.json",
-                ckpt_path=Path(os.environ.get("XIAOLIN_DIT_V2_CKPT", str(DIT_ASSETS_DIR / "xiaolin_dit_student256_full_best.pth"))),
-                cache_dir=Path(os.environ.get("XIAOLIN_MATERIAL_CACHE", str(ROOT / "runtime/presenter-50fps"))),
-                lipsync_model="xiaolin-dit-v2-256gan",
-                device=self.device,
-                dtype=self.dtype,
-                whisper_50hz=self.whisper_50hz,
-            )
-
-        peizong_dir = Path(os.environ.get("PEIZONG_DIT_V2_DIR", "/formal/dit-v2-assets-peizong"))
-        peizong_cache = Path(os.environ.get("PEIZONG_MATERIAL_CACHE", "/formal/material-cache-peizong"))
-        peizong_ckpt = Path(os.environ.get("PEIZONG_DIT_V2_CKPT", str(peizong_dir / "peizong_v2_dit_student256_v5_best.pth")))
-        peizong_profile = Path(os.environ.get("PEIZONG_PROFILE_JSON", str(peizong_dir / "profile.json")))
-        peizong_whisp = Path(os.environ.get("PEIZONG_CLOSED_WHISPER", str(peizong_dir / "peizong_v2_closed_whisper_5579.npy")))
-        if os.environ.get("XIAOLIN_ONLY") != "1" and peizong_ckpt.exists() and (peizong_cache / "complete.json").exists() and peizong_profile.exists():
-            self.bundles["peizong"] = AvatarBundle(
-                avatar_id="peizong",
-                profile_path=peizong_profile,
-                ckpt_path=peizong_ckpt,
-                cache_dir=peizong_cache,
-                lipsync_model="peizong-v2-dit-256gan-v5",
-                device=self.device,
-                dtype=self.dtype,
-                whisper_50hz=self.whisper_50hz,
-                closed_whisper_path=peizong_whisp,
-                smooth_boxes=True,
-                ema_alpha=0.78,
-                lab_detail_gain=0.18,
-                pure_black_bg=True,
-            )
-
-        self.default_avatar_id = "peizong" if preview else "xiaolin"
-        if self.default_avatar_id not in self.bundles:
-            raise RuntimeError("Missing avatar assets")
-
-    def available_avatars(self) -> list[str]:
-        return list(self.bundles.keys())
-
-    def bundle(self, avatar_id: str | None = None) -> AvatarBundle:
-        key = avatar_id or self.default_avatar_id
-        if key not in self.bundles:
-            raise ValueError(f"Unknown avatar bundle: {key}")
-        return self.bundles[key]
-
-    def frame(self, name: str, index: int, avatar_id: str | None = None) -> np.ndarray:
-        return self.bundle(avatar_id).frame(name, index)
-
-    def __getattr__(self, item):
-        return getattr(self.bundles[self.default_avatar_id], item)
+        super().__init__(
+            materials(ROOT, DIT_ASSETS_DIR, os.environ), self.device, self.dtype,
+            lambda: FastWhisper50Hz(muse_root / "models/whisper", self.device, self.dtype),
+            load_bundle)
 
 
 class Presenter(previous.Presenter):
@@ -367,7 +321,7 @@ class Presenter(previous.Presenter):
         assert self.chunk == 320 and self.asr.chunk == 320
         self.asr.fps = 50
         self.asr.fast_idle = (os.environ.get('XIAOLIN_ONLY') == '1' or
-                              (os.getenv('PEIZONG_PREVIEW') == '1' and opt.avatar_id == 'peizong'))
+                              bundle.render_profile.prime)
         self.asr.preview_silence = np.zeros(self.chunk, np.float32)
         self.stats.update(lookahead_frames=opt.r, alignment_checks=0, alignment_errors=0, speech_gaps=0)
         self._active_audio = None
@@ -692,10 +646,7 @@ class Presenter(previous.Presenter):
 
 def options(sessionid='', avatar_id='xiaolin'):
     opt = previous.options(sessionid)
-    opt.avatar_id = avatar_id
-    if os.environ.get('XIAOLIN_ONLY') == '1' and avatar_id == 'xiaolin':
-        opt.r = 5
-    return opt
+    return session_options(opt, avatar_id, os.environ)
 
 
 RTCManager = previous.RTCManager

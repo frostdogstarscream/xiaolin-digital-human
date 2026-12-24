@@ -4,7 +4,6 @@
 - 8-frame closed-mouth smoothstep ramp back to 0.0 (zero GPU overhead during pure idle!)
 - Atomic render-thread AvatarBundle hot-swap with zero WebRTC stream interruption
 """
-import os
 import numpy as np
 import time
 from engine_baseline import clear_queue, AudioFrameData
@@ -85,14 +84,14 @@ def _wait_for_media(self, quit_event):
 def render(self, quit_event):
     self.quit_event = quit_event
     try:
-        peizong = os.getenv('PEIZONG_PREVIEW') == '1' and self.opt.avatar_id == 'peizong'
-        if (self.opt.r == 5 or peizong) and not quit_event.is_set():
+        prime = self.assets.render_profile.prime
+        if (self.opt.r == 5 or prime) and not quit_event.is_set():
             _prime_render_thread(self)
             _wait_for_media(self, quit_event)
         while not quit_event.is_set():
             # A small idle queue reduces start latency. Keep the full budget
             # while running inference or closing a mouth after speech.
-            idle = (self.opt.r == 5 or peizong) and not self._post_speech_hold and not self._active_audio
+            idle = (self.opt.r == 5 or prime) and not self._post_speech_hold and not self._active_audio
             if self.output.get_buffer_size() >= (3 if idle else 4):
                 quit_event.wait(0.005)
                 continue

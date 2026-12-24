@@ -1,5 +1,5 @@
 """Dual-engine 50fps multi-avatar realtime gateway: Mode A (Qwen Realtime) <-> Mode B (Fay/Cognitive) with zero-drop WebRTC avatar switching."""
-import asyncio,audioop,base64,hashlib,importlib,json,logging,os,re,signal,sys,time,uuid
+import asyncio,audioop,base64,hashlib,json,logging,os,re,signal,sys,time,uuid
 from pathlib import Path
 import threading
 import weakref
@@ -45,6 +45,7 @@ HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parent/'presenter-v2-1080'))
 sys.path.insert(0,str(HERE.parent/'presenter-50fps'))
 import engine50 as engine
+from render_backend import RenderLoader
 from server.webrtc import HumanPlayer
 from video_encoder import configure
 configure()
@@ -481,17 +482,15 @@ class Session(VoiceInteraction):
                     if current is not None and not current.closed:
                         current.gateway.loop.call_soon_threadsafe(current._schedule_playback,event)
                 aid=self.current_avatar_id()
-                try:
-                    opt=self.gateway.engine.options(self.id,avatar_id=aid)
-                except TypeError:
-                    opt=self.gateway.engine.options(self.id)
+                renderer=self.gateway.renderer
+                opt=renderer.options(self.id,aid)
                 if kiosk.PEIZONG and getattr(self,'acceptance',False):
                     opt.check_alignment=True
                 if self.validation:
                     opt.check_alignment=True
                     if Path('/formal/.validating').read_bytes()==b'control':
                         opt.r=10
-                self.p=self.gateway.engine.Presenter(opt,self.gateway.assets,callback)
+                self.p,self.release_render=renderer.presenter(opt,callback,aid)
                 player=XiaolinPlayer if (kiosk.PEIZONG or AVATARS==('xiaolin',)) and self.gateway.settings.value['lipsync_backend']=='wav2lip' else HumanPlayer
                 self.player=player(self.p);self.pc=rtc_manager.RTCPeerConnection()
                 if kiosk.PEIZONG and getattr(self,'performance',None):
@@ -1407,7 +1406,7 @@ class Gateway:
         self.knowledge_backends=knowledge_backends
         self.identity_resolver=identity_resolver
         self.lifecycle_counts=Counter()
-        self.engine=engine;self.settings_lock=asyncio.Lock();self.assets=None;self.owner=None;self.loop=None
+        self.render_loader=RenderLoader();self.renderer=None;self.settings_lock=asyncio.Lock();self.assets=None;self.owner=None;self.loop=None
         self.settings=Settings(default_vad_ms=DEFAULT_VAD_MS);self.dlog=DialogueWriter(self.settings.directory);self.validation_log=None;self.http=None;self.router=None;self.monitor=None;self.owner_lock=asyncio.Lock()
         self.fay_runner=None;self.fay_sync_lock=asyncio.Lock();self.fay_refresh_task=None
         self.persona={'name':'小霖'};self.persona_prompt=format_persona_prompt(None);self.mcp_catalog=[]
@@ -1558,7 +1557,10 @@ class Gateway:
             for aid in AVATARS:
                 if not (self.settings.directory/avatar_profile(aid)['knowledge_db']).is_file():
                     raise RuntimeError('Knowledge database missing for '+aid)
-        self.loop=asyncio.get_running_loop();self.engine=self.lipsync_engine(self.settings.value['lipsync_backend']);self.assets=await asyncio.to_thread(self.engine.Assets)
+        self.loop=asyncio.get_running_loop()
+        cfg=self.settings.value
+        self.renderer=await self.render_loader.prepare(cfg['lipsync_backend'],cfg['avatar_id'])
+        self.assets=self.renderer.assets
         selected=self.configure_video(self.settings.value['lipsync_backend'])
         self.preopen_video=(kiosk.PEIZONG and selected=='h264_nvenc'
                             and self.settings.value['lipsync_backend']=='wav2lip'
@@ -1682,6 +1684,9 @@ class Gateway:
         if self.monitor:self.monitor.cancel();await asyncio.gather(self.monitor,return_exceptions=True)
         if self.fay_runner:await self.fay_runner.stop()
         if self.owner:await self.owner.close()
+        if self.renderer:
+            self.renderer.retire()
+            self.assets=None
         if self.router and self.router.knowledge_bridge:await self.router.knowledge_bridge.sdk.close()
         if self.http:await self.http.close()
         if self.validation_log:await self.validation_log.close()
@@ -1711,7 +1716,7 @@ class Gateway:
             dialogue_mode=self.settings.value.get('dialogue_mode','qwen_realtime'),
             voice=cur_voice,
             profile='presenter-formal-50fps',
-            video_fps=50 if self.settings.value['lipsync_backend']=='wav2lip' else 25,
+            video_fps=self.renderer.fps,render_resources=self.renderer.summary(),
             material_version=mat_ver,
             lipsync_backend=self.settings.value['lipsync_backend'],
             lipsync_decoder='original',
@@ -1751,9 +1756,6 @@ class Gateway:
             long_term_memory_enabled=self.settings.enabled('memory'),
             automatic_gestures_enabled=self.settings.enabled('gestures'),
         ))
-    @staticmethod
-    def lipsync_engine(backend):
-        return importlib.import_module('musetalk_engine' if backend=='musetalk' else 'engine50')
     @staticmethod
     def configure_video(backend):
         from server import webrtc
@@ -1859,17 +1861,25 @@ class Gateway:
             changed=data['lipsync_backend']!=previous_value['lipsync_backend']
             mode_changed=data['dialogue_mode']!=previous_value.get('dialogue_mode','qwen_realtime')
             model_changed=data['model']!=previous_value['model']
-            next_engine=self.engine;next_assets=self.assets
+            next_render=self.renderer
             if changed:
-                next_engine=self.lipsync_engine(data['lipsync_backend'])
-                try:next_assets=await asyncio.to_thread(next_engine.Assets)
+                try:next_render=await self.render_loader.prepare(data['lipsync_backend'],data['avatar_id'])
                 except Exception:
                     logging.exception('Lip-sync model load failed')
                     raise web.HTTPServiceUnavailable(text='唇动模型加载失败，原配置继续生效')
-            self.settings.update(data)
-            self.engine=next_engine;self.assets=next_assets
+            try:
+                if changed:self.configure_video(data['lipsync_backend'])
+                self.settings.update(data)
+            except Exception:
+                if changed:
+                    next_render.retire()
+                    self.configure_video(previous_value['lipsync_backend'])
+                raise
             if changed:
-                self.configure_video(data['lipsync_backend'])
+                previous=self.renderer
+                self.renderer=next_render
+                self.assets=next_render.assets
+                previous.retire()
                 self._build_posters()
             elif avatar_changed:
                 self.poster_jpeg=self.posters.get(data['avatar_id'],b'')

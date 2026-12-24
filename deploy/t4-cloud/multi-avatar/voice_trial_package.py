@@ -1,7 +1,7 @@
 """Build the isolated Yang Peipei voice trial from a pinned D source archive.
 
 This tool has no connection to running services. It deliberately preserves
-the installed rendering, network and knowledge files byte for byte.
+the installed encoder, network and knowledge files byte for byte.
 """
 import argparse
 from hashlib import sha256
@@ -22,10 +22,13 @@ OVERLAY = frozenset(GW + name for name in (
     "role_profiles.py", "capabilities.py", "provider.py", "gateway50.py",
     "demo.js", "capture_session.js", "voice_engine.py", "voice_input.py",
     "voice_policy.py", "realtime_models.py", "seeduplex.py", "turn_manager.py", "playback_commands.py",
-    "peizong_library.py",
+    "peizong_library.py", "render_backend.py", "session_lifecycle.py",
 ))
 ADDED = {GW + name for name in ("role_profiles.py", "voice_engine.py", "voice_input.py", "voice_policy.py", "realtime_models.py")}
-PINNED = {RENDER + name for name in ("engine50.py", "render50.py", "lip_stability.py")}
+RENDER_ADDED = {RENDER + name for name in ("render_profiles.py", "render_assets.py")}
+ADDED |= RENDER_ADDED | {GW + "render_backend.py"}
+OVERLAY |= RENDER_ADDED | {RENDER + name for name in ("engine50.py", "render50.py", "lip_stability.py")}
+PINNED = {RENDER + name for name in ("encoder50.py", "motion_transitions.py", "idle_scheduler.py")}
 
 
 def digest(body):

@@ -60,6 +60,9 @@ def install(root):
     if path.resolve()!=path or path.stat().st_nlink!=1 or (root/'activated.json').exists():
         raise RuntimeError('Not a disposable copy')
     s=path.read_text(encoding='utf8')
+    presenter = 'self.p,self.release_render=renderer.presenter(opt,callback,aid)'
+    if presenter not in s:
+        presenter = 'self.p=self.gateway.engine.Presenter(opt,self.gateway.assets,callback)'
     for old,new in (
         ("    origin=request.headers.get('Origin')",
          """    if request.path not in ('/api/health','/api/rtc-config','/api/offer','/ws','/','/demo.js'):raise web.HTTPForbidden()
@@ -67,8 +70,7 @@ def install(root):
         ("        scope=request.query.get('scope','default')",
          """        if request.remote!='127.0.0.1' or request.query.get('scope')!='m31':raise web.HTTPForbidden()
         scope='m31'"""),
-        ("self.p=self.gateway.engine.Presenter(opt,self.gateway.assets,callback)",
-         "opt.check_alignment=True;self.p=self.gateway.engine.Presenter(opt,self.gateway.assets,callback)"),
+        (presenter, "opt.check_alignment=True;" + presenter),
         ("        self._warm_task=asyncio.create_task(self._warm_welcome_cache())",
          "        self._warm_task=None;self._weather_task=None\n        return"),
         ("    async def refresh_fay_state(self,max_age=0):",

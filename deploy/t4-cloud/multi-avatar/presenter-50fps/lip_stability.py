@@ -1,5 +1,4 @@
 """Streaming mouth conditioning for Peizong D, using only the current 44 PCM chunks."""
-import os
 
 import numpy as np
 
@@ -58,10 +57,10 @@ class LipStability:
 
     @classmethod
     def for_bundle(cls, bundle, batch_size, right):
-        if (os.getenv("PEIZONG_LIP_STABILITY") == "1"
-                and bundle.avatar_id == "peizong"
-                and bundle.lipsync_model == "peizong-v2-dit-256gan-v5"
-                and (bundle.transition_plan or {}).get("version") == "peizong-phase1-D-hair"
+        profile = bundle.render_profile
+        if (profile.stable_version and bundle.avatar_id == profile.avatar_id
+                and bundle.lipsync_model == profile.lipsync_model
+                and (bundle.transition_plan or {}).get("version") == profile.stable_version
                 and bundle.w_closed_t is not None and batch_size == 4 and right == 10):
             return cls()
         return None

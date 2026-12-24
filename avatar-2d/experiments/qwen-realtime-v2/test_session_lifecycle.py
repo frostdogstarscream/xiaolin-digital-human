@@ -10,7 +10,8 @@ import gateway50 as gw
 
 def session():
     gateway = NS(settings=NS(value=dict(lipsync_backend="wav2lip", avatar_id="peizong")),
-                 dlog=Mock(), assets=object(), engine=NS(options=Mock(return_value=NS()), Presenter=Mock()),
+                 dlog=Mock(), renderer=NS(options=Mock(return_value=NS()),
+                                          presenter=Mock(return_value=(Mock(), Mock()))),
                  loop=asyncio.get_running_loop(), fay_runner=Mock())
     ws = NS(closed=False, close=AsyncMock(), send_json=AsyncMock())
     s = gw.Session(gateway, ws, "visitor")
@@ -64,14 +65,14 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         for data in (None, {}, {"sdp":None}, {"type":"answer", "sdp":"v=0"}):
             with self.assertRaises(web.HTTPBadRequest):
                 await s.offer(data)
-        s.gateway.engine.Presenter.assert_not_called()
+        s.gateway.renderer.presenter.assert_not_called()
 
     async def test_closing_session_rejects_late_offer(self):
         s = session()
         await s.close()
         with self.assertRaises(web.HTTPConflict):
             await s.offer({"type":"offer", "sdp":"v=0"})
-        s.gateway.engine.Presenter.assert_not_called()
+        s.gateway.renderer.presenter.assert_not_called()
 
     async def test_stop_cancels_background_tasks(self):
         s = session()
@@ -81,13 +82,14 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_negotiation_failure_disposes_half_open_peer(self):
         s = session()
-        pc = NS(close=AsyncMock())
+        pc = NS(close=AsyncMock(), connectionState="closed")
         with patch.object(gw.rtc_manager, 'RTCPeerConnection', return_value=pc), \
              patch.object(gw, 'XiaolinPlayer', return_value=None), \
              patch.object(gw, 'HumanPlayer', return_value=None), \
              patch.object(gw, 'negotiate_media', side_effect=ValueError("bad SDP")):
             with self.assertRaises(web.HTTPBadRequest):
                 await s.offer({"type":"offer", "sdp":"v=0"})
+        s.release_render.assert_called_once()
         self.assertTrue(s.closed)
         pc.close.assert_awaited_once()
         s.ws.close.assert_awaited_once()
