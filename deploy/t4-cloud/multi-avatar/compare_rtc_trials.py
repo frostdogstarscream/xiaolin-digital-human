@@ -49,6 +49,7 @@ SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'grace': ('b4early','b4grace'),
             'pressure': ('b4slice','b4slice'),
             'receiver': ('b4slice','b4slice'),
+            'main': ('b4slice','b4main'),
             'relay-start': ('b4slice', 'b4start'), 'align': ('b4slice','b4align')}
 
 
@@ -62,6 +63,24 @@ def verify_switch(row, switch, enabled):
             or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
         raise ValueError('Unverified runtime switch '+row['run'])
+    if switch=='main':
+        profiles=('4d002a',) if enabled else ('42002a','42e02a')
+        if (row.get('encoding_case')!=('main' if enabled else 'baseline') or row.get('encoding_check')!='ok'
+                or row.get('encoding_answer') not in profiles or row.get('encoding_rtx')!='True'
+                or row.get('relay_start') or row.get('margin_enabled')!='False'
+                or row.get('early_enabled')=='True' or row.get('recovery_case')
+                or not 96<=int(row.get('encoding_pt') or 0)<=127
+                or not 1<=int(row.get('encoding_keys') or 0)<=int(row.get('encoding_decoded') or 0)):
+            raise ValueError('Missing negotiated video format '+row['run'])
+        if enabled:
+            if (row.get('encoding_status')!='bound' or int(row.get('encoding_headers') or 0)<1
+                    or row.get('encoding_errors')!='0'
+                    or not 0<int(row.get('encoding_target') or 0)<=6800000):
+                raise ValueError('Missing Main encoder evidence '+row['run'])
+        elif any(row.get(k) for k in ('encoding_headers','encoding_status','encoding_target','encoding_errors')):
+            raise ValueError('Trial encoder observed on control '+row['run'])
+    elif row.get('encoding_case'):
+        raise ValueError('Unexpected codec trial '+row['run'])
     if switch=='pressure':
         limit=524288 if enabled else 65536
         if (row['mode'] not in ('calibrated','calibrated_rate') or row.get('relay_start')

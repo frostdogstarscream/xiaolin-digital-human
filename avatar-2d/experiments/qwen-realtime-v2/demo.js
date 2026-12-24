@@ -941,7 +941,7 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,mainTrial,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
@@ -950,6 +950,7 @@ async function connectRtc(prepareVideo=false){
   const recovered=relayRecovery===true && relayRetry;
   controlOnlyRetry=false;
   relayRetry=false;
+  const mainRequest=mainTrial?AvatarTransport.mainApproval(mainTrial,reconnectAttempts,location):null;
   const policy=smartRouting?smartRoute.choose(config,reconnectAttempts,control,route,recovered):
     AvatarTransport.mediaRoute(config,attempt,route,navigator.userAgent.includes('Firefox/'),preferUdpRelay);
   const pc=demo.pc=new RTCPeerConnection(policy);
@@ -998,8 +999,9 @@ async function connectRtc(prepareVideo=false){
   await pc.setLocalDescription(await pc.createOffer());
   const connMs=smartRouting&&smartRoute.tier<2?5500:attempt?18000:10000;
   await AvatarTransport.waitForCandidates(pc,!!attempt,policy.iceTransportPolicy==='relay');
+  const verifiedMain42=mainRequest && await mainRequest;
   if(owner!==demo.ws||demo.pc!==pc||leaving)return;
-  const response=await fetch('/api/offer',{method:'POST',headers:{'Content-Type':'application/json','X-Demo-Session':demo.session},body:JSON.stringify(pc.localDescription)});
+  const response=await fetch('/api/offer',{method:'POST',headers:{'Content-Type':'application/json','X-Demo-Session':demo.session},body:JSON.stringify(verifiedMain42?{type:pc.localDescription.type,sdp:pc.localDescription.sdp,verifiedMain42:true}:pc.localDescription)});
   if(!response.ok)throw Error('音视频协商失败：'+response.status);
   await pc.setRemoteDescription(await response.json());
   if(demo.pc===pc&&pc.connectionState!=='connected')connectDeadline=setTimeout(()=>{if(demo.pc===pc&&pc.connectionState!=='connected')reconnectMedia('媒体连接超时');},connMs);

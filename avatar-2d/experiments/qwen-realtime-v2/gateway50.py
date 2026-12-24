@@ -17,7 +17,7 @@ from log_writer import DialogueWriter
 from performance_monitor import PerformanceMonitor
 from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, classify, classify_short
 import turn_manager
-from video_policy import (VideoPreparation, adaptive_nvenc, cloud_bundle_host,
+from video_policy import (VideoPreparation, MainPreparation, adaptive_nvenc, cloud_bundle_host,
                           reuse_nvenc)
 from collections import Counter
 from session_lifecycle import SessionLifetime
@@ -156,7 +156,9 @@ class Session(VoiceInteraction):
         self.fay_voice=FayVoiceBuffer(cfg.get('vad_silence_ms',DEFAULT_VAD_MS),cfg.get('vad_threshold',0.65),cfg.get('listen_db_threshold',-40));self.fay_task=None;self.fay_active=False;self.fay_item_id=None
         self.direct_tools_ok=True;self.created_at=time.monotonic()
         self.lifetime=SessionLifetime(self)
-        self.video_preparation=(VideoPreparation(self.lifetime.counts)
+        preparation = (MainPreparation if getattr(getattr(gateway,'transport',None),'main_trial',False)
+                       else VideoPreparation)
+        self.video_preparation=(preparation(self.lifetime.counts)
                                 if kiosk.PEIZONG and getattr(gateway,'preopen_video',False) else None)
         self.has_greeted=False;self._last_instruction_sig=None
         self.last_assistant_reply='';self._last_nod_at=0.0;self._filler_idx=0
@@ -477,6 +479,10 @@ class Session(VoiceInteraction):
                     self.player.trace_sender=getattr(self,'acceptance',False)
                     self.player.media_probe=self.performance.start(validation=self.player.trace_sender)
                 data,_=prepare_local_offer(data)
+                if isinstance(self.video_preparation,MainPreparation):
+                    self.video_preparation.confirmed=(data.get('verifiedMain42') is True
+                        and getattr(self,'acceptance',False) and Path('/formal/.validating').is_file()
+                        and not Path('/formal/activated.json').exists())
                 await self.lifetime.negotiate(negotiate_media(self.pc,self.player,data['sdp'],self.video_preparation,policy=getattr(self.gateway,'transport',None)))
                 if self.closed or self.gateway.owner is not self:
                     raise web.HTTPConflict(text="Session expired")
@@ -1762,6 +1768,8 @@ class Gateway:
             profile='presenter-formal-50fps',
             video_fps=self.renderer.fps,render_resources=self.renderer.summary(),
             transport=self.transport.summary(),
+            **({'main_telemetry':session.video_preparation.summary()}
+               if isinstance(getattr(session,'video_preparation',None),MainPreparation) else {}),
             material_version=mat_ver,
             lipsync_backend=self.settings.value['lipsync_backend'],
             lipsync_decoder='original',
@@ -2080,6 +2088,8 @@ class Gateway:
             config['adaptivePlayout'] = True
         if self.transport.trial=='b3':
             config['smartRouting'] = True
+            if self.transport.main_trial:
+                config['mainTrial'] = 6800
             if self.transport.relay_recovery:
                 config['relayRecovery'] = True
             if self.transport.tcp_buffer:

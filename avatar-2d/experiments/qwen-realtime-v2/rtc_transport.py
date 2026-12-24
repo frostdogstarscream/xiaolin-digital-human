@@ -8,7 +8,7 @@ import re
 import time
 import weakref
 
-from video_policy import configure_history, public_bundle_offer
+from video_policy import MainPreparation, configure_history, public_bundle_offer
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,7 @@ class TransportPolicy:
     relay_start: bool = False
     repair_meter: bool = False
     relay_recovery: bool = False
+    main_trial: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -47,6 +48,10 @@ class TransportPolicy:
         start = env.get('AVATAR_RTC_RELAY_START','') if trial=='b3' else ''
         meter = env.get('AVATAR_RTC_REPAIR_METER','') if trial=='b3' else ''
         recovery = env.get('AVATAR_RTC_RELAY_RECOVERY','') if trial=='b3' else ''
+        main = env.get('AVATAR_RTC_MAIN','') if trial=='b3' else ''
+        if main and (main!='6800' or env.get('AVATAR_RTC_SLICE')!='1' or recovery or meter or start or buffer
+                     or any(env.get(k)=='1' for k in ('AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
+            raise ValueError('Isolate the Main trial')
         if recovery and (recovery!='1' or env.get('AVATAR_RTC_SLICE')!='1' or meter or start or buffer
                          or any(env.get(k)=='1' for k in ('AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
             raise ValueError('Isolate the relay recovery trial')
@@ -69,6 +74,7 @@ class TransportPolicy:
                    relay_start=bool(start),
                    repair_meter=bool(meter),
                    relay_recovery=bool(recovery),
+                   main_trial=bool(main),
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -86,6 +92,7 @@ class TransportPolicy:
                     **({'small_tcp': True} if self.small_tcp else {}),
                     **({'relay_start': '5m'} if self.relay_start else {}),
                     **({'repair_meter': True} if self.repair_meter else {}),
+                    **({'main_kbps': 6800} if self.main_trial else {}),
                     **({'relay_recovery': True} if self.relay_recovery else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
                     **({'yield_repeats': True} if self.yield_repeats else {}),
@@ -192,7 +199,9 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
     sdp = filtered
     await pc.setRemoteDescription(RTCSessionDescription(type='offer',sdp=sdp))
     if preparation is not None:
-        if startup:
+        if isinstance(preparation,MainPreparation):
+            await preparation.bind_trial(video,sdp,policy.main_trial and preparation.confirmed is True)
+        elif startup:
             await preparation.bind(video, wrap=RelayEncoder.wrap)
         else:
             await preparation.bind(video)

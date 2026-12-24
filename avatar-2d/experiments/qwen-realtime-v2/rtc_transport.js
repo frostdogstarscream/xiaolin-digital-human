@@ -15,6 +15,24 @@ function tiers(config){
           udp.length?relay(udp):null,tcp.length?relay(tcp):null];
 }
 
+// The validation operator sets the explicit local receipt only after the
+// same browser has decoded the 4.2 fixture. Never infer 4.2 from an SDP 3.1.
+async function mainApproval(trial,attempt,location,platform=globalThis){
+  if(!trial || trial!==6800 || attempt!==0 || location?.origin!=='https://127.0.0.1:6445' ||
+     new URLSearchParams(location.search).get('rtc_main')!=='verified' || !platform.isSecureContext ||
+     typeof platform.VideoDecoder?.isConfigSupported!=='function')return false;
+  let timer;
+  try{
+    const config={codec:'avc1.4d002a',codedWidth:1080,codedHeight:1920,optimizeForLatency:true};
+    const result=await Promise.race([
+      platform.VideoDecoder.isConfigSupported(config),
+      new Promise(resolve=>{timer=setTimeout(()=>resolve(null),180);})
+    ]);
+    return result?.supported===true;
+  }catch{return false;}
+  finally{clearTimeout(timer);}
+}
+
 function routeController(){
   let tier=0, peer=null, pinned=false, lastProbe=-Infinity, lastSwitch=-Infinity;
   let successes=0, probing=false, lastTarget=null;
@@ -309,7 +327,7 @@ function frameStats(){
     }
   };
 }
-const api={routeController,probeUdp,probeUdpRelay,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,frameStats};
+const api={mainApproval,routeController,probeUdp,probeUdpRelay,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,frameStats};
 if(typeof module==='object' && module.exports)module.exports=api;
 else root.AvatarTransport=api;
 })(globalThis);

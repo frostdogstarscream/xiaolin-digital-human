@@ -163,6 +163,142 @@ class VideoPreparation:
             self.bound = None
 
 
+def main_encoder(base):
+    """One trial encoder. A re-open after REMB must preserve the negotiated profile."""
+    class MainEncoder(base):
+        sequence_headers = 0
+        main_failures = 0
+
+        def _new_codec(self, width, height):
+            ctx = super()._new_codec(width, height)
+            opts = ctx.options
+            if ((width,height) != (1080,1920) or ctx.gop_size != 100 or
+                    not all(opts.get(k) == desired for k,desired in
+                            {'preset':'p4','tune':'ull','bf':'0','profile':'baseline','level':'4.2',
+                             'rc':'cbr','rc-lookahead':'0','delay':'0'}.items())):
+                raise ValueError('Expected original zero-delay NVENC configuration')
+            ctx.profile = 'Main'
+            ctx.options = {**opts, 'profile':'main'}
+            return ctx
+
+        @base.target_bitrate.setter
+        def target_bitrate(self, value):
+            # Keep congestion feedback, only cap the top of the trial range.
+            base.target_bitrate.fset(self, min(6_800_000,value))
+
+        def _encode_frame(self, frame, force_keyframe):
+            # Only inspect the parameter set header. Never retain the bitstream.
+            for nal in super()._encode_frame(frame, force_keyframe):
+                kind = nal[0] & 31
+                if kind == 7:
+                    if len(nal)<4 or nal[1]!=77 or nal[3]!=42:
+                        self.main_failures += 1
+                        raise ValueError('Unexpected H264 trial sequence parameters')
+                    self.sequence_headers += 1
+                elif kind in (1,5) and not self.sequence_headers:
+                    self.main_failures += 1
+                    raise ValueError('Missing H264 trial sequence parameters')
+                yield nal
+
+    encoder = MainEncoder()
+    if encoder.target_bitrate != 8_000_000:
+        raise ValueError('Expected unmodified video target')
+    encoder.target_bitrate = 6_800_000
+    encoder.open_display()
+    if (encoder.codec.bit_rate != 6_800_000 or 'profile' in encoder.codec.options):
+        raise ValueError('Unapplied encoder options')
+    return encoder
+
+
+def main_codecs(video, sdp):
+    """Match an explicitly verified recipient without editing global aiortc CODECS."""
+    from aiortc.sdp import SessionDescription
+    from aiortc.rtcpeerconnection import find_common_codecs
+    from copy import deepcopy
+
+    current = getattr(video,'_codecs',None)
+    if (not current or current[0].mimeType.lower()!='video/h264' or
+            current[0].parameters.get('profile-level-id','').lower() not in ('42002a','42e02a')):
+        return None
+    media = [m for m in SessionDescription.parse(sdp).media if m.kind=='video']
+    if len(media)!=1 or media[0].port==0 or media[0].direction!='recvonly':
+        return None
+    remote = media[0].rtp.codecs
+    ids = [c.payloadType for c in remote]
+    if len(set(ids)) != len(ids):
+        return None
+    offers = [c for c in remote if c.mimeType.lower()=='video/h264' and c.clockRate==90000
+              and c.parameters.get('profile-level-id','').lower() in ('4d001f','4d002a')
+              and str(c.parameters.get('packetization-mode'))=='1'
+              and str(c.parameters.get('level-asymmetry-allowed'))=='1']
+    if len(offers)!=1:
+        return None
+    offer = offers[0]
+    repairs = [c for c in remote if c.mimeType.lower()=='video/rtx' and c.clockRate==90000
+               and c.parameters.get('apt')==offer.payloadType]
+    if len(repairs)!=1 or any(c.payloadType not in range(96,128) for c in offers+repairs):
+        return None
+    local = deepcopy(current[0])
+    local.parameters = {'packetization-mode':'1','level-asymmetry-allowed':'1','profile-level-id':'4d002a'}
+    matched = find_common_codecs([local],offers+repairs)
+    if (len(matched)!=2 or matched[0].payloadType!=offer.payloadType or
+            matched[1].parameters.get('apt')!=offer.payloadType or
+            not {fb.parameter for fb in matched[0].rtcpFeedback if fb.type=='nack'} >= {None,'pli'}):
+        return None
+    return matched
+
+
+class MainPreparation(VideoPreparation):
+    """Opt-in per-session Main 4.2, with ordinary lazy Baseline on any failed prerequisite."""
+    def __init__(self,counts):
+        super().__init__(counts)
+        self.reason = 'pending'
+        self.confirmed = False
+
+    @staticmethod
+    def _open():
+        from aiortc import codecs
+        return main_encoder(codecs.H264Encoder)
+
+    async def bind(self, video, *, wrap=None):
+        # The normal offer path must never attach a speculative Main encoder.
+        self.discard()
+
+    async def bind_trial(self, video, sdp, approved):
+        if not approved:
+            self.reason = 'client'
+            self.discard()
+            return
+        try:
+            selected = main_codecs(video,sdp)
+        except (AttributeError,IndexError,TypeError,ValueError,AssertionError,ImportError):
+            selected = None
+        if not selected:
+            self.reason = 'format'
+            self.discard()
+            return
+        # Bind first while the original transceiver is H264. There is no await
+        # between verifying the sender slot and selecting the exact Main pair.
+        await super().bind(video)
+        encoder = self.bound() if self.bound else None
+        if encoder is None or getattr(video.sender,self.SLOT,None) is not encoder:
+            self.reason = 'encoder'
+            return
+        try:
+            video._codecs = selected
+        except (AttributeError,TypeError):
+            self.release_unused(video.sender)
+            self.reason = 'unsupported'
+            return
+        self.reason = 'bound'
+
+    def summary(self):
+        encoder = self.bound() if self.bound else None
+        return dict(status=self.reason, headers=getattr(encoder,'sequence_headers',0),
+                    failures=getattr(encoder,'main_failures',0),
+                    target=getattr(encoder,'target_bitrate',None))
+
+
 def adaptive_nvenc(base, *, allow_network_trials=True):
     """Reuse the open NVENC session for bitrate-only feedback on the T4."""
     # Explicit presets, kb/s and kbit VBV. Unknown marker values preserve the original encoder.

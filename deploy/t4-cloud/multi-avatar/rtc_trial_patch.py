@@ -10,6 +10,8 @@ B43 = "24c9dfd369c0e4a943fa90050a68c3ced4e68bb08e7138c62d55c870a29a00fe"
 PATCHES = {"small": ("rtc_transport.py",), "margin": ("adaptive_endpoint.py", "gateway50.py"),
            "relay-start": ("rtc_transport.py", "video_policy.py"),
            "repair": ("rtc_transport.py", "video_policy.py"),
+           "main": ("rtc_transport.py", "rtc_transport.js", "demo.js", "gateway50.py",
+                    "video_policy.py", "performance_monitor.py", "adaptive_endpoint.py"),
            "relay-recovery": ("rtc_transport.py", "rtc_transport.js", "demo.js", "gateway50.py",
                               "video_policy.py", "performance_monitor.py", "adaptive_endpoint.py"),
            "align": ("rtc_transport.py", "rtc_transport.js", "performance_monitor.py", "video_policy.py"),
