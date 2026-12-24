@@ -104,6 +104,16 @@ class Catalogue:
         if len(self.faq) != len(approved) or "" in self.faq:
             raise ValueError("Ambiguous approved question")
 
+    async def verify(self, articles):
+        token = uuid4().hex
+        ctx = RequestContext(TENANT, self.role, "probe", "lab", token, token, token,
+                             "visitor", frozenset({"shared_read"}), monotonic()+5,
+                             turn_id=token, revision=self.revision)
+        async with self.sdk.operation(ctx):
+            rows = await self.sdk.store.list_visible(ctx, "knowledge")
+        if sorted((r["title"], r["content"]) for r in rows) != sorted(articles):
+            raise ValueError("Catalogue differs from its manifest")
+
     async def search(self, ctx, query, *, rerank=True):
         ctx.check("shared_read", turn=True)
         if (ctx.avatar_id, ctx.revision) != (self.role, self.revision):

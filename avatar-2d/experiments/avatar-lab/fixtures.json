@@ -1,0 +1,34 @@
+[
+  {
+    "role": "studio-amber", "name": "琥珀", "wake": "你好琥珀",
+    "intro": "我是星图馆的虚构讲解员。可以向我提问，也可以请我带路。",
+    "look": "amber", "voice": "bright", "speed": 100, "mouth": 100,
+    "model": "flash-replay", "memory": true,
+    "fay_persona": false, "fay_dialogue": false, "fay_tools": false,
+    "tools": {
+      "guide": "从琥珀色的东廊出发，经过星盘，再走到穹顶。",
+      "schedule": "下一场星图讲解在上午十点开始。"
+    },
+    "articles": [
+      ["今天几点开放", "星图馆今天上午九点开放。"],
+      ["导览从哪里开始", "从一楼东侧的琥珀色星盘开始。"],
+      ["这里有什么展品", "星图馆收藏旋转星盘和发光星座图。"]
+    ]
+  },
+  {
+    "role": "studio-cyan", "name": "青蓝", "wake": "你好青蓝",
+    "intro": "我是潮汐馆的虚构顾问。欢迎来了解海洋展览和咨询服务。",
+    "look": "cyan", "voice": "soft", "speed": 96, "mouth": 92,
+    "model": "seed-replay", "memory": true,
+    "fay_persona": true, "fay_dialogue": true, "fay_tools": true,
+    "tools": {
+      "guide": "从青蓝色的西廊进入，第一站是潮汐池。",
+      "consult": "潮汐馆的咨询台设在西廊尽头。"
+    },
+    "articles": [
+      ["今天几点开放", "潮汐馆今天下午三点开放。"],
+      ["导览从哪里开始", "从二楼西侧的青蓝色潮汐池开始。"],
+      ["这里有什么展品", "潮汐馆里可以观察潮汐模型和发光珊瑚。"]
+    ]
+  }
+]
