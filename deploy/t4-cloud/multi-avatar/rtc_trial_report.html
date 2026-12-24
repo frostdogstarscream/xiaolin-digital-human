@@ -44,7 +44,7 @@ canvas{width:100%;height:125px;background:#f4f8f8;cursor:crosshair}input{width:1
 <div id="series"></div>
 <p>语音计时单位为毫秒。服务端记录按请求列出，可能含被打断或未播出的轮次。不能按行号与浏览器声音一一对应。线路事件使用同一浏览器时钟。空值保留为横线。</p></details>
 </section>
-<section><div class="bar"><h2>媒体采样窗口</h2><select id="metric" aria-label="窗口指标"></select><button id="fault">下个异常</button></div>
+<section><div class="bar"><h2>媒体采样窗口</h2><select id="metric" aria-label="窗口指标"></select><button id="fault">下个异常</button><button id="freeze">下次冻结</button></div>
 <p id="legend"></p>
 <div id="windows" class="hist"></div>
 <div id="when"></div><div id="detail"></div>
@@ -87,7 +87,7 @@ if(records.some(r=>r.row.wake_status)){
      tcp_small_spread:'TCP 小帧实际分批数',feedback_gap_ms:'距上次反馈 ms',
      initial_video_bytes:'前 50 帧累计 RTP 字节',relay_start_frames:'起步目标累计帧数',relay_target_bps:'编码目标 bps',
      playout_target_ms:'成对缓冲目标 ms',playout_held:'暂停升档',
-     playout_align:'成对缓冲实验',playout_eligible:'符合升档条件'}))
+     playout_align:'成对缓冲实验',playout_eligible:'符合升档条件',freeze_ms:'窗口冻结 ms',decode_peak_ms:'解码峰值 ms'}))
    if(records.some(r=>r.media.some(w=>w[k]!=null)))fields[k]=t;
 }
 const fmt=x=>x==null||x===''?'—':x;
@@ -137,7 +137,9 @@ function renderEvents(rec){
  if(check?.reason)$('voicePanel').open=true;
 }
 Object.assign(modes,{long:'长问题',dialogue:'连续交谈',basic:'普通三问'});
-if(records.some(r=>r.row.config==='b4early')){
+if(records.some(r=>r.row.config==='b4align')){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.8 成对缓冲对照';
+}else if(records.some(r=>r.row.config==='b4early')){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.7 语义探测与长停顿';
 }else if(records.some(r=>r.row.config==='b4start')){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.6 中继起步对照';
@@ -169,6 +171,7 @@ function show(i){
  if(r.small_frames!=null&&r.small_frames!=='')cards.push(['小帧分批 / 候选',fmt(r.small_spread)+' / '+r.small_frames]);
  if(+r.initial_frames===50)cards.push(['前 50 帧 RTP kB',Math.round(r.initial_bytes/1000)]);
  if(r.start_frames)cards.push(['起步帧数',r.start_frames]);
+ if(r.align_samples)cards.push(['升档窗口 / 观测',fmt(r.align_active)+' / '+r.align_samples]);
  for(const [name,val] of cards){
   const card=add('cards','div',name);const b=document.createElement('b');b.textContent=rec.media.length?fmt(val):'—';card.append(b)
  }
@@ -191,7 +194,14 @@ function show(i){
 }
 function bars(){
  const m=rec.media,k=$('metric').value,peak=Math.max(0,...m.map(w=>w[k]||0));
- $('legend').textContent='从左到右按时间排列，橙色标识有异常的窗口。共 '+m.length+' 个窗口，当前指标峰值 '+(m.some(w=>w[k]!=null)?peak:'—');
+ const frozen=m.filter(w=>w.freeze_observation);
+ $('freeze').disabled=!frozen.length;
+ $('legend').textContent='从左到右按时间排列，橙色标识有异常的窗口。共 '+m.length+' 个窗口，当前指标峰值 '+(m.some(w=>w[k]!=null)?peak:'—')+'。';
+ if(frozen.length){
+   const total=key=>frozen.filter(w=>w.freeze_observation===key).length;
+   const missing=total('loss_unknown')+total('receive_unknown');
+   $('legend').textContent+=' 冻结窗口 '+frozen.length+' 个，其中同时丢包 '+total('with_loss')+' 个，无丢包且接收间隔 ≥140 ms '+total('no_loss_receive_gap')+' 个，其他 '+total('no_loss_other')+' 个，数据不足 '+missing+' 个。';
+ }
  $('windows').replaceChildren();$('fault').disabled=!m.some(w=>w.why);
  m.forEach((w,i)=>{const b=add('windows','button','');if(w.why)b.className='issue';
  b.title='窗口 '+(i+1)+' · '+fmt(w[k]);b.setAttribute('aria-label',b.title);
@@ -201,10 +211,16 @@ function bars(){
 function selectWindow(i){
  at=i;const w=rec.media[i];$('detail').replaceChildren();$('when').textContent='';
  if(!w)return;
- Array.from($('windows').children).forEach((b,n)=>b.classList.toggle('on',n===i));
+ $('windows').querySelector('.on')?.classList.remove('on');
  const active=$('windows').children[i];
+ active?.classList.add('on');
  if(active)$('windows').scrollLeft=active.offsetLeft-$('windows').offsetLeft-$('windows').clientWidth/2;
  $('when').textContent='窗口 '+(i+1)+' · '+(w.tx_final?'关停末窗':fmt(w.window_ms)+' ms')+' · '+(w.why?w.why.split('|').map(t=>reasons[t]||t).join('、'):'未触发异常标记');
+ if(w.freeze_observation){
+   const labels={loss_unknown:'丢包计量不全',receive_unknown:'丢包计数为零，缺接收间隔',
+     with_loss:'同时有丢包',no_loss_receive_gap:'丢包计数为零，接收间隔 ≥140 ms',no_loss_other:'丢包计数为零，接收间隔 <140 ms'};
+   $('when').textContent+='。'+labels[w.freeze_observation]+'。同窗观测仅供排查。';
+ }
  for(const [k,v] of Object.entries(fields))add('detail','span',v+'　'+fmt(w[k]));
  const s=[...rec.tcp,...rec.relay].filter(t=>+t.ms<=w.time_ms&&+t.ms>w.time_ms-(w.window_ms??w.feedback_gap_ms));
  for(const [k,v] of [['queue','TCP 发送队列峰值 B'],['notsent','未发送峰值 B'],['bytes_retrans','累计重传 B'],
@@ -232,6 +248,7 @@ function plot(){
 }
 $('seek').oninput=plot;$('plot').onclick=e=>{$('seek').value=Math.round(e.offsetX/$('plot').clientWidth*(rec.frames.length-1));plot()};
 $('metric').onchange=bars;$('fault').onclick=()=>{const m=rec.media;for(let i=1;i<=m.length;i++){const j=(at+i)%m.length;if(m[j].why)return selectWindow(j)}};
+$('freeze').onclick=()=>{const m=rec.media;for(let i=1;i<=m.length;i++){const j=(at+i)%m.length;if(m[j].freeze_observation)return selectWindow(j)}};
 $('run').onchange=()=>show(+$('run').value);$('prev').onclick=()=>show($('run').selectedIndex-1);$('next').onclick=()=>show($('run').selectedIndex+1);
 if(records.length)show(Math.max(0,records.findIndex(r=>r.row.arm==='B3'&&r.row.mode==='relay_tcp'&&r.row.status==='ok')));
 </script></html>

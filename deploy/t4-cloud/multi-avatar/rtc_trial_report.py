@@ -4,6 +4,7 @@ import gzip
 import json
 from pathlib import Path
 import sys
+from rtc_freeze_windows import label
 
 
 def export(root, dest):
@@ -21,6 +22,9 @@ def export(root, dest):
                     target.append([r.get(k) for k in
                                    ('frame','presentation_ms','present_gap_ms','receive_gap_ms','decode_ms','skipped')])
                 else:
+                    coincidence = label(r)
+                    if coincidence:
+                        r['freeze_observation'] = coincidence
                     target.append(r)
     for r in table('tcp'):
         data[r['run']]['tcp'].append(r)
