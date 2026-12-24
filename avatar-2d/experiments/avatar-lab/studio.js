@@ -74,7 +74,8 @@ const current = () => snapshot.roles.find(r=>r.role===role);
 const iconBtn = (id,s,svg,cls="")=>`<button id="${id}" class="${cls}" type="button">${icon(svg)}${s}</button>`;
 const badge = running => `<span class="badge ${running?"on":""}"><i></i>${running?"运行中":"已停用"}</span>`;
 const smallFace = look => `<span class="face" data-look="${safe(look)}"><studio-portrait look="${safe(look)}"></studio-portrait></span>`;
-const profile = r => `<div class="title"><h1>${safe(r.spec.name)}</h1>${badge(r.running)}<span class="version">v${r.current}</span></div>`;
+const roleName = r => r.spec?.name || r.role;
+const profile = r => `<div class="title"><h1>${safe(roleName(r))}</h1>${badge(r.running)}<span class="version">v${safe(r.current)}</span></div>`;
 
 function notify(text, error=false) {
   const toast = q("#toast");
@@ -146,7 +147,7 @@ function navigation() {
     `<button data-view="${id}" ${view===id?'aria-current="page"':""}>${icon(id)}${v}${id==="gates"?'<span class="guard-dot"></span>':""}</button>`).join("");
   q("#roles").innerHTML=snapshot.roles.map(r=>`
     <button data-role="${safe(r.role)}" ${role===r.role&&!creating?'aria-current="true"':""}>
-      ${smallFace(r.spec.look)}<span>${safe(r.spec.name)}</span>
+      ${r.spec?smallFace(r.spec.look):`<span class="face unavailable">${icon("info")}</span>`}<span>${safe(roleName(r))}</span>
       <i class="dot ${r.running?"on":""}" title="${r.running?"运行中":"已停用"}"></i>
     </button>`).join("");
   qa("[data-view]").forEach(b=>b.onclick=()=>go(b.dataset.view));
@@ -177,6 +178,7 @@ async function render(next=view,selected=role,create=false) {
   role=selected && snapshot.roles.some(x=>x.role===selected)?selected:role;
   creating=create || !current();
   if(creating) view="config";
+  else if(!current().spec && view!=="gates") view="versions";
   dirty=false;
   navigation();
   const row=current();
@@ -210,7 +212,7 @@ function actionButton(r) {
 function bindToggle(row) {
   q("#toggle").onclick=locked(async()=>{
     const verb=row.running?"stop":"start";
-    if(row.running&&!await confirmWith("停用"+row.spec.name+"？","将结束该虚构角色的当前会话。其他角色继续运行。","停用")) return;
+    if(row.running&&!await confirmWith("停用"+roleName(row)+"？","将结束该虚构角色的当前会话。其他角色继续运行。","停用")) return;
     await api(verb,{role:row.role,revision:row.revision});
     await render();
     notify(row.running?"已停用该角色":"角色已启动");
@@ -382,6 +384,7 @@ function configure(row) {
         <div>${creating?"<h1>新建虚构角色</h1>":profile(row)}
           <p>${creating?"从空知识库和最少权限开始，保存后可单独启动。":
              row.next?"正在编辑待验证版本 v"+row.staged+"。当前 v"+row.current+" 保持不变。":
+             row.staged?"待验证版本未通过校验。这里显示的是当前版本，保存后会另建一个版本。":
              "保存为独立版本，再从版本页切换。当前角色不受影响。"}</p></div>
         <div class="actions"><button type="button" id="cancel">取消</button>
           <button class="primary" type="submit">${icon("check")}${creating?"创建角色":"保存新版本"}</button></div>
@@ -501,18 +504,27 @@ async function versions(row) {
   const fields={name:"名称",wake:"唤醒词",intro:"角色介绍",look:"形象",voice:"音色",speed:"语速",mouth:"口型",
     model:"模型",memory:"访客记忆",fay_dialogue:"Fay 对话",fay_persona:"Fay 人设",fay_tools:"Fay 工具",
     tools:"工具",articles:"问答库"};
-  const changes=row.next?Object.keys(fields).filter(k=>JSON.stringify(row.next[k])!==JSON.stringify(row.spec[k]))
+  const changes=row.next&&row.spec?Object.keys(fields).filter(k=>JSON.stringify(row.next[k])!==JSON.stringify(row.spec[k]))
     .map(k=>fields[k]):[];
   const queryEvents=data.events.filter(e=>e.operation==="ask");
+  const fault=data.versions.some(x=>x.unavailable);
+  const canSwitch=data.versions.some(x=>!x.unavailable && (x.version===row.staged||x.version===row.previous));
+  const repair=!row.spec?
+    "当前版本未通过校验，已暂停新会话。"+(canSwitch?"请选择下方可用的本地版本。":"没有可切换的版本，请保留工作区并检查该角色的备份。"):
+    "部分版本未通过校验，已禁用相应操作。当前版本仍可正常使用。";
   content.innerHTML=`
-    <div class="heading"><div>${profile(row)}<p>当前配置摘要 <span class="mono">${row.digest}</span> · ${row.sessions} 个连接</p></div>
-      <div class="actions">${actionButton(row)}${iconBtn("edit","编辑角色","pen","primary")}</div></div>
+    <div class="heading"><div>${profile(row)}<p>当前配置摘要 <span class="mono">${row.digest||"不可用"}</span> · ${row.sessions} 个连接</p></div>
+      <div class="actions">${row.spec||row.running?actionButton(row):""}${row.spec?iconBtn("edit","编辑角色","pen","primary"):""}</div></div>
     <div class="card block">
-      <div class="split"><h2>${icon("versions")}本地版本</h2>${iconBtn("preview","交互预览","preview","compact")}</div>
+      <div class="split"><h2>${icon("versions")}本地版本</h2>${row.spec?iconBtn("preview","交互预览","preview","compact"):""}</div>
+      ${fault?`<p class="info unavailable" role="status">${repair}</p>`:""}
       ${changes.length?`<p class="info">待验证 v${row.staged} 改动了${changes.join("、")}。切换后将结束本角色的旧会话。</p>`:""}
       <div class="table-box"><table aria-label="本地版本">
         <thead><tr><th>版本</th><th>标记</th><th>模型回放</th><th>形象与音色</th><th>问答 / 工具</th><th>摘要</th><th>操作</th></tr></thead>
-        <tbody>${data.versions.map(x=>`<tr><td><strong>v${x.version}</strong></td>
+        <tbody>${data.versions.map(x=>x.unavailable?
+        `<tr><td><strong>v${safe(x.version)}</strong></td><td><span class="tag unavailable">校验失败</span></td>
+        <td colspan="5">配置不可用</td></tr>`:
+        `<tr><td><strong>v${x.version}</strong></td>
         <td><span class="tag ${x.version===row.current?"ok":""}">${status(x.version)}</span></td>
         <td>${models[x.model]}</td><td>${looks[x.look]} · ${voices[x.voice]}</td>
         <td>${x.articles} / ${x.tools}</td><td class="mono">${x.digest}</td><td>${target(x.version)}</td></tr>`).join("")}</tbody>
@@ -533,9 +545,11 @@ async function versions(row) {
       </table></div>
       <small>仅显示最近 80 个事件。日志不含问答正文或访客身份。问答耗时不含外部模型、音频和网络时延。</small>
     </div>`;
-  bindToggle(row);
-  q("#edit").onclick=()=>go("config");
-  q("#preview").onclick=()=>go("preview");
+  if(row.spec||row.running)bindToggle(row);
+  if(row.spec) {
+    q("#edit").onclick=()=>go("config");
+    q("#preview").onclick=()=>go("preview");
+  }
   function labelCells() {
     for(const table of qa(".table-box table")) {
       const headings=qa("th",table).map(th=>th.textContent);
@@ -566,7 +580,7 @@ async function versions(row) {
     btn.onclick=locked(async()=>{
       const n=type==="activate"?row.staged:row.previous;
       const title=type==="activate"?"切换至":"回滚到";
-      if(!await confirmWith(title+" v"+n+"？","仅作用于「"+row.spec.name+"」。旧会话将关闭，访客记忆会保留。本机以外的服务不受影响。",title+" v"+n))return;
+      if(!await confirmWith(title+" v"+n+"？","仅作用于「"+roleName(row)+"」。旧会话将关闭，访客记忆会保留。本机以外的服务不受影响。",title+" v"+n))return;
       await api(type,{role:row.role,revision:row.revision});
       await render();
       notify("已"+title+" v"+n);

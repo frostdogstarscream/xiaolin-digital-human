@@ -10,9 +10,12 @@ DEST = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/playwright")
 DEST.mkdir(parents=True, exist_ok=True)
 
 
-async def local_qa(check, dims=(1440, 940), factory=Loopback):
+async def local_qa(check, dims=(1440, 940), factory=Loopback, prepare=None):
     with tempfile.TemporaryDirectory() as base:
-        app = factory(Path(base) / "state")
+        state = Path(base) / "state"
+        if prepare:
+            await prepare(state)
+        app = factory(state)
         try:
             url = await app.start()
             async with async_playwright() as pw:
@@ -330,10 +333,59 @@ async def phone(p, shot, app):
     print("mobile and 15 widths OK")
 
 
+async def unavailable_revisions(state):
+    """Only the new disposable workspace passed by local_qa may be changed."""
+    from studio import Studio
+    if state.exists():
+        raise ValueError("A new temporary test directory is required")
+    host = Studio(state)
+    try:
+        await host.boot()
+        first, second = host.views()
+        for r in (first, second):
+            await host.stage(r["role"], dict(r["spec"], name="损坏样本"), r["revision"])
+        await host.change(first["role"], "activate", first["revision"] + 1)
+        with host.state.db:
+            host.state.db.execute("UPDATE versions SET digest='invalid' WHERE version=2")
+    finally:
+        await host.close()
+
+
+async def recover(p, shot, app):
+    await p.locator(".info.unavailable").filter(has_text="已暂停新会话").wait_for()
+    assert not await p.locator("#toggle,#edit,#preview,#question,#activate").count()
+    assert "损坏样本" not in await p.inner_text("body")
+    await shot("recovery", 1280, 840)
+    await shot("recovery-phone", 360, 820)
+    await p.set_viewport_size(dict(width=1280, height=820))
+    await p.click('[data-role="studio-cyan"]')
+    await p.click('[data-ask="0"]')
+    await p.locator("#thread").filter(has_text="下午三点").wait_for()
+    await p.click('[data-view="versions"]')
+    await p.locator(".info.unavailable").filter(has_text="部分版本").wait_for()
+    assert not await p.locator("#activate").count()
+    await p.click("#edit")
+    assert await p.input_value('[name="name"]') == "青蓝"
+    await p.click('[data-role="studio-amber"]')
+    await p.click("#rollback")
+    await p.click("#dialogAction")
+    await p.locator("#toggle").filter(has_text="启动").wait_for()
+    assert not await p.locator("#rollback").count()
+    await p.click("#toggle")
+    await p.locator("#toggle").filter(has_text="停用").wait_for()
+    await p.click("#preview")
+    await p.click('[data-ask="0"]')
+    await p.locator("#thread").filter(has_text="上午九点").wait_for()
+    assert "损坏样本" not in await p.inner_text("body")
+    assert "下午三点" not in await p.inner_text("#thread")
+    print("isolated bad current and draft, healthy peer and verified rollback OK")
+
+
 async def run_all(factory=Loopback):
     await local_qa(examine, factory=factory)
     await local_qa(desktop, factory=factory)
     await local_qa(phone, (390, 844), factory=factory)
+    await local_qa(recover, factory=factory, prepare=unavailable_revisions)
 
 
 if __name__ == "__main__":

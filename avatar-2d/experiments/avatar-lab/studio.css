@@ -183,6 +183,8 @@ th{font-size:12px;background:#f4f7f8;color:#576f79;font-weight:550;position:stic
 .log{max-height:410px}
 .none{text-align:center;color:var(--muted)}
 .block .info{margin:16px 0;background:#f5f8f9;padding:13px 16px;border-radius:10px;color:#48636b}
+.block .unavailable,.face.unavailable{background:#fff1db;color:#8b4608}
+.face.unavailable{display:grid;place-items:center}
 .stats,.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:18px 0}
 .stats>div,.step{border:1px solid var(--line);border-radius:12px;padding:16px;line-height:1.7;font-size:13px;color:var(--muted)}
 .stats b{display:block;font-size:23px;font-weight:600;color:var(--ink)}

@@ -14,6 +14,10 @@ class Conflict(RuntimeError):
     pass
 
 
+class RevisionUnavailable(Conflict):
+    """Only this local revision failed validation. Other roles can still be listed."""
+
+
 def plain_file(path):
     if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
         raise ValueError("Invalid state file")
@@ -90,11 +94,21 @@ class State:
         record = self.db.execute("SELECT * FROM versions WHERE role=? AND version=?",
                                  (role, number)).fetchone()
         if record is None:
-            raise Conflict("Missing revision")
-        spec = Manifest.parse(json.loads(record["manifest"]))
+            raise RevisionUnavailable("Missing revision")
+        try:
+            spec = Manifest.parse(json.loads(record["manifest"]))
+        except (TypeError, ValueError, RecursionError):
+            raise RevisionUnavailable("Unreadable revision") from None
         if (spec.role != role or self.digest(spec) != record["digest"]):
-            raise Conflict("Altered revision")
+            raise RevisionUnavailable("Altered revision")
         return spec, record["book"]
+
+    def preview(self, role, number):
+        """Never substitute unverified fields or another version for an unreadable one."""
+        try:
+            return self.version(role, number)[0]
+        except RevisionUnavailable:
+            return None
 
     @staticmethod
     def digest(spec):
@@ -123,15 +137,25 @@ class State:
         numbers.update(info[k] for k in ("current", "previous", "staged") if info[k])
         result = []
         for version in sorted(numbers, reverse=True):
-            spec, _ = self.version(role, version)
+            spec = self.preview(role, version)
+            if spec is None:
+                result.append(dict(version=version, unavailable=True))
+                continue
             result.append(dict(version=version, digest=self.digest(spec)[:12], name=spec.name,
                                model=spec.model, voice=spec.voice, look=spec.look,
                                articles=len(spec.articles), tools=len(spec.tools)))
         return result
 
     def next_version(self, role):
-        return self.db.execute("SELECT COALESCE(MAX(version),0)+1 FROM versions WHERE role=?",
-                               (role,)).fetchone()[0]
+        # A missing draft must not cause its number (or knowledge scope) to be
+        # reused. The creation event was written in the same durable transaction.
+        return self.db.execute("""
+            SELECT MAX(
+                COALESCE((SELECT MAX(version) FROM versions WHERE role=?), 0),
+                COALESCE((SELECT MAX(version) FROM events
+                          WHERE role=? AND operation IN ('create','stage')), 0)
+            ) + 1
+        """, (role, role)).fetchone()[0]
 
     def insert(self, spec, number, book, ledger, revision):
         with self.db:

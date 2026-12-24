@@ -186,6 +186,88 @@ class StudioTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Rejected):
             h.connect(FIRST, VERIFIED, True)
 
+    async def test_damaged_draft_is_never_displayed_or_activated(self):
+        h = self.host
+        await h.stage(FIRST, self.green, 2)
+        with h.state.db:
+            h.state.db.execute("UPDATE versions SET digest='invalid' WHERE role=? AND version=2", (FIRST,))
+        first, other = h.views()
+        self.assertEqual(first["spec"], self.old)
+        self.assertIsNone(first["next"])
+        self.assertEqual(first["staged"], 2)
+        self.assertEqual(h.state.history(FIRST)[0], dict(version=2, unavailable=True))
+        with self.assertRaises(Conflict):
+            await h.change(FIRST, "activate", 3)
+        self.assertEqual(h.views(), [first, other])
+        self.assertIn("九点", (await h.ask(self.a, ASK)).text)
+        self.assertIn("三点", (await h.ask(self.b, ASK)).text)
+        # A new verified draft can supersede the bad one. Its record is retained.
+        staged = await h.stage(FIRST, dict(self.green, speed=88), 3)
+        self.assertEqual(staged["staged"], 3)
+        await h.change(FIRST, "activate", 4)
+        self.assertTrue(h.state.history(FIRST)[1]["unavailable"])
+        self.assertFalse(self.b.closed)
+
+    async def test_unreadable_current_on_restart_can_return_to_last_valid_revision(self):
+        h = self.host
+        await h.stage(FIRST, self.green, 2)
+        await h.change(FIRST, "activate", 3)
+        first = h.connect(FIRST, VERIFIED, 2)
+        with h.state.db:
+            h.state.db.execute("UPDATE versions SET manifest=? WHERE role=? AND version=2", ("{", FIRST))
+        with self.assertRaises(Rejected):
+            h.connect(FIRST, VERIFIED, 2)
+        self.assertIn("七点", (await h.ask(first, ASK)).text)
+        self.assertIn("三点", (await h.ask(self.b, ASK)).text)
+        await h.close()
+        restarted = Studio(self.root)
+        self.addAsyncCleanup(restarted.close)
+        await restarted.boot()
+        problem, other = restarted.views()
+        self.assertIsNone(problem["spec"])
+        self.assertIsNone(problem["digest"])
+        self.assertFalse(problem["running"])
+        self.assertTrue(other["running"])
+        second = restarted.connect(SECOND, VERIFIED, 1)
+        with self.assertRaises(Conflict):
+            await restarted.change(FIRST, "start", problem["revision"])
+        restored = await restarted.change(FIRST, "rollback", problem["revision"])
+        self.assertEqual(restored["current"], 1)
+        self.assertFalse(restored["running"])
+        await restarted.change(FIRST, "start", restored["revision"])
+        first = restarted.connect(FIRST, VERIFIED, 1)
+        self.assertIn("九点", (await restarted.ask(first, ASK)).text)
+        self.assertIn("三点", (await restarted.ask(second, ASK)).text)
+        self.assertTrue(restarted.state.history(FIRST)[0]["unavailable"])
+
+    async def test_missing_draft_does_not_reuse_knowledge_scope(self):
+        h = self.host
+        await h.stage(FIRST, self.green, 2)
+        with h.state.db:
+            h.state.db.execute("DELETE FROM versions WHERE role=? AND version=2", (FIRST,))
+        self.assertEqual(h.state.history(FIRST)[0], dict(version=2, unavailable=True))
+        replacement = await h.stage(FIRST, dict(self.green, speed=89), 3)
+        self.assertEqual(replacement["staged"], 3)
+        await h.change(FIRST, "activate", 4)
+        self.assertTrue(self.a.closed)
+        self.assertIn("七点", (await h.ask(h.connect(FIRST, VERIFIED, 3), ASK)).text)
+
+    async def test_missing_historical_record_does_not_break_other_role_rollback(self):
+        h = self.host
+        await h.stage(FIRST, self.green, 2)
+        await h.change(FIRST, "activate", 3)
+        with h.state.db:
+            h.state.db.execute("DELETE FROM versions WHERE role=? AND version=1", (FIRST,))
+        self.assertEqual(h.state.history(FIRST)[1], dict(version=1, unavailable=True))
+        with self.assertRaises(Conflict):
+            await h.change(FIRST, "rollback", 4)
+        row = h.views()[1]
+        await h.stage(SECOND, dict(row["spec"], speed=88), row["revision"])
+        await h.change(SECOND, "activate", row["revision"] + 1)
+        restored = await h.change(SECOND, "rollback", row["revision"] + 2)
+        self.assertEqual(restored["spec"], row["spec"])
+        self.assertEqual(h.views()[0]["current"], 2)
+
     async def test_bad_ledger_only_blocks_its_own_restart(self):
         h = self.host
         ledger = h.state.file(h.state.row(FIRST)["ledger"])

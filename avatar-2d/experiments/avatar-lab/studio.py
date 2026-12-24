@@ -67,12 +67,12 @@ class Studio:
 
     def _view(self, role):
         row = self.state.row(role)
-        selected, _ = self.state.version(role, row["current"])
-        staged = self.state.version(role, row["staged"])[0] if row["staged"] else None
+        selected = self.state.preview(role, row["current"])
+        staged = self.state.preview(role, row["staged"]) if row["staged"] else None
         return dict(role=role, current=row["current"], previous=row["previous"], staged=row["staged"],
                     next=staged.public() if staged else None, revision=row["revision"],
-                    running=role in self.live, spec=selected.public(),
-                    digest=self.state.digest(selected)[:12], index=self.index.name,
+                    running=role in self.live, spec=selected.public() if selected else None,
+                    digest=self.state.digest(selected)[:12] if selected else None, index=self.index.name,
                     sessions=len(self.live[role].sessions) if role in self.live else 0)
 
     def views(self):
@@ -184,6 +184,10 @@ class Studio:
             raise Rejected("forbidden")
         if len(slot.sessions) >= 24:
             raise Conflict("Session limit")
+        # Running sessions keep their original, validated in-memory snapshot.
+        # Don't issue another lease on a version whose stored manifest no longer agrees.
+        if self.state.preview(role, version) != slot.manifest:
+            raise Rejected("unavailable")
         spec = slot.manifest
         grants = {"shared_read"}
         if visitor.verified:
