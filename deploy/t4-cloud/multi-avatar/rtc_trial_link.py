@@ -7,6 +7,58 @@ import time
 
 # Test one impairment at a time without changing the original weak profile.
 PROFILES = {'weak': (6, .30), 'rate_only': (6, 0), 'stall_only': (None, .30)}
+LINK_MODES = {
+    # mode: (local port, impairment, compensate timer, shape)
+    'weak': (19485, 'weak', False, True),
+    'tcp_probe': (19486, 'weak', False, False),
+    'weak_probe': (19487, 'weak', False, True),
+    'rate_only': (19490, 'rate_only', False, True),
+    'stall_only': (19491, 'stall_only', False, True),
+    'calibrated': (19492, 'weak', True, True),
+    'calibrated_rate': (19493, 'rate_only', True, True),
+}
+
+
+def link_options(mode):
+    if mode not in LINK_MODES:
+        raise ValueError('Unknown loopback test mode')
+    port, profile, calibrated, shape = LINK_MODES[mode]
+    return dict(local_port=port, profile=profile, calibrated=calibrated, shape=shape)
+
+
+class WireStats:
+    """One TCP flow. Keep submitted bytes separate from drain and delivery."""
+    def __init__(self, port, profile, calibrated, shape):
+        self.info = dict(port=port, profile=profile, shaped=shape,
+                         timer='credit16-v1' if calibrated else 'legacy')
+        self.start = time.perf_counter()
+        self.read = self.written = self.drained = self.blocks = 0
+        self.sleep = self.drain = self.max_drain = self.max_wait = 0.
+        self.closed = False
+        self.points = []
+        self.next_at = .5
+        self.last = 0.
+
+    def record(self, now, started, submitted, count, pauses):
+        self.last = now - self.start
+        self.drained += count
+        self.blocks += 1
+        self.sleep += submitted - started
+        self.max_wait = max(self.max_wait, submitted - started)
+        self.drain += now - submitted
+        self.max_drain = max(self.max_drain, now - submitted)
+        if self.last >= self.next_at and len(self.points) < 600:
+            self.points.append([round(self.last*1000), self.read, self.written,
+                                self.drained, pauses, round(self.sleep*1000), round(self.drain*1000)])
+            self.next_at = self.last + .5
+
+    def snapshot(self, pauses):
+        return dict(self.info, read=self.read, written=self.written, drained=self.drained,
+                    elapsed_ms=round(self.last*1000), pauses=pauses, blocks=self.blocks,
+                    hold_ms=round(self.sleep*1000, 2), drain_ms=round(self.drain*1000, 2),
+                    longest_hold_ms=round(self.max_wait*1000, 2),
+                    longest_drain_ms=round(self.max_drain*1000, 2),
+                    closed=self.closed, points=self.points.copy())
 
 
 class Downlink:
@@ -54,20 +106,27 @@ async def wait_until(due, scheduled_at):
 
 
 async def serve_link(host, port, local_port, ready, stats, *, shape=True, observer=None, profile="weak",
-                     calibrated=False):
+                     calibrated=False, measure=False):
     if profile not in PROFILES:
         raise ValueError("Unknown link profile")
 
+    sessions = set()
+
     async def relay(client, output):
+        relay_task = asyncio.current_task()
+        sessions.add(relay_task)
         remote = None
         tasks = []
         record = None
+        wire = None
         try:
             source, remote = await asyncio.wait_for(asyncio.open_connection(host, port), 5)
             clock = time.perf_counter if calibrated else time.monotonic
             link = Downlink.for_profile(clock(), profile)
-            stats.append(link)
+            if measure:
+                link.wire = wire = WireStats(local_port, profile, calibrated, shape)
             record = observer(link) if observer else None
+            stats.append(link)
 
             async def pump(reader, writer, limit=False):
                 timer_credit = 0.
@@ -75,8 +134,12 @@ async def serve_link(host, port, local_port, ready, stats, *, shape=True, observ
                     block = await reader.read(16384)
                     if not block:
                         return
+                    if limit and wire:
+                        wire.read += len(block)
                     if limit and record:
                         record.feed(block)
+                    if limit and wire:
+                        started = time.perf_counter()
                     if limit and shape:
                         now = clock()
                         due = link.schedule(now, len(block), timer_credit=timer_credit)
@@ -85,7 +148,12 @@ async def serve_link(host, port, local_port, ready, stats, *, shape=True, observ
                         elif due > clock():
                             await asyncio.sleep(max(0, due-clock()))
                     writer.write(block)
+                    if limit and wire:
+                        submitted = time.perf_counter()
+                        wire.written += len(block)
                     await writer.drain()
+                    if limit and wire:
+                        wire.record(time.perf_counter(), started, submitted, len(block), link.pauses)
 
             tasks = [asyncio.create_task(pump(client, remote)),
                      asyncio.create_task(pump(source, output, True))]
@@ -99,9 +167,21 @@ async def serve_link(host, port, local_port, ready, stats, *, shape=True, observ
             if remote:
                 remote.close()
             await asyncio.gather(*tasks, return_exceptions=True)
+            sessions.discard(relay_task)
+            if wire:
+                wire.closed = True
             if record:
                 record.report()
 
     async with await asyncio.start_server(relay, '127.0.0.1', local_port) as server:
         ready.set()
-        await server.serve_forever()
+        try:
+            # start_server already accepts connections. On Python 3.12+
+            # serve_forever waits for clients before propagating cancellation.
+            # Close our sessions first, before __aexit__ waits for them.
+            await asyncio.Future()
+        finally:
+            server.close()
+            for connection in list(sessions):
+                connection.cancel()
+            await asyncio.gather(*sessions, return_exceptions=True)

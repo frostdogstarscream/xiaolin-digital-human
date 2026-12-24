@@ -16,7 +16,8 @@ test('reject any mixed model, non-test role, different release or active session
 
 test('only the approved plain TURN endpoint is redirected to the chosen loopback port',async()=>{
   const origin='turn:192.0.2.94:6478?transport=tcp';
-  for(const [mode,port] of [['weak',19485],['tcp_probe',19486],['weak_probe',19487],['rate_only',19490],['stall_only',19491],['calibrated',19492]]){
+  for(const [mode,port] of [['weak',19485],['tcp_probe',19486],['weak_probe',19487],['rate_only',19490],['stall_only',19491],['calibrated',19492],['calibrated_rate',19493]]){
+    assert.equal(require('./rtc_trial_browser.cjs').scenarioFor(mode),'relay_tcp');
     const scripts=[];
     const page={goto:url=>url,addInitScript:(fn,arg)=>scripts.push([fn,arg])};
     await instrument(page,mode);
@@ -31,6 +32,22 @@ test('only the approved plain TURN endpoint is redirected to the chosen loopback
     assert.equal(config.iceServers[0].urls.join(','),'turn:127.0.0.1:'+port+'?transport=tcp');
     assert.equal(page.goto('/'),'/?rtc_route=tcp');
   }
+});
+
+test('failed pages can retain route evidence without retaining addresses',async()=>{
+  const {selectedRoute}=require('./rtc_trial_browser.cjs');
+  const report=new Map([
+    ['a',{type:'transport',selectedCandidatePairId:'b'}],
+    ['b',{localCandidateId:'c',remoteCandidateId:'d'}],
+    ['c',{candidateType:'relay',protocol:'udp',relayProtocol:'tcp',port:12000,address:'host'}],
+    ['d',{port:10347,address:'server'}]
+  ]);
+  const window={qwenDemo:{pc:{getStats:async()=>report}}};
+  const page={evaluate:fn=>require('node:vm').runInNewContext('('+fn.toString()+')()',{window})};
+  assert.deepEqual(JSON.parse(JSON.stringify(await selectedRoute(page))),
+    {route:'relay',protocol:'udp',relay:'tcp',peerPort:10347,localRelayPort:12000});
+  window.qwenDemo.pc.getStats=async()=>{window.qwenDemo.pc=null;return report;};
+  assert.equal(await selectedRoute(page),null);
 });
 
 test('capture diagnostics even on a failed measurement and close the page',async()=>{

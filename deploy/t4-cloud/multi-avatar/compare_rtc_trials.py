@@ -7,6 +7,30 @@ import math
 from pathlib import Path
 from statistics import median
 
+MODES = ('ordinary','relay','relay_tcp','weak','calibrated')
+
+
+def verify_strict(row):
+    """Reject unverifiable comparisons without dropping them from observed()."""
+    if any(not row.get(k) for k in ('test','browser','build','site','material','lip',
+                                    'precision','codec','route_before','port','config')):
+        raise ValueError('Incomplete identity '+row['run'])
+    if (row.get('parallel')!='0' or row.get('wake_status')!='on_time'
+            or row.get('entry')!='6445' or row.get('route_before')!=row.get('route_after')
+            or int(row.get('rx_bytes') or 0)<=0 or row.get('tx_trace')!='0'
+            or row.get('target_fps')!='50' or row.get('peer_stable')!='1'):
+        raise ValueError('Review site, route or wake '+row['run'])
+    if row['mode']=='calibrated':
+        read = int(row.get('link_bytes') or 0)
+        written = int(row.get('link_written') or 0)
+        drained = int(row.get('link_drained') or 0)
+        if (row.get('timer')!='credit16-v1' or row.get('proxy_port')!='19492'
+                or row.get('link_closed')!='1' or not 0<drained<=written<=read
+                or read-drained>16384 or int(row.get('pauses') or 0)<1):
+            raise ValueError('Missing calibrated flow '+row['run'])
+    elif row['mode']!='weak' and (row.get('timer') or row.get('proxy_port')):
+        raise ValueError('Unexpected loopback evidence '+row['run'])
+
 
 def distribution(values, *, signed=False):
     values = sorted(map(float, values))
@@ -17,13 +41,23 @@ def distribution(values, *, signed=False):
 
 
 def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='ordinary',
-              previous_control=False):
-    if mode not in ('ordinary','relay','relay_tcp','weak') or model not in ('flash','plus'):
+              previous_control=False, strict=False):
+    if mode not in MODES or model not in ('flash','plus'):
         raise ValueError('Unsupported comparison')
     count = 6 if mode=='ordinary' else 3
-    path = {'ordinary':('prflx',''), 'relay':('relay','udp'), 'relay_tcp':('relay','tcp'), 'weak':('relay','tcp')}[mode]
+    path = {'ordinary':('prflx',''), 'relay':('relay','udp'), 'relay_tcp':('relay','tcp'),
+            'weak':('relay','tcp'), 'calibrated':('relay','tcp')}[mode]
     if reference == candidate or not blocks:
         raise ValueError("Distinct arms and at least one block required")
+    strict = strict or mode=='calibrated'
+    if strict:
+        if previous_control or len(set(blocks))!=len(blocks):
+            raise ValueError('Independent blocks required')
+        selected = [r for r in runs if r['block'] in blocks]
+        if any(r['mode']!=mode or r['arm'] not in (reference,candidate) for r in selected):
+            raise ValueError('Unexpected trial in strict block')
+        if len({r['run'] for r in runs})!=len(runs):
+            raise ValueError('Duplicate trial identifier')
     if previous_control:
         # A B1 B1 A B2 B2 A shares a single middle A. Only admit the
         # immediately preceding window of this mode, including failed runs.
@@ -49,10 +83,14 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
         if key in seen or row['status'] != 'ok' or row['route_ok'] != '1':
             raise ValueError('Review window '+key)
         seen.add(key)
-        if mode=='weak' and (row.get('profile')!='tcp6-stall300-period6'
+        if strict:
+            verify_strict(row)
+        if mode=='weak' and row.get('timer') not in ('legacy','',None):
+            raise ValueError('Unexpected timer '+key)
+        if mode in ('weak','calibrated') and (row.get('profile')!='tcp6-stall300-period6'
                              or int(row.get('pauses') or 0)<1 or int(row.get('link_bytes') or 0)<1):
             raise ValueError('Unverified impairment '+key)
-        if mode!='weak' and (int(row.get('pauses') or 0) or int(row.get('link_bytes') or 0)):
+        if mode not in ('weak','calibrated') and (int(row.get('pauses') or 0) or int(row.get('link_bytes') or 0)):
             raise ValueError('Unexpected link shaping '+key)
         if ((row['width'],row['height'],row['stable']) != ('1080','1920','True')
                 or row['released'] != 'True' or int(row['restarts']) or not int(row['windows'])
@@ -74,10 +112,15 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
         raise ValueError("Site changed within a comparison block")
     if len(context) != 1 or set(order) != set(blocks):
         raise ValueError("Different environments or missing blocks")
+    if strict and (len({r['route_before'] for r in selected})!=1 or len({r['site'] for r in selected})!=1
+                   or len({r['build'] for r in selected})!=2):
+        raise ValueError('Changed network, changed site or identical packages')
     if any(seq != [reference,candidate,candidate,reference] for seq in order.values()):
         raise ValueError("Incomplete or unordered comparison")
     results = {}
     for arm, windows in groups.items():
+        if strict and len({r['config'] for r in windows})!=1:
+            raise ValueError('Changed switches '+arm)
         if len({(r['build'],r['pacing'],r['history'],r['playout']) for r in windows}) != 1:
             raise ValueError("Mixed configurations "+arm)
         samples = [t for row in windows for t in by_run[row['run']]]
@@ -91,11 +134,16 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
                       'burst_peak','max_gap_ms'):
             summary[field] = distribution(r[field] for r in windows)
         for field in ('freezes','freeze_ms','video_lost','audio_lost','dropped','nack_requests','missed',
-                      'age_512_1023','speech','parallel','seconds','concealed','probe_gaps'):
+                      'speech','parallel','seconds','concealed','probe_gaps'):
             summary[field] = sum(int(r[field]) for r in windows)
+        # The original D sender didn't publish the wider history bucket.
+        ages = [r.get('age_512_1023') for r in windows]
+        summary['age_512_1023'] = sum(map(int,ages)) if all(x not in ('',None) for x in ages) else None
         if not summary['seconds']:
             raise ValueError('Missing measurement duration')
         summary['concealed_per_second'] = round(summary['concealed']/summary['seconds'],2)
+        summary['freeze_ms_per_minute'] = round(60*summary['freeze_ms']/summary['seconds'],2)
+        summary['freezes_per_minute'] = round(60*summary['freezes']/summary['seconds'],2)
         # A completed question can coincide with a stalled picture or missing
         # audio packets. Keep the individual windows visible alongside medians.
         summary['media_incidents'] = [
@@ -144,7 +192,8 @@ if __name__=='__main__':
     parser.add_argument('candidate')
     parser.add_argument('blocks',nargs='+')
     parser.add_argument('--model',choices=['plus','flash'],default='plus')
-    parser.add_argument('--mode',choices=['ordinary','relay','relay_tcp','weak'],default='ordinary')
+    parser.add_argument('--mode',choices=MODES,default='ordinary')
+    parser.add_argument('--strict',action='store_true',help='Independent full blocks with inspected path and wake evidence.')
     parser.add_argument('--previous-control',action='store_true',
                         help='Use the adjacent closing control of the preceding block as the opening control.')
     parser.add_argument('--observed',action='store_true',
@@ -153,6 +202,8 @@ if __name__=='__main__':
     if args.observed and args.previous_control:
         parser.error('Overlapping controls are only supported in a matched comparison')
     report = observed if args.observed else summarize
-    extra={} if args.observed else dict(previous_control=args.previous_control)
+    if args.strict and args.observed:
+        parser.error('Descriptive reports must retain incomplete attempts')
+    extra={} if args.observed else dict(previous_control=args.previous_control,strict=args.strict)
     print(json.dumps(report(read(args.folder,'runs'),read(args.folder,'turns'),
                             args.reference,args.candidate,args.blocks,model=args.model,mode=args.mode,**extra),indent=2))

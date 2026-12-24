@@ -1,0 +1,251 @@
+"""Sanitize isolated Flash trial results for the offline report and comparison.
+
+Call with a list of independently assigned slots (CSV), never infer a block from
+file order after a failed attempt. The caller keeps the original attempt log.
+"""
+import csv
+import gzip
+import json
+import math
+import re
+import statistics
+import subprocess
+from pathlib import Path
+
+from rtc_trial_link import LINK_MODES
+from rtc_trial_trace import frame_rows, incidents, media_delta
+
+
+def wake_verdict(sample, tail):
+    # Use one definition for on-time, late and incomplete observations.
+    script = ("const {wakeVerdict}=require('./rtc_trial_browser.cjs');"
+              "process.stdout.write(wakeVerdict(...JSON.parse(require('fs').readFileSync(0,'utf8'))))")
+    return subprocess.check_output(['node', '-e', script], cwd=Path(__file__).parent,
+        input=json.dumps([sample, tail], allow_nan=False).encode(), timeout=10).decode()
+
+
+def sequence(values, *names):
+    return {k: values[k] for k in names if type(values.get(k)) in (int, float, bool)}
+
+
+def matches_plan(attempt, slot):
+    if attempt['mode'] != slot['mode'] or attempt.get('build') != slot['build']:
+        return False
+    if slot['build'] == 'FROZEN_B' or slot['yield_repeats'] == 'manifest':
+        return False
+    trace = attempt['variant'] in ('b4trace', 'b4both')
+    guard = attempt['variant'] in ('b4yield', 'b4both')
+    observed = attempt.get('result',{}).get('transport',{}) or {}
+    if observed and (trace != bool(observed.get('trace_sends')) or
+                     guard != bool(observed.get('yield_repeats'))):
+        return False
+    if attempt['variant']=='A':
+        return slot['tx_trace'] == slot['yield_repeats'] == 'na'
+    return (slot['tx_trace'],slot['yield_repeats']) == (str(int(trace)),str(int(guard)))
+
+
+def path_evidence(attempt, final, sampled, interface):
+    route = attempt.get('route') or [None, None]
+    chosen = final if final else sampled
+    fields = ('route','protocol','relay','peerPort')
+    stable = bool(final and final.get('sameRoute') and final.get('samePeer') and
+                  all(sampled.get(k)==chosen.get(k) for k in fields))
+    mode = attempt['mode']
+    ice, relay = (('relay','tcp') if mode in LINK_MODES or mode=='relay_tcp' else
+                  ('relay','udp') if mode=='relay' else ('prflx',None))
+    nic = attempt.get('nic',{}).get(interface)
+    ok = (stable and chosen.get('route')==ice and chosen.get('protocol')=='udp'
+          and chosen.get('relay')==relay and chosen.get('peerPort') in range(10347,10350)
+          and route[0]==route[1] and route[0] and nic and nic>0)
+    return dict(route_before=route[0],route_after=route[1],rx_bytes=nic,peer_stable=int(stable),
+                ice=chosen.get('route'),protocol=chosen.get('protocol'),relay=chosen.get('relay'),
+                port=chosen.get('peerPort'),route_ok=int(bool(ok)))
+
+
+def link_evidence(attempt):
+    wires = attempt.get('wires',[])
+    if not wires:
+        return {}
+    mode = attempt['mode']
+    if len(wires)!=1 or mode not in LINK_MODES:
+        return dict(timer='ambiguous',link_bytes=sum(w['read'] for w in wires))
+    w = wires[0]
+    port,profile,calibrated,shape = LINK_MODES[mode]
+    valid = (w['port']==port and w['profile']==profile and w['shaped']==shape
+             and w['timer']==('credit16-v1' if calibrated else 'legacy'))
+    return dict(profile='tcp6-stall300-period6' if valid and profile=='weak' and shape else mode,
+                timer=w['timer'] if valid else 'mismatch',proxy_port=w['port'],link_bytes=w['read'],
+                link_written=w['written'],link_drained=w['drained'],link_closed=int(w['closed']),
+                link_elapsed_ms=w['elapsed_ms'],link_blocks=w['blocks'],pauses=w['pauses'],
+                hold_ms=w['hold_ms'],drain_ms=w['drain_ms'],longest_hold_ms=w['longest_hold_ms'],
+                longest_drain_ms=w['longest_drain_ms'])
+
+
+def p95(values):
+    if values:
+        return sorted(values)[math.ceil(.95*len(values))-1]
+
+
+def fields_for(attempt,slot,partial,media,interface):
+    result=attempt.get('result',{})
+    probe=result.get('probe',{})
+    sample=(probe.get('wakeTrace',partial.get('wakes')) or [{}])[0]
+    late=partial.get('late') or []
+    wake=wake_verdict(sample,late)
+    status='ok' if result and wake=='on_time' else ('review' if wake=='on_time' else wake)
+    stats=attempt.get('stats',{})
+    if attempt.get('parallel') or (stats and not stats.get('live_idle')):
+        status='parallel'
+    if not result and attempt.get('error')=='interrupted by guard':
+        status='guard_stop'
+    if result and (result.get('shortInputs') or result.get('timingGaps')):
+        status='speech_review'
+    if stats.get('model')!=slot['model'] or not matches_plan(attempt,slot):
+        if status=='ok':
+            status='plan_mismatch'
+    def total(name):
+        values = [m[name] for m in media if name in m]
+        return sum(values) if values else None
+    def peak(name):
+        return max((m[name] for m in media if name in m),default=None)
+
+    transport=result.get('transport') or {}
+    render=result.get('render',{})
+    renders=render.get('stats') or {}
+    release=result.get('afterClose')
+    idle=stats.get('trial_idle')
+    released=bool(idle and (release.get('active')==0 if release is not None else attempt['variant']=='A'))
+    shapes=result.get('shapes',[])
+    edges=result.get('samples',{}).get('edges',[])
+    av=result.get('samples',{}).get('avMs',[])
+    path=path_evidence(attempt,result,result.get('routeSample') or partial.get('routeSample') or {},interface)
+    wire=link_evidence(attempt)
+    seconds=result.get('seconds')
+    if result and (not path['route_ok'] or not released or (attempt['mode'] in LINK_MODES and
+            wire.get('timer') in (None,'ambiguous','mismatch'))):
+        if status=='ok':
+            status='environment_review'
+    return dict(slot=slot['slot'],block=slot['block'],arm=slot['arm'],mode=attempt['mode'],
+        utc=attempt['utc'],status=status,build=attempt.get('build'),site=stats.get('live_id'),
+        model=stats.get('model'),entry=attempt['entry'],test=attempt['bench'][:16],
+        config=attempt['variant'],parallel=int(bool(attempt.get('parallel') or status=='parallel')),
+        browser=result.get('browser'),material=render.get('material'),lip=render.get('backend'),
+        stable=renders.get('lip_stability'),target_fps=renders.get('video_fps'),
+        precision=render.get('precision'),codec=render.get('codec'),**path,**wire,
+        width=result.get('width'),height=result.get('height'),seconds=seconds,
+        decode_fps=result.get('fps'),submit_fps=result.get('submittedFps'),callback_fps=result.get('presentedFps'),
+        max_gap_ms=probe.get('maxGap'),freezes=result.get('freezes'),freeze_ms=result.get('freezeMs'),
+        video_lost=result.get('lost'),audio_lost=result.get('audioLost'),dropped=result.get('framesDropped'),
+        concealed=result.get('concealed'),nack=result.get('nack'),pli=result.get('pli'),
+        detail=round(statistics.median(edges),2) if edges else None,
+        av_ms=round(statistics.median(map(abs,av)),2) if av else None,av_p95=p95(list(map(abs,av))),
+        mbps=round(result['videoBytes']*8e-6/seconds,3) if seconds and 'videoBytes' in result else None,
+        video_bytes=result.get('videoBytes'),audio_bytes=result.get('audioBytes'),
+        aligned=renders.get('alignment_checks'),speech=renders.get('speech_frames'),
+        errors=renders.get('alignment_errors'),gaps=renders.get('speech_gaps'),
+        history=result.get('history'),pacing=transport.get('pacing'),playout=transport.get('playout_ms'),
+        tx_trace=int(bool(transport.get('trace_sends'))) if result else None,
+        burst_peak=peak('max_burst_bytes'),nack_requests=total('nack_requests'),
+        missed=total('history_misses'),age_512_1023=total('nack_age_512_1023'),
+        coalesced=total('nack_coalesced'),rtt_skips=total('nack_rtt_skips'),rtt_peak=peak('rtt_ms'),
+        audio_buf_peak=peak('audio_buffer_ms'),video_buf_peak=peak('video_buffer_ms'),
+        windows=len(media),tx_video=total('tx_video_completed'),tx_audio=total('tx_audio_completed'),
+        tx_rtx=total('tx_rtx_completed'),window_freeze_ms=total('freeze_ms'),
+        window_vloss=total('video_lost'),window_aloss=total('audio_lost'),
+        released=released,restarts=stats.get('restart'),observed=result.get('remoteAudio'),
+        metered=result.get('meteredVoice'),shape_checks=len(shapes) if result else None,
+        head_tail=sum(bool(s.get('head') and s.get('tail')) for s in shapes) if result else None,
+        probe_gaps=len(result['timingGaps']) if 'timingGaps' in result else None,
+        questions=len(result.get('turns',[])),wake_status=wake,play_ms=sample.get('playMs'),
+        done_ms=sample.get('doneMs'),checked_ms=sample.get('checkedMs'),count_at_check=sample.get('countAtCheck'),
+        first_ms=sample.get('firstMs'),second_ms=sample.get('secondMs'),tail_samples=len(late))
+
+
+def collect(source, slots, interface):
+    """source is an isolated output directory. Never export raw probes or errors."""
+    attempts=[json.loads(line) for line in (source/'ab.jsonl').read_text(encoding='utf8').splitlines()]
+    if not slots or len(attempts)!=len(slots) or len({s['slot'] for s in slots})!=len(slots):
+        raise ValueError('Each attempt must have its own slot, including failures')
+    tables={name:[] for name in ('runs','turns','windows','media','frames','streams','av','late','proxy','tcp')}
+    seen=set()
+    last={}
+    for attempt,slot in zip(attempts,slots):
+        key=attempt['key']
+        if not re.fullmatch(r'[0-9a-f]{12}',key) or not re.fullmatch(r'[a-z0-9_]+',attempt['mode']):
+            raise ValueError('Invalid trial identity')
+        run=key+'-'+attempt['mode']
+        if run in seen:
+            raise ValueError('Reused trial')
+        seen.add(run)
+        path=source/(run+'.partial')
+        partial=json.loads(path.read_text(encoding='utf8')) if path.is_file() else {}
+        result=attempt.get('result',{})
+        history=attempt.get('stats',{}).get('media',[])
+        media=media_delta(history,last.get(key,[]))
+        last[key]=history
+        frames=list(frame_rows(result.get('frameTrace',partial.get('frames',[]))))
+        row=fields_for(attempt,slot,partial,media,interface)
+        if len(result.get('parts',[]))!=row['questions'] and row['status']=='ok':
+            row['status']='timing_review'
+        tables['runs'].append(dict(run=run,frames=len(frames),**row))
+        for n,w in enumerate(media,1):
+            clean={k:v for k,v in w.items() if type(v) in (int,float)
+                   and k not in ('window','turn_id','release_id','ssrc','user_id','session_id')}
+            tables['media'].append(dict(run=run,window=n,**clean))
+        for w in incidents(media):
+            tables['windows'].append(dict(run=run,window=w['window'],time_ms=w['time_ms'],reasons=w['reasons']))
+        tables['frames'].extend(dict(run=run,**w) for w in frames)
+        for n,v in enumerate(result.get('samples',{}).get('avMs',[]),1):
+            tables['av'].append(dict(run=run,sample=n,av_ms=v))
+        for w in partial.get('late',[]):
+            tables['late'].append(dict(run=run,**sequence(w,'sincePlay','sinceDone','audible','firstMs','secondMs',
+                'meterRunning','packets','lost','concealed','energy','bufferSeconds','emitted')))
+        for n,answer in enumerate(result.get('turns',[])):
+            timing=result.get('parts',[])
+            details=timing[n] if len(timing)==row['questions'] else {}
+            tables['turns'].append(dict(run=run,turn=n+1,
+                **sequence(answer,'firstMs','asrMs','modelMs','renderMs','browserMs'),
+                **sequence(details,'vad_ms','endpoint_asr_ms','endpoint_input_ms','endpoint_release_ms',
+                           'pcm_pack_ms','input_wait_ms','lookahead_ms','infer_batch_ms','compose_push_ms',
+                           'rtc_queue_ms','trim_ms','initial_frames','first_chunk_ms','track_callback_ms',
+                           'created_to_pcm_ms','stop_to_created_ms','stop_to_pcm_ms')))
+        for i,streams in enumerate(attempt.get('streams',[]),1):
+            for j,s in enumerate(streams,1):
+                tables['streams'].append(dict(run=run,flow=i,stream=j,**sequence(s,'packets','size','missing','late')))
+        for i,wire in enumerate(attempt.get('wires',[]),1):
+            for point in wire['points']:
+                tables['proxy'].append(dict(run=run,flow=i,**dict(zip(
+                    ('elapsed_ms','read','written','drained','pauses','hold_ms','drain_ms'), point,strict=True))))
+        # The old sampler cannot identify the test socket. Only import
+        # explicitly attributed samples collected by a scoped probe.
+        for t in attempt.get('attributed_tcp',[]):
+            tables['tcp'].append(dict(run=run,**sequence(t,'ms','queue','notsent','bytes_retrans',
+                'rwnd_limited','rtt','bytes_sent','bytes_acked')))
+    return tables
+
+
+def write_tables(tables, dest):
+    dest.mkdir(parents=True,exist_ok=False)
+    for name,items in tables.items():
+        if name in ('frames','media'):
+            body=''.join(json.dumps(w,allow_nan=False,separators=(',',':'))+'\n' for w in items)
+            (dest/(name+'.jsonl.gz')).write_bytes(gzip.compress(body.encode(),mtime=0))
+        else:
+            with (dest/('avatar-engine-rtc-'+name+'.csv')).open('w',encoding='utf8',newline='') as f:
+                keys=list(dict.fromkeys(k for row in items for k in row)) or ['run']
+                writer=csv.DictWriter(f,fieldnames=keys,lineterminator='\n')
+                writer.writeheader()
+                writer.writerows(items)
+
+
+if __name__=='__main__':
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source',type=Path)
+    parser.add_argument('slots',type=Path,help='Resolved run manifest, one row per attempt')
+    parser.add_argument('dest',type=Path)
+    parser.add_argument('--interface',required=True,help='Adapter verified with Find-NetRoute before the trials')
+    args=parser.parse_args()
+    with args.slots.open(encoding='utf-8-sig',newline='') as src:
+        summary=collect(args.source,list(csv.DictReader(src)),args.interface)
+    write_tables(summary,args.dest)

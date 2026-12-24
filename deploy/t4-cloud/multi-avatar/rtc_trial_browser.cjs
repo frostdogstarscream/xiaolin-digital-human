@@ -1,8 +1,17 @@
 'use strict';
+const portByMode=new Map(Object.entries({
+  weak:19485,tcp_probe:19486,weak_probe:19487,rate_only:19490,stall_only:19491,
+  calibrated:19492,calibrated_rate:19493
+}));
+function scenarioFor(mode){
+  if(portByMode.has(mode))return 'relay_tcp';
+  if(mode==='direct')return 'basic';
+  return mode;
+}
 // Only install on the disposable test page. Redirect TCP solely when the
 // approved TURN origin matches, leaving TLS and other destinations alone.
 async function instrument(p,mode){
-   if(['weak','tcp_probe','weak_probe','rate_only','stall_only','calibrated'].includes(mode))await p.addInitScript(port=>{
+   if(portByMode.has(mode))await p.addInitScript(port=>{
     const Peer=window.RTCPeerConnection;
     window.RTCPeerConnection=class extends Peer{
      constructor(config){
@@ -14,7 +23,7 @@ async function instrument(p,mode){
       super({...config,iceServers,iceTransportPolicy:'relay'});
      }
     };
-   },{weak:19485,tcp_probe:19486,weak_probe:19487,rate_only:19490,stall_only:19491,calibrated:19492}[mode]);
+   },portByMode.get(mode));
    await p.addInitScript(()=>{
     window.trialFrames=[];
     document.addEventListener('DOMContentLoaded',()=>{
@@ -25,7 +34,7 @@ async function instrument(p,mode){
      };v.requestVideoFrameCallback(tick);
     });
    });
-   if(['relay_tcp','weak','tcp_probe','weak_probe','rate_only','stall_only','calibrated'].includes(mode)){
+   if(scenarioFor(mode)==='relay_tcp'){
     const goto=p.goto.bind(p);
     p.goto=(url,...args)=>goto(url+'?rtc_route=tcp',...args);
    }
@@ -119,7 +128,7 @@ async function lateWake(page) {
 // The caller owns the idle-session guard, TLS pin and disposable browser.
 // Pass the preparation result of peizong_voice_test.prepare and the session health.
 async function runTrial({browser,run,mode,health,release,collect,observeLate=false}) {
-  if(!['ordinary','reconnect','relay','relay_tcp','weak','tcp_probe','weak_probe','rate_only','stall_only','calibrated','direct'].includes(mode))
+  if(!portByMode.has(mode)&&!['ordinary','reconnect','relay','relay_tcp','direct'].includes(mode))
     throw Error('Unknown B3 test');
   if(!/^[a-f0-9]{12}$/.test(release)||health.release_id!==release||
      health.model!=='qwen-audio-3.1-realtime-flash'||health.avatar_id!=='peizong'||
@@ -132,7 +141,7 @@ async function runTrial({browser,run,mode,health,release,collect,observeLate=fal
       await instrument(page,mode);
       page.close=async(...args)=>{
         try{
-          const follow=['tcp_probe','weak_probe','rate_only','stall_only','calibrated'].includes(mode)||(mode==='weak'&&observeLate);
+          const follow=portByMode.has(mode)&&(mode!=='weak'||observeLate);
           const late=follow?await lateWake(page):[];
           const data=await page.evaluate(()=>({frames:window.trialFrames,events:window.trialEvents}));
           const wakes=await page.evaluate(()=>window.probe?.wakeTrace||[]);
@@ -142,9 +151,24 @@ async function runTrial({browser,run,mode,health,release,collect,observeLate=fal
       return page;
     }catch(error){await close();throw error;}
   }};
-  const scenario=mode==='direct'?'basic':
-    ['weak','tcp_probe','weak_probe','rate_only','stall_only','calibrated'].includes(mode)?'relay_tcp':mode;
-  return run(wrapper,'https://127.0.0.1:6445',scenario);
+  return run(wrapper,'https://127.0.0.1:6445',scenarioFor(mode));
+}
+
+// Also called on a failed wake, before closing its peer. This is a sample,
+// not proof of route stability throughout the session.
+async function selectedRoute(page){
+  return page.evaluate(async()=>{
+    const pc=window.qwenDemo?.pc;
+    if(!pc)return null;
+    const report=await pc.getStats();
+    if(pc!==window.qwenDemo?.pc)return null;
+    const t=[...report.values()].find(s=>s.type==='transport'&&s.selectedCandidatePairId);
+    const pair=report.get(t?.selectedCandidatePairId);
+    const local=report.get(pair?.localCandidateId),remote=report.get(pair?.remoteCandidateId);
+    if(!local||!remote)return null;
+    return {route:local.candidateType,protocol:local.protocol,relay:local.relayProtocol,
+      peerPort:remote.port,localRelayPort:local.candidateType==='relay'?local.port:undefined};
+  });
 }
 
 // Only label the audio criterion. Transport or content checks can fail separately.
@@ -158,4 +182,4 @@ function wakeVerdict(sample,tail=[]){
   return tail.at(-1).audible===1?'one_sample':'no_sound_observed';
 }
 
-module.exports={instrument,lateWake,runTrial,wakeVerdict};
+module.exports={instrument,lateWake,runTrial,wakeVerdict,scenarioFor,selectedRoute};

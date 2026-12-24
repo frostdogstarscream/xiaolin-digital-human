@@ -4,6 +4,54 @@ from compare_rtc_trials import observed, summarize
 
 
 class MatchedTrials(unittest.TestCase):
+    def calibrated(self):
+        turns=[t for t in self.turns if int(t['turn'])<=3]
+        for r in self.runs:
+            r.update(mode='calibrated',model='qwen-audio-3.1-realtime-flash',ice='relay',relay='tcp',
+                     observed='3',metered='3',shape_checks='3',head_tail='3',timer='credit16-v1',
+                     route_before='12',route_after='12',peer_stable='1',rx_bytes='550000',
+                     config=r['arm']+'-policy',wake_status='on_time',tx_trace='0',target_fps='50',
+                     profile='tcp6-stall300-period6',link_bytes='330000',pauses='4',link_closed='1',
+                     link_written='329000',link_drained='329000',proxy_port='19492')
+        return turns
+
+    def test_calibrated_evidence_and_freeze_duration_normalization(self):
+        turns=self.calibrated()
+        self.runs[0].pop('age_512_1023')
+        self.runs[1].update(freezes='2',freeze_ms='500')
+        def compare():
+            return summarize(self.runs,turns,'A','B',['1'],mode='calibrated',model='flash')
+        self.assertEqual(compare()['results']['B']['freezes_per_minute'],1)
+        self.assertIsNone(compare()['results']['A']['age_512_1023'])
+        self.assertEqual(compare()['results']['B']['freeze_ms_per_minute'],250)
+        original=self.runs[0].copy()
+        for key,val in [('timer','legacy'),('timer',''),('mode','weak'),('link_written','0'),
+                        ('link_closed','0'),('link_drained','2'),('proxy_port','19485'),
+                        ('pauses','0'),('entry','6444'),('route_after','2'),('peer_stable','0'),
+                        ('target_fps','25'),('site',''),('parallel','1'),('config','other'),
+                        ('wake_status','late'),('rx_bytes','0'),('tx_trace','1'),('port','')]:
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                self.runs[0]=dict(original,**{key:val})
+                compare()
+        self.runs[0]=original
+        self.runs.append(dict(original,block='ignored'))
+        with self.assertRaises(ValueError):
+            compare()
+
+    def test_strict_never_hides_failed_siblings_or_reuses_controls(self):
+        turns=self.calibrated()
+        self.runs.append(dict(self.runs[0],run='late',status='late'))
+        def compare(**options):
+            summarize(self.runs,turns,'A','B',['1'],mode='calibrated',model='flash',**options)
+        with self.assertRaises(ValueError):
+            compare()
+        report=observed(self.runs,turns,'A','B',['1'],mode='calibrated',model='flash')
+        self.assertEqual(report['A']['attempts'],3)
+        self.assertEqual(report['A']['failed'],['late'])
+        self.runs.pop()
+        with self.assertRaises(ValueError):
+            compare(previous_control=True)
+
     def setUp(self):
         self.runs=[]
         self.turns=[]

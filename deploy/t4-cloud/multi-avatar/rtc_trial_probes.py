@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from rtc_trial_link import serve_link
+from rtc_trial_link import serve_link, link_options, LINK_MODES
 from rtc_trial_sequences import TurnFrames
 
 
@@ -62,16 +62,15 @@ async def main():
     tasks = []
     flow = itertools.count(1)
     try:
-        links = [('weak', 19485)] if sys.argv[1:] == ['--weak'] else [
-            ('tcp_probe', 19486), ('weak_probe', 19487),
-            ('rate_only', 19490), ('stall_only', 19491), ('calibrated', 19492)]
-        for kind, port in links:
+        modes = ['weak'] if sys.argv[1:] == ['--weak'] else (
+            sys.argv[1:] or ['tcp_probe', 'weak_probe', 'rate_only', 'stall_only', 'calibrated'])
+        if len(set(modes)) != len(modes) or set(modes) - LINK_MODES.keys():
+            raise ValueError('Expected unique validation modes')
+        for kind in modes:
             ready = asyncio.Event()
             task = asyncio.create_task(serve_link(
-                '192.0.2.94', 6478, port, ready, [], shape=kind!='tcp_probe',
-                calibrated=kind=='calibrated',
-                profile=kind if kind in ('rate_only', 'stall_only') else 'weak',
-                observer=LinkStats if kind=='weak' else lambda link, name=kind: Probe(name, next(flow), link)))
+                '192.0.2.94', 6478, ready=ready, stats=[], **link_options(kind),
+                observer=LinkStats if sys.argv[1:]==['--weak'] else lambda link, name=kind: Probe(name, next(flow), link)))
             tasks.append(task)
             await asyncio.wait_for(ready.wait(), 3)
         emit(ready=True)

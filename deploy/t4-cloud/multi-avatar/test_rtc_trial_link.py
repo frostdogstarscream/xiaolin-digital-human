@@ -5,6 +5,39 @@ from rtc_trial_trace import frame_rows, incidents, media_delta, network_summary,
 
 
 class TrialLinkTests(unittest.TestCase):
+    def test_independent_close_and_active_flow_evidence(self):
+        from rtc_trial_dataset import link_evidence
+        flow=dict(port=19492,profile='weak',shaped=True,timer='credit16-v1',read=98000,
+                  written=97000,drained=90000,closed=True,elapsed_ms=8010,blocks=81,
+                  pauses=1,hold_ms=33,drain_ms=1,longest_hold_ms=10,longest_drain_ms=0.3)
+        record=dict(mode='calibrated',wires=[flow])
+        self.assertEqual(link_evidence(record)['timer'],'credit16-v1')
+        self.assertEqual(link_evidence(record)['link_drained'],90000)
+        self.assertEqual(link_evidence(dict(record,mode='weak'))['timer'],'mismatch')
+        self.assertEqual(link_evidence(dict(record,wires=[flow,flow]))['timer'],'ambiguous')
+        self.assertEqual(link_evidence(dict(record,wires=[])),{})
+
+    def test_route_snapshot_does_not_replace_the_complete_route(self):
+        from rtc_trial_dataset import path_evidence
+        trial=dict(mode='calibrated',route=[12,12],nic={'WLAN':1000000})
+        sample=dict(route='relay',relay='tcp',protocol='udp',peerPort=10347)
+        final=dict(sample,samePeer=True,sameRoute=True)
+        self.assertTrue(path_evidence(trial,final,sample,'WLAN')['route_ok'])
+        for item in [dict(sample,relay='udp'),dict(sample,peerPort=10348),{}]:
+            self.assertFalse(path_evidence(trial,final,item,'WLAN')['route_ok'])
+        self.assertFalse(path_evidence(trial,{},sample,'WLAN')['route_ok'])
+        self.assertFalse(path_evidence(trial,final,sample,'Other')['route_ok'])
+        self.assertFalse(path_evidence(dict(trial,route=[12,13]),final,sample,'WLAN')['route_ok'])
+
+    def test_unresolved_candidates_and_changed_switches_fail(self):
+        from rtc_trial_dataset import matches_plan
+        slot=dict(build='b',mode='calibrated',tx_trace='0',yield_repeats='1')
+        data=dict(variant='b4yield',mode='calibrated',build='b')
+        self.assertTrue(matches_plan(data,slot))
+        self.assertFalse(matches_plan(dict(data,variant='b3'),slot))
+        self.assertFalse(matches_plan(dict(data,result={'transport':{'trial':'b3'}}),slot))
+        self.assertFalse(matches_plan(dict(data,build='FROZEN_B'),dict(slot,build='FROZEN_B')))
+
     def test_fixed_deadlines_rate_and_no_catchup_burst(self):
         profile = Downlink(0)
         self.assertEqual(profile.schedule(0, 75000), .1)
@@ -117,6 +150,57 @@ class TrialLinkTests(unittest.TestCase):
 
 
 class TimerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_live_bytes_cancel_and_rebind_loopback(self):
+        import asyncio
+        import socket
+        from rtc_trial_link import serve_link, link_options
+        done = asyncio.Event()
+
+        async def origin(reader, writer):
+            try:
+                writer.write(b'x' * 40001)
+                await writer.drain()
+                await reader.read()
+            finally:
+                writer.close()
+                done.set()
+
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        ready, links = asyncio.Event(), []
+        opts = link_options('calibrated')
+        self.assertEqual(opts.pop('local_port'), 19492)
+        async with await asyncio.start_server(origin,'127.0.0.1',0) as upstream:
+            proxy = asyncio.create_task(serve_link('127.0.0.1',upstream.sockets[0].getsockname()[1],
+                port,ready,links,measure=True,**opts))
+            try:
+                await asyncio.wait_for(ready.wait(), 3)
+                reader, writer = await asyncio.open_connection('127.0.0.1',port)
+                self.assertEqual(await asyncio.wait_for(reader.readexactly(40001), 3), b'x'*40001)
+            finally:
+                proxy.cancel()
+                await asyncio.gather(proxy,return_exceptions=True)
+            await asyncio.wait_for(done.wait(), 3)
+            self.assertEqual(await asyncio.wait_for(reader.read(),3), b'')
+            writer.close()
+            await writer.wait_closed()
+        async with await asyncio.start_server(origin,'127.0.0.1',port):
+            row = links[0].wire.snapshot(0)
+            self.assertTrue(row['closed'])
+            self.assertEqual(row['timer'],'credit16-v1')
+            self.assertEqual([row[k] for k in ('read','written','drained')],[40001]*3)
+            self.assertGreater(row['blocks'],1)
+
+    def test_link_modes_are_separate_and_unrecognized_modes_fail(self):
+        from rtc_trial_link import link_options, LINK_MODES
+        self.assertEqual(len({x[0] for x in LINK_MODES.values()}), len(LINK_MODES))
+        self.assertEqual(link_options('weak'), dict(local_port=19485,profile='weak',calibrated=False,shape=True))
+        self.assertEqual(link_options('calibrated_rate')['profile'],'rate_only')
+        self.assertFalse(link_options('tcp_probe')['shape'])
+        with self.assertRaises(ValueError):
+            link_options('unknown')
+
     async def test_small_blocks_carry_only_unused_wait_credit(self):
         from rtc_trial_link import wait_until
         from unittest.mock import patch
