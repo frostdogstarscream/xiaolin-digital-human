@@ -85,6 +85,12 @@ class Visitor(Probe):
                 end=first+SAMPLES >= len(pcm), generation=phase)
             require(accepted, "refused current generation")
 
+    async def feed_reply(self, phase):
+        self.send(phase)
+
+    def coefficients(self, predictor):
+        return predictor.reference[sha256(self.clip).digest()]
+
     async def sample_track(self, kind):
         previous = None
         while not self.finished.is_set():
@@ -125,7 +131,7 @@ class Visitor(Probe):
                 require(not self.media.enqueue([.1], {"id": "shared-fixture-id"}, start=True,
                                                 end=True, generation=self.media.generation-1),
                         "accepted old block")
-            self.send(self.media.generation)
+            await self.feed_reply(self.media.generation)
             while len(self.events) <= previous or not self.events[-1]["end"]:
                 require(not self.media.error, "predictor failed")
                 for task in tasks:
@@ -144,7 +150,7 @@ class Visitor(Probe):
             require(all(e["generation"] == self.media.generation for e in current), "old generation")
             pos, audio = alignment(self.signal, np.frombuffer(self.clip, dtype="<i2"))
             _, cross = alignment(self.signal, np.frombuffer(other, dtype="<i2"))
-            original = predictor.reference[sha256(self.clip).digest()]
+            original = self.coefficients(predictor)
             expected = [original[k*30//SPEC.fps] for k in range(size)]
             frame, pose = alignment(self.mouth, expected)
             residual = np.array(self.mouth[frame:frame+size])-expected
@@ -167,14 +173,14 @@ class Visitor(Probe):
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def compare(predictor, pcm, rounds):
+async def compare(predictor, pcm, rounds, *, visitor=Visitor, factory=routes, offset=0):
     clips = [pcm, np.frombuffer(pcm, dtype="<i2")[::-1].tobytes()]
     require(clips[0] != clips[1], "need distinct synthetic fixtures")
-    host = routes(predictor)
+    host = factory(predictor)
     stats = []
     with patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"]):
-        for number in range(rounds):
-            guests = [Visitor(role, number, audio) for role, audio in zip(PALETTE, clips)]
+        for number in range(offset, offset + rounds):
+            guests = [visitor(role, number, audio) for role, audio in zip(PALETTE, clips)]
             try:
                 await asyncio.gather(*(v.open(host) for v in guests))
                 result = await asyncio.gather(*(v.interact(predictor, clips[1-i])

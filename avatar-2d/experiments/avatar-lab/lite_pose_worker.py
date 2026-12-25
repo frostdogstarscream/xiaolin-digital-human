@@ -15,6 +15,24 @@ EXPECTED = {
 MAX_SAMPLES = 16000 * 30
 
 
+def analysis_samples(count):
+    """Avoid losing the last requested pose at the model's last 1 s window.
+
+    The CPU backend floors both len(audio)/16000*30 and (frames/30-1)*30.
+    In particular 42 requested frames can yield only 11+30. Allow enough
+    right context for the backend, then transmit exactly the requested count.
+    """
+    if type(count) is not int or not 1 <= count <= MAX_SAMPLES * 30 // 16000:
+        raise ValueError("Invalid frame count")
+    frames = max(30, count)
+    for goal in range(frames, frames + 3):
+        need = (goal * 16000 + 29) // 30
+        actual = int(need / 16000 * 30)
+        if actual >= count and int((actual / 30 - 1) * 30) + 30 >= count:
+            return need
+    raise ValueError("Insufficient inference context")
+
+
 def load(vendor):
     for name, expected in EXPECTED.items():
         digest = sha256()
@@ -63,7 +81,7 @@ def main():
             # to ceil(samples * fps / 16000) and never change the playback clock.
             pcm = np.frombuffer(raw, dtype="<i2").astype(np.float64) / 32768
             count = (samples * 30 + 15999) // 16000
-            need = max(16000, (count * 16000 + 29) // 30)
+            need = analysis_samples(count)
             with torch.inference_mode():
                 poses, _, _ = model.inference(input_audio=np.pad(pcm, (0, need - samples)))
             if len(poses) < count:

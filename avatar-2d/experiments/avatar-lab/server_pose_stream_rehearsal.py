@@ -1,0 +1,127 @@
+"""Compare whole-utterance and rolling inference with paced synthetic inputs.
+
+Only loopback H.264/Opus and generated fixtures are used. The first pull time
+is an audio producer measurement, not the time a user hears audio.
+"""
+import argparse
+import asyncio
+from hashlib import sha256
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+
+from local_media import PoseWorker
+from server_pose import SAMPLES, SPEC, routes
+from server_pose_rehearsal import CrossLoop, Visitor, compare, diagnostic_pcm, require, run_media_loop
+from server_pose_stream import BLOCK, FOLLOWING, LEFT, RIGHT, STREAM, stream_routes
+
+
+def windows(clip):
+    """Independent mapping for the test oracle and the offline worker allowlist."""
+    samples = len(clip) // 2
+    for i in range(0, samples, BLOCK):
+        end = min(i + BLOCK, samples)
+        context = max(0, i - LEFT)
+        hi = min(samples, end + (RIGHT if not i else FOLLOWING))
+        yield (clip[2*context:2*hi], (i-context)*30//16000, math.ceil((end-i)*30/16000))
+
+
+class Observations(list):
+    def __init__(self):
+        super().__init__()
+        self.times = []
+
+    def append(self, record):
+        self.times.append(asyncio.get_running_loop().time())
+        super().append(record)
+
+
+class PacedVisitor(Visitor):
+    def __init__(self, role, number, clip):
+        super().__init__(role, number, clip)
+        self.events = Observations()
+
+    async def feed_reply(self, phase):
+        loop = asyncio.get_running_loop()
+        self.streaming = self.media.capabilities == STREAM
+        self.start = loop.time()
+        self.first_index = len(self.events)
+        pcm = np.frombuffer(self.clip, dtype="<i2").astype(np.float32) / 32768
+        for first in range(0, len(pcm), SAMPLES):
+            stop = min(first+SAMPLES, len(pcm))
+            target = self.start + stop/SPEC.sample_rate
+            await asyncio.sleep(max(0., target-loop.time()))
+            require(self.media.enqueue(pcm[first:stop], {"id": "shared-fixture-id"},
+                                       start=not first, end=stop == len(pcm), generation=phase),
+                    "refused current generation")
+        self.tail = loop.time()
+
+    def coefficients(self, predictor):
+        if not self.streaming:
+            return super().coefficients(predictor)
+        values = []
+        for raw, skip, n in windows(self.clip):
+            poses = predictor.reference[sha256(raw).digest()]
+            require(skip+n <= len(poses), "missing prediction")
+            values.extend(poses[skip:skip+n])
+        return values
+
+    async def interact(self, predictor, other):
+        row = await super().interact(predictor, other)
+        first = self.events.times[self.first_index]
+        ref = predictor.baselines[sha256(self.clip).digest()]
+        fresh = self.coefficients(predictor)
+        require(len(fresh) == len(ref) and np.ptp(ref) > .2, "missing full reference")
+        delta = np.abs(np.array(ref)-fresh)
+        stats = self.media.stats
+        require(stats.get("early_starts", 0) == int(first < self.tail), "early start counter")
+        row.update(round=self.number, role=self.role, arm="B" if self.streaming else "A",
+                   first_pull_ms=round(1000*(first-self.start), 1),
+                   input_ms=round(1000*(self.tail-self.start), 1),
+                   lead_ms=round(1000*(self.tail-first), 1),
+                   starved=stats.get("starved_ticks", 0),
+                   windows=stats.get("windows", 0), reused=stats.get("reused", 0),
+                   ahead_samples=stats.get("peak_ahead", 0),
+                   batch_corr=round(float(np.corrcoef(ref, fresh)[1, 0]), 5),
+                   batch_mae=round(float(np.mean(delta)), 5),
+                   batch_p95=round(float(np.percentile(delta, 95)), 5))
+        return row
+
+
+async def compare_stream(predictor, rounds, *, extended=False):
+    if type(rounds) is not int or rounds not in (4, 8, 12):
+        raise ValueError("use complete ABBA blocks")
+    pcm = diagnostic_pcm() * (2 if extended else 1)
+    predictor.baselines = {}
+    for raw in (pcm, np.frombuffer(pcm, dtype="<i2")[::-1].tobytes()):
+        key = sha256(raw).digest()
+        await predictor.predict(raw)
+        predictor.baselines[key] = list(predictor.reference[key])
+    rows = []
+    for n in range(rounds):
+        factory = routes if n % 4 in (0, 3) else stream_routes
+        rows.extend(await compare(predictor, pcm, 1, visitor=PacedVisitor, factory=factory, offset=n))
+    return rows
+
+
+async def main(args):
+    worker = await PoseWorker.start(args.workspace)
+    try:
+        predictor = CrossLoop(worker)
+        sessions = await asyncio.to_thread(
+            run_media_loop, asyncio.wait_for(compare_stream(predictor, args.rounds, extended=args.extended),
+                                               30*args.rounds))
+    finally:
+        await worker.close()
+    require(worker.closed and not worker.readers and worker.process.returncode == 0, "worker exit")
+    return dict(rounds=args.rounds, sent=worker.sent, sessions=sessions)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("workspace", type=Path)
+    parser.add_argument("--extended", action="store_true")
+    parser.add_argument("--rounds", choices=(4, 8, 12), default=4, type=int)
+    print(json.dumps(asyncio.run(main(parser.parse_args())), allow_nan=False))

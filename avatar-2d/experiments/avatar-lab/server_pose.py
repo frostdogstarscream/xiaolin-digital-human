@@ -191,10 +191,7 @@ class PoseServer(ClientMedia):
             self._read.add(kind)
             if kind == "audio" and commit is not None:
                 last, notice = commit
-                self.stats["sent_samples"] += last - self._offset
-                self._offset = last
-                if notice["end"]:
-                    self._clip = None
+                self._commit_audio(last, notice["end"])
                 try:
                     self.notify(dict(notice))
                 except Exception:
@@ -203,6 +200,12 @@ class PoseServer(ClientMedia):
             if len(self._read) == 2:
                 self._rotate()
             return index, pcm, shape
+
+    def _commit_audio(self, last, end):
+        self.stats["sent_samples"] += last - self._offset
+        self._offset = last
+        if end:
+            self._clip = None
 
     def _rotate(self):
         self._ticks += 1
