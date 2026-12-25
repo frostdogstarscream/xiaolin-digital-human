@@ -1,0 +1,13 @@
+batch,slot,mode,arm,status,complete,questions,paired,trace_links,server_only,missing_traces
+voice-b421,J01,ordinary,A,ok,1,6,1,6,0,0
+voice-b421,J02,ordinary,A,ok,1,6,1,6,0,0
+voice-b421,J03,ordinary,A,ok,1,6,1,6,0,0
+voice-b421,J04,ordinary,A,ok,1,6,1,6,0,0
+voice-b421,J05,ordinary,A,ok,1,6,1,6,0,0
+voice-b421,J06,ordinary,A,ok,1,6,1,6,0,0
+voice-b421,J07,ordinary,A,ok,1,6,1,6,0,0
+voice-b421,J08,ordinary,A,ok,1,6,1,6,0,0
+voice-b421,J09,ordinary,A,ok,1,6,1,6,0,0
+voice-b421,J10,ordinary,A,ok,1,6,1,6,0,0
+voice-b421,J11,ordinary,A,ok,1,6,1,6,0,0
+voice-b421,J12,ordinary,A,ok,1,6,1,6,0,0

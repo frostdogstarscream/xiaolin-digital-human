@@ -1,0 +1,3 @@
+stage,first,last,recorded,opened,closed,upstream,downstream,opening_failed,io_failed,active,pending,connected
+421,J01,J01,1,15,15,507697,333845,0,0,0,0,1
+421,J02,J12,11,167,167,5574135,3675034,0,0,0,0,1

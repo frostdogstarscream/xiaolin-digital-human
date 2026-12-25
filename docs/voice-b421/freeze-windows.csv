@@ -1,0 +1,7 @@
+run,slot,arm,mode,category,prior_loss,next_loss,window,time_ms,window_ms,freezeCount,freeze_ms,route_id,send_gap_ms,receive_gap_ms,present_gap_ms,decode_peak_ms,rtt_ms,audio_lost,video_lost,audio_buffer_ms,video_buffer_ms,playout_target_ms,framesDropped,nackCount
+dbf6a3583b0c-ordinary,J03,A,ordinary,no_loss_receive_gap,0,0,51,1798193766311,1001,1,207,1,22.6,291,213,2,27,0,0,323,137,60,0,0
+34378a235049-ordinary,J04,A,ordinary,no_loss_receive_gap,0,0,41,1798193833074,1000,1,235,1,21.5,269,235,2,22,0,0,241,71,60,0,0
+7bb6137e406b-ordinary,J05,A,ordinary,with_loss,1,1,46,1798193915522,1001,1,190,1,23.9,216,197,2,125,21,506,92,122,120,0,12
+7bb6137e406b-ordinary,J05,A,ordinary,no_loss_receive_gap,0,,54,1798193923506,999,1,201,1,23.0,274,206,3,41,0,0,137,56,120,0,0
+fbba833dd0b0-ordinary,J09,A,ordinary,no_loss_receive_gap,0,0,34,1798194208288,1000,1,239,1,34.5,285,245,1,68,0,0,98,36,60,0,0
+fbba833dd0b0-ordinary,J09,A,ordinary,no_loss_receive_gap,0,0,36,1798194210306,1000,1,179,1,22.7,275,179,1,68,0,0,233,61,60,0,0

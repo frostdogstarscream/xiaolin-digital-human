@@ -1,0 +1,13 @@
+run,slot,scenario,min_observations,exit_code,complete_summary,summary_count,reason,trial_idle,site_idle,site,snapshot
+61ad1b811c12-ordinary,J01,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+b1375339a449-ordinary,J02,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+dbf6a3583b0c-ordinary,J03,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+34378a235049-ordinary,J04,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+7bb6137e406b-ordinary,J05,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+ed23592ea5a7-ordinary,J06,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+9bd9efead884-ordinary,J07,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+f5ae5ba3e2c3-ordinary,J08,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+fbba833dd0b0-ordinary,J09,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+2c2093bac939-ordinary,J10,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+732e22ece036-ordinary,J11,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+3ec8d0cec9c2-ordinary,J12,ordinary,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9

@@ -1,0 +1,13 @@
+slot,run,build,block,mode,config,status,evidence,windows,span_ms,mean_kbps,under_limit,low,initial_peak_bytes,peak_bytes,sent,received,decoded,video_lost,video_lost_windows,audio_lost,audio_lost_windows,freezeCount,freezeCount_windows,freeze_ms,freeze_ms_windows,rtt_ms,rtt_ms_windows,audio_buffer_ms,audio_buffer_ms_windows,video_buffer_ms,video_buffer_ms_windows
+J01,61ad1b811c12-ordinary,be931da50635,J1,ordinary,b4slice,ok,ok,4,4000,4469.25,2,0,39254,48155,207,199,199,0,4,0,4,0,4,0,4,23,4,50,4,49,4
+J02,b1375339a449-ordinary,be931da50635,J1,ordinary,b4slice,ok,ok,4,4001,4451.89,2,0,39358,48227,210,200,199,0,4,0,4,0,4,0,4,25,4,50,4,49,4
+J03,dbf6a3583b0c-ordinary,be931da50635,J1,ordinary,b4slice,ok,ok,4,3999,4454.3,2,0,39358,48227,209,200,199,0,4,0,4,0,4,0,4,27,4,60,4,50,4
+J04,34378a235049-ordinary,be931da50635,J1,ordinary,b4slice,ok,ok,4,3999,8294.53,0,0,39345,48237,212,200,200,0,4,0,4,0,4,0,4,21,4,58,4,50,4
+J05,7bb6137e406b-ordinary,be931da50635,J1,ordinary,b4slice,ok,ok,4,4000,8307.82,0,0,39345,48289,211,200,199,0,4,1,4,0,4,0,4,28,4,89,4,51,4
+J06,ed23592ea5a7-ordinary,be931da50635,J1,ordinary,b4slice,ok,ok,4,3998,4453.55,2,0,39358,48227,214,199,199,0,4,0,4,0,4,0,4,23,4,54,4,49,4
+J07,9bd9efead884-ordinary,be931da50635,J2,ordinary,b4slice,ok,ok,4,4001,4447.59,2,0,39358,48227,210,199,200,0,4,0,4,0,4,0,4,27,4,58,4,49,4
+J08,f5ae5ba3e2c3-ordinary,be931da50635,J2,ordinary,b4slice,ok,ok,4,3999,8276.71,0,0,39345,48328,211,200,199,0,4,0,4,0,4,0,4,22,4,60,4,50,4
+J09,fbba833dd0b0-ordinary,be931da50635,J2,ordinary,b4slice,ok,ok,4,4000,4452.75,2,0,39358,48227,209,200,200,0,4,0,4,0,4,0,4,22,4,60,4,49,4
+J10,2c2093bac939-ordinary,be931da50635,J2,ordinary,b4slice,ok,ok,4,4000,4540.8,2,0,39621,44908,210,199,199,0,4,0,4,0,4,0,4,19,4,58,4,49,4
+J11,732e22ece036-ordinary,be931da50635,J2,ordinary,b4slice,ok,ok,4,3999,4453.8,2,0,39358,48227,211,199,199,0,4,0,4,0,4,0,4,29,4,50,4,50,4
+J12,3ec8d0cec9c2-ordinary,be931da50635,J2,ordinary,b4slice,ok,ok,4,3999,3411.36,0,0,39254,39254,253,201,208,0,4,0,4,0,4,0,4,53,4,300,4,112,4

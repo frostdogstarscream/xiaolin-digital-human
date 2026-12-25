@@ -1,0 +1,13 @@
+series,index,path,scope,questions,input_complete,audible_starts,audio_lost,concealed,reception,samples,interval_concealed,interval_peak,interval_accelerated,partial
+voice-b421,1,direct,observed,6,1,1,0,2073,concealed_only,26,2073,1113,1320,0
+voice-b421,2,direct,observed,6,1,1,0,0,neither,27,0,0,0,0
+voice-b421,3,direct,observed,6,1,1,12,37530,both,27,37530,10440,13514,0
+voice-b421,4,direct,observed,6,1,1,0,12000,concealed_only,27,13320,8640,11624,0
+voice-b421,5,direct,observed,6,1,1,87,98563,both,27,98563,31560,6469,0
+voice-b421,6,direct,observed,6,1,1,0,600,concealed_only,26,2280,1680,720,0
+voice-b421,7,direct,observed,6,1,1,0,2400,concealed_only,26,2400,2400,1314,0
+voice-b421,8,direct,observed,6,1,1,0,804,concealed_only,26,1764,960,201,0
+voice-b421,9,direct,observed,6,1,1,0,12000,concealed_only,25,12000,12000,11793,0
+voice-b421,10,direct,observed,6,1,1,0,1440,concealed_only,26,1440,960,748,0
+voice-b421,11,direct,observed,6,1,1,0,480,concealed_only,25,480,480,1200,0
+voice-b421,12,direct,observed,6,1,1,0,7320,concealed_only,25,7320,7320,16425,0

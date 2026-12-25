@@ -1,0 +1,96 @@
+{
+  "balanced": true,
+  "pairs": 36,
+  "clip": [
+    {
+      "clip": "year",
+      "position": 1,
+      "n": 4,
+      "sound": 159.0,
+      "model": 147.5,
+      "create": 197.0,
+      "after_create": -24.0,
+      "after_notice": -7.5
+    },
+    {
+      "clip": "year",
+      "position": 2,
+      "n": 4,
+      "sound": -120.0,
+      "model": -73.0,
+      "create": -34.0,
+      "after_create": -96.0,
+      "after_notice": -25.5
+    },
+    {
+      "clip": "year",
+      "position": 3,
+      "n": 4,
+      "sound": 5.0,
+      "model": 67.0,
+      "create": -24.5,
+      "after_create": 99.5,
+      "after_notice": 3.5
+    },
+    {
+      "clip": "team",
+      "position": 1,
+      "n": 4,
+      "sound": 256.0,
+      "model": 201.0,
+      "create": 307.0,
+      "after_create": -71.5,
+      "after_notice": -24.5
+    },
+    {
+      "clip": "team",
+      "position": 2,
+      "n": 4,
+      "sound": 65.5,
+      "model": -9.0,
+      "create": -31.5,
+      "after_create": 76.0,
+      "after_notice": 13.0
+    },
+    {
+      "clip": "team",
+      "position": 3,
+      "n": 4,
+      "sound": -24.5,
+      "model": 151.0,
+      "create": -5.0,
+      "after_create": 124.5,
+      "after_notice": -25.5
+    },
+    {
+      "clip": "listen",
+      "position": 1,
+      "n": 4,
+      "sound": 236.0,
+      "model": 237.5,
+      "create": 275.5,
+      "after_create": -90.5,
+      "after_notice": 5.5
+    },
+    {
+      "clip": "listen",
+      "position": 2,
+      "n": 4,
+      "sound": -50.0,
+      "model": 18.0,
+      "create": -14.5,
+      "after_create": -10.5,
+      "after_notice": -58.0
+    },
+    {
+      "clip": "listen",
+      "position": 3,
+      "n": 4,
+      "sound": -109.5,
+      "model": -90.0,
+      "create": -29.5,
+      "after_create": -61.0,
+      "after_notice": -4.5
+    }
+  ]
+}
