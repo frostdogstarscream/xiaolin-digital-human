@@ -1,0 +1,17 @@
+state,slot,inbound_drops,player_total,player_drops,initial,between,after,callbacks,submissions,without_callback,refresh_gaps,rtp_excess,rtp_unknown,long_intervals
+observed,S01,0,900,0,0,0,0,853,898,46,0,0,0,0
+observed,S02,0,900,0,0,0,0,853,899,47,0,0,0,0
+observed,S03,0,899,0,0,0,0,843,897,55,0,0,0,0
+observed,S04,0,899,0,0,0,0,853,898,46,0,0,0,0
+observed,S05,0,891,24,0,24,0,815,889,75,0,0,0,4
+observed,S06,0,891,25,0,25,0,817,890,74,0,0,0,4
+observed,S07,0,890,24,0,24,0,816,889,74,0,0,0,4
+observed,S08,0,889,24,0,24,0,812,888,77,0,0,0,4
+observed,S09,0,890,28,0,28,0,820,889,70,0,0,0,4
+observed,S10,0,890,24,0,24,0,816,888,73,0,0,0,4
+observed,S11,0,890,26,0,26,0,811,889,79,0,0,0,4
+observed,S12,0,891,28,0,28,0,807,889,83,0,0,0,4
+observed,S13,0,899,0,0,0,0,850,898,49,0,0,0,0
+observed,S14,0,899,0,0,0,0,846,897,52,0,0,0,0
+observed,S15,0,899,0,0,0,0,850,898,49,0,0,0,0
+observed,S16,0,899,0,0,0,0,851,898,48,0,0,0,0
