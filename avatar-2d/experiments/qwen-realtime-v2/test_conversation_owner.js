@@ -34,7 +34,7 @@ function setup(){
     latency:{reset:empty,history:[]},taskWrap:null,stopCaption:empty,stopMic:empty,updateControls:empty,
     primaryWakeWord:empty,bindWakePresetButtons:empty,renderHoloSamples:empty,seedVoice:()=>false,
     row:(role,q)=>rows.push(q),startMic:async()=>{mics.push(1);},cancelAnimationFrame:empty,
-    captionTrack:{shown:'old'},subtitleNodes:{},syncHoloGuide:empty,updateErrorBadge:empty});
+    captionTrack:{shown:'old'},subtitleNodes:{},syncHoloGuide:empty,clearWorkbench:empty,updateErrorBadge:empty});
   context.window=context;
   vm.runInContext(fs.readFileSync(path.join(__dirname,'rtc_transport.js'),'utf8'),context);
   vm.runInContext(code,context);

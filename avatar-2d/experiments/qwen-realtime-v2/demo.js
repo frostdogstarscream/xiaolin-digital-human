@@ -292,9 +292,9 @@ function applyAvatarState(avatarId,avatarsCatalog,voice,firstEvent=null){
     $('#current-voice-avatar').textContent=info?.voice_label||(voice?`${voice} · 50fps DiT-v2`:'longanqian_v3.1 · 50fps DiT-v2');
   }
   const presetsRow=$('#wake-presets-row');
-  if(presetsRow&&info?.wake_presets?.length){
+  if(presetsRow&&(prevAid!==aid||info?.wake_presets?.length)){
     presetsRow.replaceChildren();
-    for(const preset of info.wake_presets){
+    for(const preset of info?.wake_presets||[]){
       const b=document.createElement('button');
       b.type='button';b.className='preset-btn';b.dataset.wakePreset=preset;
       b.textContent=primaryWakeWord(preset);
@@ -314,9 +314,15 @@ function applyAvatarState(avatarId,avatarsCatalog,voice,firstEvent=null){
   }
   renderHoloSamples();
   updateControls();
+  if((aid!==prevAid||firstEvent?.type==='ready')&&
+     !$('#workbench-drawer')?.classList.contains('hidden')&&
+     (demo.activeView==='knowledge'||demo.activeView==='logs')){
+    switchView(demo.activeView);
+  }
 }
 async function switchAvatar(targetId){
   if(!targetId||targetId===demo.avatarId)return;
+  const active=conversationOwner(false);
   const btns=[...document.querySelectorAll('[data-avatar-switch]')];
   btns.forEach(b=>{b.disabled=true;});
   if($('#avatar-choice'))$('#avatar-choice').disabled=true;
@@ -324,6 +330,7 @@ async function switchAvatar(targetId){
   state('切换数字人…');
   try{
     const res=await api('/api/avatar',{method:'POST',body:JSON.stringify({avatar_id:targetId})});
+    if(!active())return;
     applyAvatarState(res.avatar_id,res.avatars,res.voice);
     applySettings(res.settings);
     applyFaySummary(res.fay);
@@ -331,13 +338,15 @@ async function switchAvatar(targetId){
     const pname=info?.name||(targetId==='peizong'?'范晓晴':'小霖');
     state('已切换 · '+pname);
     $('#metrics').textContent='已零断流切换至：'+pname;
-    if(demo.activeView==='knowledge')refreshCapabilities().catch(()=>{});
   }catch(reason){
+    if(!active())return;
     error('数字人切换失败：'+reason.message);
     if(prevState)state(prevState);
   }finally{
-    btns.forEach(b=>{b.disabled=false;});
-    if($('#avatar-choice'))$('#avatar-choice').disabled=false;
+    if(active()){
+      btns.forEach(b=>{b.disabled=false;});
+      if($('#avatar-choice'))$('#avatar-choice').disabled=demo.avatarsCatalog.length===1;
+    }
   }
 }
 for(const btn of document.querySelectorAll('[data-avatar-switch]')){
@@ -774,14 +783,15 @@ let cancelStandbyRelease=null;
 // A role can change twice while video.play() is still pending. A role name,
 // a reused session label, or an open socket alone cannot identify its owner.
 let conversationGeneration=0;
-function conversationOwner(){
+function conversationOwner(media=true){
   const {ws,pc,session,avatarId}=demo;
   const generation=conversationGeneration;
-  return ()=>!leaving&&generation===conversationGeneration&&demo.ws===ws&&demo.pc===pc&&
+  return ()=>!leaving&&generation===conversationGeneration&&demo.ws===ws&&(!media||demo.pc===pc)&&
     demo.session===session&&demo.avatarId===avatarId;
 }
 function clearConversation(firstEvent=null){
   conversationGeneration++;
+  clearWorkbench();
   demo.events.length=0;
   if(firstEvent)demo.events.push(firstEvent);
   demo.rows.clear();demo.voiceRows.length=0;
@@ -1488,35 +1498,87 @@ function applySettings(config){
   if($('#current-vad-summary'))$('#current-vad-summary').textContent='唤醒“'+primaryWakeWord(wakeWordSpec)+'” · '+(voiceOnly?'豆包自动断句':vadMs+'ms')+' · 收音'+listenDb+'dB · '+(barge?('插话'+bargeDb+'dB'):'口令打断'+bargeDb+'dB')+' · '+(idleSec>0?idleSec+'s休眠':'常驻');
 }
 
+// Workbench responses and detached controls belong to the same control
+// connection and role that created them. The media peer may still be starting.
+let capabilityRead=0,logRead=0,knowledgeSaving=false;
+const knowledgeLabels=['knowledge-desc','add-knowledge','refresh-capabilities'].map(id=>{
+  const element=$('#'+id);
+  return [element,element?.textContent];
+});
+function setKnowledgeAccess(writable){
+  for(const key of ['#knowledge-title','#knowledge-content','#add-knowledge']){
+    const field=$(key);
+    if(field)field.disabled=!writable;
+  }
+}
+function clearWorkbench(){
+  capabilityRead++;logRead++;knowledgeSaving=false;
+  demo.capabilities=demo.settings=demo.fay=null;
+  demo.unreadErrors=0;updateErrorBadge();
+  clearTimeout(taskStatusTimer);taskSaving=false;
+  if(taskPicker){taskPicker.value='';taskPicker.disabled=false;}
+  taskWrap?.classList.add('hidden');
+  $('#fay-modal')?.classList.add('hidden');
+  const frame=$('#fay-frame');
+  if(frame&&frame.getAttribute('src')!=='about:blank')frame.src='about:blank';
+  for(const id of ['knowledge-documents','audit','logs-summary','logs-list','retrieval-models',
+                   'memory-count','knowledge-message','settings-message','voice-settings-message',
+                   'current-vad-summary','mcp-count-badge','error']){
+    const el=$('#'+id);
+    if(el)el.textContent='';
+  }
+  if(taskStatus)taskStatus.textContent='';
+  for(const name of ['#knowledge-content','#knowledge-title','#wake-word-input']){
+    const input=$(name);
+    if(input)input.value='';
+  }
+  for(const [el,label] of knowledgeLabels)if(el)el.textContent=label;
+  setKnowledgeAccess(false);
+  for(const name of ['#save-voice-settings','#reset-voice-defaults','#save-model-settings']){
+    const button=$(name);
+    if(button)button.disabled=false;
+  }
+  for(const button of document.querySelectorAll('[data-avatar-switch]'))button.disabled=false;
+  if($('#avatar-choice'))$('#avatar-choice').disabled=false;
+}
+
 async function api(path,options={}){
-  const response=await fetch(path,{...options,headers:{'Content-Type':'application/json','X-Demo-Session':demo.session,...options.headers}});
+  if(!demo.session||demo.ws?.readyState!==WebSocket.OPEN)throw Error('控制会话未就绪');
+  const response=await fetch(path,{...options,headers:{'Content-Type':'application/json',...options.headers,'X-Demo-Session':demo.session}});
   if(!response.ok)throw Error(await response.text());
   return response.json();
 }
 
 async function switchDialogueMode(targetMode){
   if(!demo.settings||demo.settings.dialogue_mode===targetMode)return;
+  const active=conversationOwner(false);
   try{
     const {revision,...payload}=demo.settings;
     payload.dialogue_mode=targetMode;
     state(targetMode==='fay_agent'?'切换 Fay…':'切换极速…');
     const updated=await api('/api/settings',{method:'POST',body:JSON.stringify(payload)});
+    if(!active())return;
     applySettings(updated);
     state(targetMode==='fay_agent'?'Fay 认知模式':'极速语音模式');
-  }catch(reason){error('模式切换失败：'+reason.message);}
+  }catch(reason){if(active())error('模式切换失败：'+reason.message);}
 }
 $('#mode-qwen').onclick=()=>switchDialogueMode('qwen_realtime');
 $('#mode-fay').onclick=()=>switchDialogueMode('fay_agent');
 
 async function refreshCapabilities(){
-  const data=await api('/api/capabilities');demo.capabilities=data;
+  const active=conversationOwner(false),ticket=++capabilityRead;
+  const current=()=>active()&&ticket===capabilityRead;
+  let data;
+  try{data=await api('/api/capabilities');}
+  catch(reason){if(current())throw reason;return;}
+  if(!current())return;
+  demo.capabilities=data;
   if(data.fay)applyFaySummary(data.fay);
   const release=data.knowledge_release;
+  for(const [el,label] of knowledgeLabels)if(el)el.textContent=label;
+  setKnowledgeAccess(!release&&!knowledgeSaving);
   if(release){
     if($('#knowledge-desc'))$('#knowledge-desc').textContent='数智化支撑中心资料由 Dify 统一维护，按审核版本发布。下方展示 MCP 检索来源与调用记录。';
-    $('#knowledge-title').disabled=true;
-    $('#knowledge-content').disabled=true;
-    $('#add-knowledge').disabled=true;
     $('#add-knowledge').textContent='部门资料已封装';
     $('#refresh-capabilities').textContent='刷新记录';
     $('#retrieval-models').textContent='部门资料：Fay MCP + Dify；模糊查询使用硅基流动召回与按需重排；记忆 Embedding：'+data.embedding_model;
@@ -1526,7 +1588,25 @@ async function refreshCapabilities(){
     $('#memory-count').textContent='关联记忆 '+(data.counts.memory||0)+' 条；知识片段 '+(data.counts.knowledge||0)+' 条。命名空间：'+data.namespace;
   }
   $('#knowledge-documents').replaceChildren();
-  for(const doc of data.knowledge_documents){const item=document.createElement('div');item.className='doc';const title=document.createElement('span');title.textContent=doc.title;const remove=document.createElement('button');remove.textContent='删除';remove.onclick=async()=>{try{await api('/api/knowledge/'+doc.id,{method:'DELETE'});await refreshCapabilities();}catch(reason){$('#knowledge-message').textContent=reason.message;}};item.append(title,remove);$('#knowledge-documents').append(item);}
+  for(const doc of data.knowledge_documents){
+    const item=document.createElement('div');item.className='doc';
+    const title=document.createElement('span');title.textContent=doc.title;
+    const remove=document.createElement('button');remove.textContent='删除';
+    remove.disabled=!!release;
+    remove.onclick=async()=>{
+      if(release||!active()||demo.capabilities!==data||!remove.isConnected||remove.disabled)return;
+      remove.disabled=true;
+      try{
+        await api('/api/knowledge/'+encodeURIComponent(doc.id),{method:'DELETE'});
+        if(active()&&demo.capabilities===data)await refreshCapabilities();
+      }catch(reason){
+        if(active()&&demo.capabilities===data)$('#knowledge-message').textContent=reason.message;
+      }finally{
+        if(active()&&demo.capabilities===data)remove.disabled=false;
+      }
+    };
+    item.append(title,remove);$('#knowledge-documents').append(item);
+  }
   const names={attendance_result:'打卡结果',mcp_result:'MCP调用',coordinated:'能力规划',knowledge_retrieved:'知识检索',memory_retrieved:'记忆检索',memory_saved:'记忆已保存',gesture_started:'动作开始'};
   $('#audit').textContent=data.audit.map(row=>new Date(row.created*1000).toLocaleTimeString()+' '+(names[row.event]||row.event)+' '+row.data).join('\n');
 }
@@ -1620,7 +1700,12 @@ function makeLogCard(entry){
   return card;
 }
 async function refreshLogs(){
-  const data=await api('/api/logs?level='+encodeURIComponent(demo.logFilter)+'&limit=100');
+  const active=conversationOwner(false),ticket=++logRead;
+  const current=()=>active()&&ticket===logRead;
+  let data;
+  try{data=await api('/api/logs?level='+encodeURIComponent(demo.logFilter)+'&limit=100');}
+  catch(reason){if(current())throw reason;return;}
+  if(!current())return;
   const counts=data.counts||{};
   $('#logs-summary').textContent='共 '+(counts.total||0)+' 条日志 · 对话 '+(counts.turns||0)+' 轮 · ❌ 异常 '+(counts.errors||0)+' · ⚡ 打断 '+(counts.interrupted||0);
   const list=$('#logs-list');list.replaceChildren();
@@ -1638,20 +1723,23 @@ for(const btn of document.querySelectorAll('[data-log-filter]'))btn.onclick=()=>
 };
 $('#refresh-logs').onclick=()=>refreshLogs().catch(reason=>$('#logs-summary').textContent='日志读取失败：'+reason.message);
 $('#export-logs').onclick=async()=>{
+  const active=conversationOwner(false);
   try{
     if(!demo.session)throw Error('控制会话未就绪');
     const resp=await fetch('/api/logs/export',{headers:{'X-Demo-Session':demo.session}});
     if(!resp.ok)throw Error(await resp.text());
     const blob=await resp.blob();
+    if(!active())return;
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');a.href=url;a.download='xiaolin-dialogue-logs.jsonl';a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
-  }catch(reason){$('#logs-summary').textContent='导出失败：'+reason.message;}
+  }catch(reason){if(active())$('#logs-summary').textContent='导出失败：'+reason.message;}
 };
 $('#clear-logs').onclick=async()=>{
   if(!confirm('确认清空全部历史对话与异常日志吗？'))return;
-  try{await api('/api/logs',{method:'DELETE'});await refreshLogs();}
-  catch(reason){$('#logs-summary').textContent='清空失败：'+reason.message;}
+  const active=conversationOwner(false);
+  try{await api('/api/logs',{method:'DELETE'});if(active())await refreshLogs();}
+  catch(reason){if(active())$('#logs-summary').textContent='清空失败：'+reason.message;}
 };
 
 /* Fay Native Console Modal */
@@ -1661,13 +1749,23 @@ function setFayTab(url){
   for(const btn of document.querySelectorAll('[data-fay-src]'))btn.classList.toggle('active',btn.dataset.faySrc===url);
 }
 function openFayModal(url){
-  ensureNotNativeFullscreen().then(()=>{setFayTab(url);$('#fay-modal').classList.remove('hidden');});
+  const active=conversationOwner(false);
+  ensureNotNativeFullscreen().then(()=>{
+    if(!active()||!demo.session)return;
+    setFayTab(url);$('#fay-modal').classList.remove('hidden');
+  });
 }
 async function syncFayFromBackend(){
-  try{const summary=await api('/api/fay/sync',{method:'POST'});applyFaySummary(summary);return summary;}
+  const active=conversationOwner(false);
+  try{
+    const summary=await api('/api/fay/sync',{method:'POST'});
+    if(!active())return null;
+    applyFaySummary(summary);return summary;
+  }
   catch{return null;}
 }
 taskPicker?.addEventListener('change',async()=>{
+  const active=conversationOwner(false);
   const requested=taskPicker.value;
   let current=demo.fay?.profile_presets?.['任务']||'';
   if(!requested||requested===current||taskSaving)return;
@@ -1676,6 +1774,7 @@ taskPicker?.addEventListener('change',async()=>{
   showTaskStatus('正在保存到 Fay…');
   try{
     const native=await api('/fay/api/get-data',{method:'POST'});
+    if(!active())return;
     const attributes=native.config?.attribute;
     if(!attributes)throw Error('无法读取 Fay 人设');
     const additional=String(attributes.additional||'');
@@ -1686,18 +1785,23 @@ taskPicker?.addEventListener('change',async()=>{
     const body=new URLSearchParams({data:JSON.stringify({config:{attribute:{additional:merged}}})});
     const response=await fetch('/fay/api/submit',{method:'POST',body});
     if(!response.ok||(await response.json()).result!=='successful')throw Error('Fay 未确认保存');
+    if(!active())return;
     current=requested;
     const summary=await syncFayFromBackend();
+    if(!active())return;
     if(!summary){showTaskStatus('已保存，Fay 同步失败');return;}
     current=summary.profile_presets?.['任务']||current;
     showTaskStatus(current===requested?'已同步 Fay · 下一轮生效':'以 Fay 当前设置为准',3000);
   }catch(reason){
+    if(!active())return;
     showTaskStatus('保存失败');
     error('任务预设保存失败：'+reason.message);
   }finally{
-    taskSaving=false;
-    taskPicker.value=current;
-    taskPicker.disabled=false;
+    if(active()){
+      taskSaving=false;
+      taskPicker.value=current;
+      taskPicker.disabled=false;
+    }
   }
 });
 async function closeFayModal(){
@@ -1713,7 +1817,8 @@ $('#fay-sync-close').onclick=()=>closeFayModal();
 $('#fay-modal').onclick=e=>{if(e.target===$('#fay-modal'))closeFayModal();};
 for(const btn of document.querySelectorAll('[data-fay-src]'))btn.onclick=()=>setFayTab(btn.dataset.faySrc);
 window.addEventListener('message',event=>{
-  if(event.origin===location.origin&&event.data&&event.data.type==='xiaolin_fay_updated')syncFayFromBackend();
+  if(event.origin===location.origin&&event.source===$('#fay-frame')?.contentWindow&&
+     !$('#fay-modal')?.classList.contains('hidden')&&event.data?.type==='xiaolin_fay_updated')syncFayFromBackend();
 });
 
 $('#vad-silence-range').oninput=e=>updateVadSliderUI(e.target.value==='350'&&$('#vad-silence-val').textContent.startsWith('400 ')?300:e.target.value);
@@ -1730,14 +1835,16 @@ if($('#barge-db-range'))$('#barge-db-range').oninput=()=>updateDbThresholdUI($('
 async function saveVoicePatch(payload,okMessage){
   $('#save-voice-settings').disabled=true;$('#reset-voice-defaults').disabled=true;
   $('#voice-settings-message').textContent='正在热更新语音断点配置…';
+  const active=conversationOwner(false);
   try{
     const prevAgc=Boolean(demo.settings?.mic_agc_enabled);
     const result=await api('/api/settings',{method:'PATCH',body:JSON.stringify(payload)});
+    if(!active())return;
     applySettings(result);
     const agcChanged=prevAgc!==Boolean(result.mic_agc_enabled);
     $('#voice-settings-message').textContent=okMessage+(agcChanged&&demo.mic?'（自动增益变更将在下次重开语音时应用）':'');
-  }catch(reason){$('#voice-settings-message').textContent=reason.message;}
-  finally{$('#save-voice-settings').disabled=false;$('#reset-voice-defaults').disabled=false;}
+  }catch(reason){if(active())$('#voice-settings-message').textContent=reason.message;}
+  finally{if(active()){$('#save-voice-settings').disabled=false;$('#reset-voice-defaults').disabled=false;}}
 }
 $('#save-voice-settings').onclick=()=>saveVoicePatch({
   wake_word:($('#wake-word-input')?.value||'').trim(),
@@ -1755,9 +1862,17 @@ $('#reset-voice-defaults').onclick=()=>saveVoicePatch({
   listen_db_threshold:-40,barge_in_db_threshold:-24,mic_agc_enabled:false,
 },'已恢复并应用默认推荐语音配置');
 
-$('#reload-settings').onclick=()=>api('/api/settings').then(applySettings).catch(reason=>$('#settings-message').textContent=reason.message);
+$('#reload-settings').onclick=async()=>{
+  const active=conversationOwner(false);
+  try{
+    const value=await api('/api/settings');
+    if(active())applySettings(value);
+  }catch(reason){if(active())$('#settings-message').textContent=reason.message;}
+};
 $('#sync-fay-now').onclick=async()=>{
+  const active=conversationOwner(false);
   const s=await syncFayFromBackend();
+  if(!active())return;
   $('#settings-message').textContent=s?('已同步 Fay 人设（'+s.persona_name+'）与 '+s.mcp_tool_count+' 个在线 MCP 工具'):'同步失败，请检查 Fay 后台';
 };
 $('#model-choice').onchange=modelNote;
@@ -1765,24 +1880,35 @@ $('#dialogue-mode-choice').onchange=modelNote;
 $('#save-model-settings').onclick=async()=>{
   $('#save-model-settings').disabled=true;
   $('#settings-message').textContent='正在保存并应用模型与能力配置…';
+  const active=conversationOwner(false);
   try{
     const value={avatar_id:($('#avatar-choice')?.value||demo.avatarId||'xiaolin'),dialogue_mode:$('#dialogue-mode-choice').value,model:$('#model-choice').value,lipsync_backend:$('#lipsync-choice').value};
     for(const name of flagNames)value[name]=$('#'+name).checked;
     const result=await api('/api/settings',{method:'PATCH',body:JSON.stringify(value)});
+    if(!active())return;
     applySettings(result);
     $('#settings-message').textContent='已保存 · '+(result.dialogue_mode==='fay_agent'?'Fay':modelLabel(result.model))+'，下一轮使用新配置';
-  }catch(reason){$('#settings-message').textContent=reason.message;}
-  finally{$('#save-model-settings').disabled=false;}
+  }catch(reason){if(active())$('#settings-message').textContent=reason.message;}
+  finally{if(active()){$('#save-model-settings').disabled=false;}}
 };
 $('#refresh-capabilities').onclick=()=>refreshCapabilities().catch(reason=>$('#knowledge-message').textContent=reason.message);
 $('#add-knowledge').onclick=async()=>{
-  const button=$('#add-knowledge');button.disabled=true;$('#knowledge-message').textContent='正在生成向量并入库…';
+  if(knowledgeSaving||!demo.capabilities||demo.capabilities.knowledge_release)return;
+  knowledgeSaving=true;setKnowledgeAccess(false);
+  $('#knowledge-message').textContent='正在生成向量并入库…';
+  const active=conversationOwner(false);
   try{
     const result=await api('/api/knowledge',{method:'POST',body:JSON.stringify({title:$('#knowledge-title').value,content:$('#knowledge-content').value})});
+    if(!active())return;
     $('#knowledge-message').textContent='已入库 '+result.ids.length+' 个片段';$('#knowledge-content').value='';
     await refreshCapabilities();
-  }catch(reason){$('#knowledge-message').textContent=reason.message;}
-  finally{button.disabled=false;}
+  }catch(reason){if(active())$('#knowledge-message').textContent=reason.message;}
+  finally{
+    if(active()){
+      knowledgeSaving=false;
+      setKnowledgeAccess(!!demo.capabilities&&!demo.capabilities.knowledge_release);
+    }
+  }
 };
 controlConnect();
 document.querySelector('#boot-retry')?.remove();

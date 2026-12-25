@@ -70,7 +70,122 @@ async () => {
   applyAvatarState('amber',roles);
   settle();await old;
   ok(applied.join()==='text,text'&&el('messages').childElementCount===1,'current owner after switch');
-  return {sent:applied.length,stale:applied.length-2,staleMic:opened,rows:el('messages').childElementCount};
+  const rows=el('messages').childElementCount;
+  // Exercise stale API responses in the same page as the sender.
+  const request=window.fetch;
+  const leak=[];
+  const check=(condition,source)=>{if(!condition)leak.push(source);};
+  const records=title=>({embedding_model:'mock',rerank_model:'mock',namespace:'isolated',
+    counts:{},audit:[],knowledge_documents:[{id:'example',title}]});
+  let deferred,submitted=0;
+  const wait=fn=>{window.fetch=()=>new Promise(res=>{deferred=res;});return fn();};
+  const respond=async data=>{deferred({ok:true,json:async()=>data});};
+  const change=()=>{
+    applyAvatarState('blue',roles);
+    applyAvatarState('amber',roles);
+  };
+  let work=wait(refreshCapabilities);
+  await respond(records('A'));
+  await work;
+  ok(d.capabilities&&el('knowledge-documents').textContent.includes('A'),'owned knowledge');
+  const detached=el('knowledge-documents').querySelector('button');
+  el('knowledge-title').value='draft';
+  change();
+  check(!d.capabilities&&!el('knowledge-title').value&&!el('knowledge-documents').childElementCount,'cache');
+  window.fetch=async(path,opt)=>{
+    if(opt?.method==='DELETE')submitted++;
+    return {ok:true,json:async()=>records('A')};
+  };
+  await detached.onclick();
+  check(submitted===0,'detached delete');
+  work=wait(refreshCapabilities);
+  change();
+  await respond(records('old reply'));
+  await work;
+  check(!d.capabilities&&!el('knowledge-documents').textContent,'old knowledge');
+  work=wait(refreshLogs);
+  change();
+  await respond({counts:{total:99},entries:[]});
+  await work;
+  check(!el('logs-summary').textContent&&!el('logs-list').childElementCount,'old logs');
+  work=wait(syncFayFromBackend);
+  change();
+  await respond({persona_name:'stale profile'});
+  await work;
+  check(!d.fay&&el('persona-name').textContent==='Amber','Fay');
+  work=wait(()=>el('reload-settings').onclick());
+  change();
+  await respond({wake_word:'cached name',model:'mock'});
+  await work;
+  check(!d.settings&&el('wake-word-input').value!=='cached name','settings');
+  work=wait(refreshCapabilities);
+  await respond(records('writable'));
+  await work;
+  work=wait(()=>el('add-knowledge').onclick());
+  ok(el('knowledge-content').disabled,'write is in flight');
+  change();
+  el('knowledge-content').value='next owner';
+  window.fetch=async()=>({ok:true,json:async()=>records('current')});
+  await respond({ids:['x']});
+  await work;
+  check(el('knowledge-content').value==='next owner'&&!el('knowledge-message').textContent,'late save');
+  work=wait(()=>switchAvatar('blue'));
+  releaseMedia();open();
+  await respond({avatar_id:'blue',avatars:roles,settings:{model:'mock'}});
+  await work;
+  check(d.avatarId==='amber','stale switch');
+  // Preserve newer results when a second read finishes first, even on one role.
+  d.kiosk=false;
+  work=wait(refreshCapabilities);
+  window.fetch=async()=>({ok:true,json:async()=>({...records('managed'),
+    knowledge_release:{release_id:'test',card_count:1}})});
+  await refreshCapabilities();
+  await respond(records('earlier'));
+  await work;
+  check(el('knowledge-documents').textContent.includes('managed')&&el('add-knowledge').disabled&&
+        el('knowledge-documents').querySelector('button').disabled,'managed content');
+  // Switching while the drawer is open must refresh as the new role.
+  el('workbench-drawer').classList.remove('hidden');
+  d.activeView='knowledge';
+  window.fetch=async()=>({ok:true,json:async()=>records('blue files')});
+  applyAvatarState('blue',roles);
+  const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+  await tick();
+  check(el('knowledge-documents').textContent.includes('blue files')&&!el('add-knowledge').disabled
+    &&el('add-knowledge').textContent==='入库资料','new role access');
+  el('workbench-drawer').classList.add('hidden');d.activeView='chat';
+  work=wait(refreshLogs);
+  window.fetch=async()=>({ok:true,json:async()=>({counts:{total:17},entries:[]})});
+  await refreshLogs();
+  await respond({counts:{total:26},entries:[]});
+  await work;
+  check(el('logs-summary').textContent.includes('17'),'newer logs');
+  const task=el('fay-task');
+  task.selectedIndex=task.options.length-1;
+  wait(()=>task.dispatchEvent(new Event('change')));
+  check(task.disabled,'Fay save started');
+  change();
+  window.fetch=async()=>{submitted++;return {ok:true,json:async()=>({result:'successful'})};};
+  await respond({config:{attribute:{additional:'sample'}}});
+  await tick();
+  check(!submitted&&!el('fay-task-status').textContent&&!d.fay,'chained submit');
+  let blobs=0;
+  const before=URL.createObjectURL;
+  URL.createObjectURL=()=>{blobs++;return 'blob:unused';};
+  work=wait(()=>el('export-logs').onclick());
+  change();
+  deferred({ok:true,blob:async()=>new Blob(['fake'])});
+  await work;
+  URL.createObjectURL=before;
+  check(blobs===0,'old export');
+  work=wait(()=>el('reload-settings').onclick());
+  change();
+  deferred({ok:false,text:async()=>'old error'});
+  await work;
+  check(!el('settings-message').textContent,'old error');
+  window.fetch=request;
+  ok(!leak.length,leak.join(', '));
+  return {sent:applied.length,stale:applied.length-2,staleMic:opened,rows,staleUpdates:leak.length};
 }
 """
 
