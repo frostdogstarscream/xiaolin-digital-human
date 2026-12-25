@@ -1,0 +1,4 @@
+stage,first,last,recorded,opened,closed,upstream,downstream,opening_failed,io_failed,active,pending,connected
+492,Q00,Q03,4,96,96,1921866,1465733,0,0,0,0,1
+492,Q04,Q19,16,385,385,7717097,5854039,0,0,0,0,1
+492,Q20,Q31,12,294,294,5779414,4410705,0,0,0,0,1

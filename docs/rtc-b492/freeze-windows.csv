@@ -1,0 +1,10 @@
+run,slot,arm,mode,category,prior_loss,next_loss,window,time_ms,window_ms,freezeCount,freeze_ms,route_id,send_gap_ms,receive_gap_ms,present_gap_ms,decode_peak_ms,rtt_ms,audio_lost,video_lost,audio_buffer_ms,video_buffer_ms,playout_target_ms,framesDropped,nackCount
+09ab4c4b569b-fallback,Q02,B,fallback,with_loss,0,0,56,1798224324773,1000,1,199,3,25.0,212,202,2,37,4,188,63,76,90,0,14
+0484bb0964f6-relay_tcp,Q03,B,relay_tcp,with_loss,0,0,41,1798224451491,1000,1,223,3,21.3,266,230,2,55,5,96,159,62,90,0,6
+0484bb0964f6-relay_tcp,Q03,B,relay_tcp,no_loss_receive_gap,0,0,56,1798224466498,999,1,175,3,21.6,276,176,1,27,0,0,263,101,90,0,0
+7b85421d39b9-relay,Q04,A,relay,with_loss,1,1,42,1798224619930,1000,1,381,3,24.0,386,389,2,21,3,680,92,290,120,0,56
+7b85421d39b9-relay,Q04,A,relay,with_loss,1,1,43,1798224620936,1000,1,824,3,24.7,780,828,1,21,13,817,106,296,120,0,66
+7b85421d39b9-relay,Q04,A,relay,with_loss,1,1,46,1798224623959,1000,1,2365,3,21.7,2047,2365,3,71,0,18,312,517,120,0,1
+c5cfb27fe646-relay,Q17,B,relay,with_loss,1,1,12,1798226433941,1000,1,411,3,21.7,274,414,2,29,3,601,54,252,120,0,51
+d754b7b47cda-fallback,Q24,A,fallback,no_loss_receive_gap,0,0,95,1798227551556,999,1,202,1,22.7,274,202,2,25,0,0,160,60,90,0,0
+443d6d16a7e2-fallback,Q27,A,fallback,no_loss_receive_gap,0,0,103,1798227986015,1000,1,195,1,23.0,273,201,2,22,0,0,83,97,60,0,0
