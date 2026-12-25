@@ -131,7 +131,7 @@ function client(send,observe=()=>{}){
       }catch{fail();}
     });
   }
-  return {confirm,answer,close};
+  return {confirm,answer,close,cancel:()=>active?.finish(false,'ineligible')};
 }
 
 // A failed direct end-to-end probe must not mask a working UDP relay.
@@ -152,7 +152,43 @@ function check(controller,pc,now,eligible,transport,config,upgrade,proof){
   return controller.check(pc,now,ready,()=>verify(0,transport.probeUdp),upgrade,()=>verify(1));
 }
 
-const api={client,check,selected,policyFor,parameters,endpoint};
+// A polling interval cannot detect a complete wake/standby cycle between two
+// samples. A signal ends both the in-flight round and any previous vote.
+function watch({controller,pc,eligible,transport,config,upgrade,send,observe}){
+  const proof=client(send,observe);
+  let generation=0,disposed=false;
+  function interrupt(){
+    if(disposed)return;
+    generation++;
+    // Keep the current tier and the existing switch cooldown. Demand two
+    // fresh rounds after the application has returned to quiet standby.
+    controller.attach(pc,performance.now());
+    proof.cancel();
+  }
+  function signal(event){
+    if((event.type==='wake_state'&&(event.state!=='waiting'||event.listening!==true))||
+       ['wake_detected','speech_started','speech_stopped','user_text','response_started',
+        'interrupted','listen_ready','provider_ready','provider_stopped','avatar_changed',
+        'settings_changed','coordinating','playing'].includes(event.type))interrupt();
+  }
+  function run(){
+    if(disposed)return;
+    const own=generation;
+    const ready=()=>!disposed&&generation===own&&eligible();
+    return check(controller,pc,performance.now(),ready,transport,config,
+      tier=>{if(ready())upgrade(tier);},proof);
+  }
+  function close(){
+    if(disposed)return;
+    disposed=true;
+    document.removeEventListener('visibilitychange',interrupt);
+    proof.close();
+  }
+  document.addEventListener('visibilitychange',interrupt);
+  return {check:run,interrupt,signal,answer:proof.answer,close};
+}
+
+const api={client,check,watch,selected,policyFor,parameters,endpoint};
 if(typeof module==='object'&&module.exports)module.exports=api;
 else root.AvatarPathProof=api;
 })(globalThis);

@@ -1,0 +1,352 @@
+'use strict';
+// Execute the real demo handlers with in-memory browser, timers and transports.
+// No sockets, microphone, browser profile, model or production entry point.
+const assert=require('node:assert/strict');
+const test=require('node:test');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const path=require('node:path');
+const read=name=>fs.readFileSync(path.join(__dirname,name),'utf8');
+const source=read('demo.js');
+function section(start,end){
+  const i=source.indexOf(start),j=source.indexOf(end,i+start.length);
+  assert(i>=0&&j>i,'missing handler '+start);
+  return source.slice(i,j);
+}
+const tested=[
+  section('// Browser policy','const capture=new'),
+  section('function touchActivity()','/* ================= ADMIN'),
+  section('let reconnectTimer=','function row(role'),
+  section('async function connectRtc(','function waitListener('),
+  section('function waitListener(','/* ================= FAY & TASK'),
+  section('function controlConnect()',"$('#question').onsubmit"),
+  section('function triggerManualInterrupt()',"$('#interrupt').onclick")
+].join('\n');
+const defer=()=>new Promise(resolve=>setImmediate(resolve));
+const mockSdp=['m=application 9 UDP/DTLS/SCTP webrtc-datachannel','a=mid:0','a=ice-ufrag:abcd',
+  'a=ice-pwd:'+'y'.repeat(24),'a=fingerprint:sha-256 '+'AC:'.repeat(31)+'AC',
+  'a=candidate:1 1 udp 123 127.0.0.1 30303 typ host'].join('\r\n')+'\r\n';
+
+function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,module=true,pinned=false}={}){
+  const empty=()=>{},elements=new Map(),timers=new Map(),visible=new Set();
+  const signals=[],streams=[],preflights=[],offers=[];
+  let now=0,counter=0,nextTicket=0;
+  const later=(fn,ms)=>{const id=++counter;timers.set(id,{fn,at:now+ms});return id;};
+  const every=(fn,ms)=>{
+    const id=++counter;
+    timers.set(id,{fn,ms,at:now+ms});return id;
+  };
+  const remove=id=>timers.delete(id);
+  async function advance(ms){
+    const goal=now+ms;
+    while(true){
+      const entry=[...timers.entries()].filter(([,v])=>v.at<=goal).sort((a,b)=>a[1].at-b[1].at)[0];
+      if(!entry)break;
+      const [id,event]=entry;now=event.at;
+      if(event.ms)event.at=now+event.ms;else timers.delete(id);
+      event.fn();await defer();
+    }
+    now=goal;
+  }
+  const document={hidden:false,documentElement:{dataset:{presenter:'fictional'}},
+    addEventListener:(name,fn)=>{if(name==='visibilitychange')visible.add(fn);},
+    removeEventListener:(name,fn)=>{if(name==='visibilitychange')visible.delete(fn);},
+    querySelector:key=>{
+      if(!elements.has(key))elements.set(key,{classList:{add:empty,toggle:empty,remove:empty},textContent:''});
+      return elements.get(key);
+    }};
+  const config={smartRouting:true,relayRecovery:recovery,retryConnectedMedia:true,
+    iceServers:[{urls:['stun:127.0.0.1:31200','turn:127.0.0.1:31201?transport=udp','turn:127.0.0.1:31202?transport=tcp']}]};
+  if(proof)config.pathProof=true;
+  class Wire {
+    static OPEN=1;
+    constructor(){signals.push(this);this.readyState=1;this.messages=[];this.closed=0;}
+    event(type,data={}){return this.onmessage?.({data:JSON.stringify({type,...data})});}
+    send(value){this.messages.push(JSON.parse(value));}
+    close(){this.readyState=3;this.closed++;}
+  }
+  class Peer extends EventTarget{
+    constructor(policy){
+      super();this.policy=policy;this.closed=0;
+      this.relay=policy.iceTransportPolicy==='relay';
+      this.tier=this.relay?(policy.iceServers[0].urls[0].endsWith('=tcp')?2:1):0;
+      this.iceGatheringState='complete';this.connectionState='new';
+    }
+    addTransceiver(kind){if(kind==='audio')streams.push(this);}
+    createDataChannel(){
+      preflights.push(this);
+      this.channel={readyState:'open',send:msg=>{
+        assert.match(msg,/^check:[\da-f]{32}$/);
+        queueMicrotask(()=>this.channel.onmessage?.({data:'ok:'+msg.slice(6)}));
+      }};
+      return this.channel;
+    }
+    async createOffer(){
+      return {type:'offer',sdp:this.channel?mockSdp:
+         'a=candidate:1 1 udp 3 127.0.0.1 30301 typ '+(this.relay?'relay':'host')+'\r\n'};
+    }
+    async setLocalDescription(value){this.localDescription=value;}
+    async setRemoteDescription(value){
+      this.remoteDescription=value;
+      this.connectionState='connected';
+      this.onconnectionstatechange?.();
+      this.channel?.onopen?.();
+    }
+    fail(){this.connectionState='failed';this.onconnectionstatechange?.();}
+    close(){this.closed++;this.connectionState='closed';}
+    async getStats(){
+      return new Map([
+        ['t',{type:'transport',dtlsState:'connected',selectedCandidatePairId:'pair'}],
+        ['pair',{state:'succeeded',nominated:true,bytesSent:40,bytesReceived:32,localCandidateId:'a',remoteCandidateId:'b'}],
+        ['a',{protocol:'udp',candidateType:this.relay?'relay':'host',relayProtocol:this.relay?'udp':undefined}],
+        ['b',{protocol:'udp',candidateType:'host',address:'127.0.0.1',port:30303}]]);
+    }
+  }
+  const location=new URL(origin+'/'+(pinned?'?rtc_route=tcp':''));
+  const context=vm.createContext({URL,URLSearchParams,document,location,
+    navigator:{userAgent:'test'},history:{replaceState:empty},WebSocket:Wire,RTCPeerConnection:Peer,
+    MediaStream:class{},performance:{now:()=>now},crypto:{getRandomValues:a=>a.fill(++nextTicket)},
+    setTimeout:later,clearTimeout:remove,setInterval:every,clearInterval:remove,
+    async fetch(url,options){
+      if(url==='/api/rtc-config')return {ok:true,json:async()=>config};
+      assert.equal(url,'/api/offer');
+      offers.push(JSON.parse(options.body));
+      return {ok:true,json:async()=>({type:'answer',sdp:'fixture'})};
+    },capture:{stop:empty,start:async({prepare})=>prepare({active:()=>true,context:{currentTime:0},stream:{getAudioTracks:()=>[]}}),
+      openGraph:async()=>true,waitForReady:async()=>true,listen(mic,active){this.active=active;}},
+    beginCaption:empty,seedVoice:()=>false,sound:empty,attachReplyMeter:empty,stopCaption:empty,updateHoloPromptText:empty,refreshMicMeterUI:empty,updateControls:empty,
+    row:empty,applySettings:empty,applyFaySummary:empty,applyAvatarState:empty,tryAutoEnterHolo:empty,
+    latency:{event:empty,reset:empty},currentWakeWord:()=> 'sample'});
+  context.window=context;
+  vm.runInContext(read('rtc_transport.js'),context);
+  if(module)vm.runInContext(read('rtc_path_proof.js'),context);
+  const net={direct:false,relay:true};
+  context.AvatarTransport.probeUdp=async()=>net.direct;
+  context.AvatarTransport.probeUdpRelay=async()=>net.relay;
+  vm.runInContext(tested+'\ncontrolConnect();',context);
+  const demo=context.qwenDemo;
+  async function ready(){
+    const w=signals.at(-1);
+    await w.event('ready',{session_id:'virtual-'+signals.length,avatar_id:'fictional'});
+    assert(demo.ready);
+    await w.event('wake_state',{state:'waiting',listening:true});
+    return w;
+  }
+  async function tcp(){
+    if(!pinned){
+      for(const i of [0,1]){
+        await ready();
+        const pc=demo.pc;
+        assert.equal(pc.tier,i);
+        pc.fail();
+        await advance(1500*(i+1));
+        assert.equal(pc.closed,1);
+      }
+    }
+    const w=await ready();
+    assert.equal(demo.pc.tier,2);
+    await advance(20000);
+    return w;
+  }
+  async function begin(){
+    await advance(30000);
+    const request=demo.checkRoute();
+    await defer();
+    return {request,wire:signals.at(-1),message:signals.at(-1).messages.at(-1)};
+  }
+  async function reply({request,wire,message}){
+    assert.equal(message?.type,'route_check');
+    await wire.event('route_answer',{ticket:message.ticket,sdp:mockSdp});
+    await request;
+    assert.equal(wire.messages.at(-1).type,'route_done');
+    assert.equal(preflights.at(-1).closed,1);
+  }
+  function visibility(hidden){
+    document.hidden=hidden;
+    for(const f of visible)f();
+  }
+  return {context,demo,net,streams,signals,preflights,offers,visible,visibility,
+          timers,advance,tcp,ready,begin,reply};
+}
+
+test('default recovery is unchanged; a missing client, wrong origin or missing prerequisite cannot promote',async()=>{
+  for(const setup of [{proof:false},{module:false},{origin:'https://invalid.example'},{recovery:false},{pinned:true}]){
+    const b=browser(setup);
+    const wire=await b.tcp();
+    const current=b.demo.pc;
+    for(let n=0;n<2;n++){await b.advance(30000);await b.demo.checkRoute?.();}
+    assert.equal(b.preflights.length,0);
+    assert.equal(wire.messages.length,0);
+    assert.equal(current.closed,setup.proof===false?1:0);
+    assert(b.streams.every(p=>!Object.hasOwn(p.policy,'pathProof')));
+    b.context.releaseMedia();
+    assert.equal(b.visible.size,0);
+  }
+});
+
+test('two like-for-like votes through controlConnect request one fresh offer and keep stale answers out of the event log',async()=>{
+  for(const direct of [true,false]){
+    const b=browser();
+    b.net.direct=direct;
+    const wire=await b.tcp();
+    const oldHandler=wire.onmessage;
+    const first=await b.begin();
+    assert.equal(first.message.tier,direct?0:1);
+    assert(!('sdp'in first.message));
+    await wire.event('route_answer',{ticket:'old',sdp:'not-an-answer'});
+    assert(!b.preflights[0].remoteDescription);
+    await b.reply(first);
+    assert.equal(b.demo.pc.tier,2);
+    const second=await b.begin();
+    await wire.event('route_answer',{ticket:first.message.ticket,sdp:mockSdp});
+    assert(!b.preflights[1].remoteDescription);
+    await b.reply(second);
+    assert.equal(b.demo.pc,null);
+    assert.equal(wire.closed,1);
+    await b.advance(1499);
+    assert.equal(b.signals.length,3);
+    await b.advance(1);
+    assert.equal(b.signals.length,4);
+    await b.ready();
+    assert.equal(b.demo.pc.tier,direct?0:1);
+    assert.equal(b.offers.length,4);
+    await oldHandler({data:JSON.stringify({type:'route_answer',ticket:second.message.ticket,sdp:mockSdp})});
+    assert(!b.demo.events.some(e=>e.type==='route_answer'));
+    assert(b.offers.every(e=>!e.sdp.includes('application')));
+    b.context.releaseMedia();
+    assert.equal(b.visible.size,0);
+    assert(b.streams.every(p=>p.closed===1));
+  }
+});
+
+test('a speech event or hidden interval shorter than the 75 ms poll cancels an in-flight second vote',async()=>{
+  for(const change of ['wake','speech','hidden']){
+    const b=browser();
+    const wire=await b.tcp();
+    const live=b.demo.pc;
+    await b.reply(await b.begin());
+    const second=await b.begin();
+    if(change==='hidden'){b.visibility(true);b.visibility(false);}
+    else{
+      await wire.event(change==='wake'?'wake_detected':'speech_started');
+      await wire.event('wake_state',{state:'waiting',listening:true});
+    }
+    await b.reply(second);
+    assert.equal(live.closed,0,change+' must preserve active stream');
+    assert.equal(b.demo.pc,live);
+    assert.equal(b.signals.length,3);
+    assert.equal(b.preflights.length,2);
+    assert(!b.preflights[1].remoteDescription);
+    await b.reply(await b.begin());
+    assert.equal(b.demo.pc,live);
+    await b.reply(await b.begin());
+    assert.equal(live.closed,1);
+    assert.equal(b.visible.size,0);
+  }
+});
+
+test('do not combine votes across a wake cycle or a settings change',async()=>{
+  for(const event of ['wake_state','provider_ready','settings_changed','avatar_changed']){
+    const b=browser();
+    const wire=await b.tcp(),live=b.demo.pc;
+    await b.reply(await b.begin());
+    await wire.event(event,{state:'checking'});
+    if(event==='provider_ready')await wire.event('provider_stopped',{listening:true});
+    await wire.event('wake_state',{state:'waiting',listening:true});
+    await b.reply(await b.begin());
+    assert.equal(live.closed,0,event+' must require two fresh votes');
+    b.context.releaseMedia();
+    assert.equal(b.visible.size,0);
+  }
+});
+
+test('a hidden interval while STUN is pending never authorizes a different relay probe',async()=>{
+  const b=browser();
+  const wire=await b.tcp();
+  let resolve;
+  b.context.AvatarTransport.probeUdp=()=>new Promise(done=>{resolve=done;});
+  const before=await b.begin();
+  b.visibility(true);b.visibility(false);
+  resolve(false);await defer();
+  assert.equal(b.preflights.length,0);
+  await before.request;
+  assert.equal(wire.messages.length,0);
+  b.context.releaseMedia();
+});
+
+test('disposal closes the temporary peer once and stale signaling cannot trigger reconnect',async()=>{
+  const b=browser();
+  const w=await b.tcp();
+  const live=b.demo.pc,handler=w.onmessage;
+  const round=await b.begin();
+  b.context.releaseMedia();b.context.releaseMedia();
+  await handler({data:JSON.stringify({type:'route_answer',ticket:round.message.ticket,sdp:mockSdp})});
+  await round.request;
+  assert.equal(live.closed,1);
+  assert.equal(b.preflights[0].closed,1);
+  assert(!b.preflights[0].remoteDescription);
+  assert.deepEqual(w.messages.map(x=>x.type),['route_check','route_done']);
+  assert.equal(b.visible.size,0);
+  await b.advance(40000);
+  assert.equal(b.signals.length,3);
+  assert.equal(b.timers.size,0);
+});
+
+test('a pending second check is cancelled by microphone, stop, user text or manual interrupt',async()=>{
+  for(const action of ['loud','quiet','stop','type','manual','lost','paused']){
+    const b=browser(),wire=await b.tcp(),live=b.demo.pc;
+    b.demo.settings={listen_db_threshold:-36};
+    await b.context.startMic({autoRestore:true});
+    await wire.event('wake_state',{state:'waiting',listening:true});
+    await b.reply(await b.begin());
+    const round=await b.begin();
+    assert.equal(round.message?.type,'route_check');
+    if(action==='loud'||action==='quiet')b.context.capture.active.volume(action==='loud'?-36:-37);
+    if(action==='stop')b.context.stopMic(true);
+    if(action==='type')await b.context.askViaStage('fictional');
+    if(action==='manual')b.context.triggerManualInterrupt();
+    if(action==='lost')b.context.captureLost();
+    if(action==='paused')await wire.event('wake_state',{state:'waiting',listening:false});
+    if(action==='quiet'){
+      await b.reply(round);
+      assert.equal(live.closed,1);
+    }else{
+      await wire.event('route_answer',{ticket:round.message.ticket,sdp:mockSdp});
+      await round.request;
+      assert.equal(live.closed,0,action);
+      assert.equal(b.preflights[1].closed,1);
+      assert(!b.preflights[1].remoteDescription);
+      assert.equal(wire.messages.filter(m=>m.type==='route_done').length,2);
+      if(['stop','lost','paused'].includes(action)){
+        await b.advance(30000);
+        const request=b.demo.checkRoute();
+        await defer();
+        assert.equal(b.preflights.length,2,'listening has stopped');
+        await request;
+      }
+    }
+    b.context.releaseMedia();
+    assert.equal(b.visible.size,0);
+  }
+});
+
+test('same-task utterance end, user text, response start or interrupt invalidates an existing vote',async()=>{
+  for(const type of ['speech_stopped','user_text','response_started','interrupted']){
+    const b=browser(),wire=await b.tcp(),live=b.demo.pc;
+    await b.reply(await b.begin());
+    await wire.event(type,{response_id:'test',item_id:'test',text:'fixture'});
+    await wire.event('wake_state',{state:'waiting',listening:true});
+    await b.reply(await b.begin());
+    assert.equal(live.closed,0,type);
+    b.context.releaseMedia();
+  }
+});
+
+test('repeated waiting notices while already listening do not indefinitely postpone checks',async()=>{
+  const b=browser(),wire=await b.tcp(),live=b.demo.pc;
+  await b.reply(await b.begin());
+  const round=await b.begin();
+  await wire.event('wake_state',{state:'waiting',listening:true});
+  await b.reply(round);
+  assert.equal(live.closed,1);
+});

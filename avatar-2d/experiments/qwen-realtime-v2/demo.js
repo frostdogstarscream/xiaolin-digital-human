@@ -982,13 +982,17 @@ async function connectRtc(prepareVideo=false){
     if(pathProof===true){
       // Without this trial's client and validation origin keep the working stream.
       demo.checkRoute=null;
-      if(location.origin==='https://127.0.0.1:6445'&&relayRecovery===true&&window.AvatarPathProof){
-        const proof=demo.pathProof=window.AvatarPathProof.client(message=>{
-          if(owner!==demo.ws||owner.readyState!==WebSocket.OPEN)throw Error('控制连接已更换');
-          owner.send(JSON.stringify(message));
+      if(location.origin==='https://127.0.0.1:6445'&&relayRecovery===true&&
+         typeof window.AvatarPathProof?.watch==='function'){
+        const proof=demo.pathProof=window.AvatarPathProof.watch({
+          controller:smartRoute,pc,eligible:()=>standby()&&demo.listening===true&&owner.readyState===WebSocket.OPEN,
+          transport:AvatarTransport,config,upgrade:promote,
+          send:message=>{
+            if(owner!==demo.ws||owner.readyState!==WebSocket.OPEN)throw Error('控制连接已更换');
+            owner.send(JSON.stringify(message));
+          }
         });
-        demo.checkRoute=()=>window.AvatarPathProof.check(smartRoute,pc,performance.now(),standby,
-          AvatarTransport,config,promote,proof);
+        demo.checkRoute=proof.check;
       }
     }else{
       demo.checkRoute=()=>smartRoute.check(pc,performance.now(),standby,
@@ -1008,6 +1012,7 @@ async function connectRtc(prepareVideo=false){
   pc.onconnectionstatechange=()=>{
     if(demo.pc!==pc)return;
     const isConn=pc.connectionState==='connected';
+    if(!isConn)demo.pathProof?.interrupt();
     const fpsLabel=demo.settings?.lipsync_backend==='musetalk'?'25fps MuseTalk':'50fps DiT-v2';
     $('#rtc').textContent=isConn?('1080×1920 · '+fpsLabel+' 已连接'):'音视频：'+pc.connectionState;
     demo.ready=isConn;
@@ -1042,6 +1047,7 @@ function waitListener(mic){
   return capture.waitForReady(mic,id=>send({type:'listen',listen_id:id}));
 }
 function stopMic(preserveIntent=false){
+  demo.pathProof?.interrupt();
   capture.stop();
   demo.mic=null;demo.micDb=-100;demo.listening=false;
   latency.reset();
@@ -1084,7 +1090,11 @@ async function startMic({autoRestore=false}={}){
           listening:()=>demo.mic===mic&&demo.listening,
           ready:()=>demo.ready,
           floor:()=>demo.settings?.listen_db_threshold??-40,
-          volume:db=>{demo.micDb=db;refreshMicMeterUI();},
+          volume:db=>{
+            demo.micDb=db;
+            if(demo.pathProof&&db>=(demo.settings?.listen_db_threshold??-40))demo.pathProof.interrupt();
+            refreshMicMeterUI();
+          },
           latency,send:pcm=>ws.send(pcm)
         });
         state('待唤醒·'+currentWakeWord());error('');refreshMicMeterUI();updateControls();
@@ -1147,6 +1157,7 @@ function controlConnect(){
     if(demo.ws!==ws||leaving)return;
     const event=JSON.parse(message.data);
     if(event.type==='route_answer'){demo.pathProof?.answer(event);return;}
+    demo.pathProof?.signal(event);
     demo.events.push(event);if(demo.events.length>300)demo.events.shift();
     if(event.type==='playing')$('#metrics').textContent='首包到服务端播放 '+Math.round(event.pcm_to_play_ms)+' ms';
     latency.event(event,(demo.mic?.context.currentTime??0)*1000,performance.now());
@@ -1288,6 +1299,7 @@ async function askViaStage(text){
   const q=String(text||'').trim();
   if(!q)return;
   if(seedVoice()){state('豆包模式请使用麦克风提问');return;}
+  demo.pathProof?.interrupt();
   try{
     if(!demo.soundUnlocked||$('#avatar').muted){try{await sound(true);}catch{}}
     stopCaption(true);
@@ -1314,6 +1326,7 @@ $('#mic').onclick=()=>{
   startMic().catch(reason=>error(reason.message));
 };
 function triggerManualInterrupt(){
+  demo.pathProof?.interrupt();
   stopCaption(true);
   demo.speaking=false;demo.coordinating=false;demo.thinking=false;updateControls();
   try{send({type:'interrupt'});}catch(reason){error(reason.message);}

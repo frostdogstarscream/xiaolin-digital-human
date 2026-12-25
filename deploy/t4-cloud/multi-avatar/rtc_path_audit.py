@@ -145,7 +145,7 @@ def inspect(lock,folders):
                       'rtc_path_proof.py','rtc_path_proof.js','rtc_path_audit.py'))
 
 
-def analyze(p,packet):
+def analyze(p,packet,*,checker=check):
     row=dict(p,state='missing')
     if packet is None:
         return row,[],[]
@@ -159,7 +159,7 @@ def analyze(p,packet):
         require('RTX 4090' in gpu and count(use) and use<=25 and count(free) and free>=8192,'hardware')
         require(packet['stderr']==0 and number(packet['start']) and number(packet['elapsed']),'worker')
         row.update(gpu=gpu,use=use,free=free,**{k:data[k] for k in ('browser','python','aiortc','av','aioice','aiohttp')})
-        legs,observations=check(data,p['case'],p['arm'])
+        legs,observations=checker(data,p['case'],p['arm'])
         row.update(state='measured',legs=len(legs),blocked=sum(t['blocked'] for t in legs),
                    wait=sum(t.get('blocked_ms',0) for t in legs),
                    freezes=sum(t.get('freezes',0) for t in legs),dropped=sum(t.get('dropped',0) for t in legs),

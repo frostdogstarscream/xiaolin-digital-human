@@ -62,7 +62,7 @@ async function probe(m){
     live:window.pc===pc&&pc.connectionState==='connected',frames:window.mark.frames-initial};
 }
 
-async function main(){
+async function main(drivers={start,probe}){
   const {chromium}=require('playwright');
   const lines=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
   const input=lines[Symbol.asyncIterator]();
@@ -84,8 +84,9 @@ async function main(){
     for await(const line of input){
       const m=JSON.parse(line);
       check(m);
+      drivers.validate?.(m);
       if(m.action==='start'){
-        await page.evaluate(start,m);
+        await page.evaluate(drivers.start,m);
       }else if(m.action==='choose'){
         await page.evaluate(({udp,tcp})=>{
           if(!window.seed)return;
@@ -97,7 +98,7 @@ async function main(){
           window.controller.choose(config,1,false,'');
         },m);
       }else if(m.action==='probe'){
-        emit(await page.evaluate(probe,m));
+        emit(await page.evaluate(drivers.probe,m));
         continue;
       }else if(m.action==='quit'){
         const released=await page.evaluate(async()=>{
@@ -117,4 +118,4 @@ async function main(){
   }finally{lines.close();await browser.close();}
 }
 if(require.main===module)main().catch(()=>{emit({error:'path_lab'});process.exitCode=1;});
-module.exports={check};
+module.exports={check,main};

@@ -114,18 +114,18 @@ class Signaling:
                 self.active=False
 
 
-async def execute(args,result):
+async def execute(args,result,*,plan=scenario,driver=None,start_options=None):
     if args.scenario=='interrupt' and args.arm!='B':
         raise ValueError('Requires confirmation')
     base=lab_encoder_base() if args.card else None
     sound=material(args.clip)
     signals=Signaling(args.scenario)
-    driver=Path(__file__).with_suffix('.cjs')
+    driver=driver or Path(__file__).with_suffix('.cjs')
     try:
         with patch('aioice.ice.get_host_addresses',return_value=[LOOP]):
             async with signals.run() as url,browser(driver) as node:
-                await request(node,'start',url=url,arm=args.arm)
-                for step in scenario(args.scenario,args.arm):
+                await request(node,'start',url=url,arm=args.arm,**(start_options or {}))
+                for step in plan(args.scenario,args.arm):
                     state=dict(expected=step.tier,blocked=step.block)
                     result['legs'].append(state)
                     started=asyncio.get_running_loop().time()
