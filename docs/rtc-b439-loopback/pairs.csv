@@ -1,0 +1,11 @@
+group,case,first,last,state,blocked_A,wait_A,switches_A,probes_A,preserved_A,freezes_A,dropped_A,fps_A,blocked_B,wait_B,switches_B,probes_B,preserved_B,freezes_B,dropped_B,fps_B
+1,allocation,P01,P04,paired,2,11042,2,301,17,0,0,50.041,0,0,0,10007,499,0,0,49.941
+2,binding,P05,P08,paired,4,22070,2,14,1,0,0,50.024,0,0,0,20028,1000,0,0,49.87
+3,alternate,P09,P12,paired,2,11011,2,14,0,0,0,49.892,0,0,2,10438,522,0,0,49.926
+4,restore,P13,P16,paired,0,0,4,285,13,0,0,49.669,0,0,4,530,25,0,0,49.582
+5,direct,P17,P20,paired,0,0,2,14,1,0,0,49.793,0,0,2,161,8,0,0,49.679
+6,direct,P22,P25,paired,0,0,2,14,2,0,0,49.602,0,0,2,164,8,0,0,49.806
+7,restore,P26,P29,paired,0,0,4,272,21,0,0,50.207,0,0,4,536,27,0,0,49.795
+8,alternate,P30,P33,paired,2,11025,2,14,3,0,0,49.671,0,0,2,10379,517,0,0,49.942
+9,binding,P34,P37,paired,4,22070,2,14,2,0,0,49.734,0,0,0,20026,996,0,0,49.931
+10,allocation,P38,P41,paired,2,11019,2,288,15,0,0,49.654,0,0,0,10006,498,0,0,49.996
