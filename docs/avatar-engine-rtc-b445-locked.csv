@@ -1,0 +1,17 @@
+slot,case,arm,group,queue,contrast
+Q01,quiet,B,1,A,A
+Q02,quiet,B,1,B,B
+Q03,quiet,B,1,B,B
+Q04,quiet,B,1,A,A
+Q05,quiet_udp,B,2,A,A
+Q06,quiet_udp,B,2,B,B
+Q07,quiet_udp,B,2,B,B
+Q08,quiet_udp,B,2,A,A
+Q09,quiet_udp,B,3,A,A
+Q10,quiet_udp,B,3,B,B
+Q11,quiet_udp,B,3,B,B
+Q12,quiet_udp,B,3,A,A
+Q13,quiet,B,4,A,A
+Q14,quiet,B,4,B,B
+Q15,quiet,B,4,B,B
+Q16,quiet,B,4,A,A

@@ -133,7 +133,7 @@ async def probe(node,label):
                     media=server.counts['outbound']+server.counts['inbound'],**result)
 
 
-async def connect(node,entry,record,sound,card,base,probe_fn=probe):
+async def connect(node,entry,record,sound,card,base,probe_fn=probe,*,monitor=None):
     async with AsyncExitStack() as stack:
         udp = await stack.enter_async_context(RouteRelay('udp'))
         tcp = await stack.enter_async_context(RouteRelay('tcp'))
@@ -174,6 +174,8 @@ async def connect(node,entry,record,sound,card,base,probe_fn=probe):
             if relay:
                 relay.allow(answer)
                 record['turn']=relay.counts
+            if monitor is not None:
+                stack.enter_context(monitor(record,relay,audio,video))
             record['stage']='establish'
             state = record['connect'] = await request(node,'answer',sdp=answer)
             if entry.block:

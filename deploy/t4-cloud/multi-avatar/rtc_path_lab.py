@@ -114,7 +114,7 @@ class Signaling:
                 self.active=False
 
 
-async def execute(args,result,*,plan=scenario,driver=None,start_options=None):
+async def execute(args,result,*,plan=scenario,driver=None,start_options=None,monitor=None):
     if args.scenario=='interrupt' and args.arm!='B':
         raise ValueError('Requires confirmation')
     base=lab_encoder_base() if args.card else None
@@ -130,7 +130,7 @@ async def execute(args,result,*,plan=scenario,driver=None,start_options=None):
                     result['legs'].append(state)
                     started=asyncio.get_running_loop().time()
                     try:
-                        await connect(node,step,state,sound,args.card,base,signals.probe)
+                        await connect(node,step,state,sound,args.card,base,signals.probe,monitor=monitor)
                     finally:
                         state['elapsed']=round(1000*(asyncio.get_running_loop().time()-started))
                 result.update(await request(node,'quit'))
