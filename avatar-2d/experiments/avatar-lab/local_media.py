@@ -20,7 +20,7 @@ MAX_SAMPLES = 30 * LITE.sample_rate
 
 
 class PoseWorker:
-    """A single bounded IPC stream. One reader drains each request, even on barge-in."""
+    """Cancel queued work, but drain every request written to the shared pipe."""
     def __init__(self):
         self.process = None
         self.lock = asyncio.Lock()
@@ -62,20 +62,30 @@ class PoseWorker:
             raise ValueError("Expected 1 to 480000 mono PCM16 samples")
         if self.closed or len(self.readers) >= 4:
             raise RuntimeError("Pose worker unavailable")
-        reader = asyncio.create_task(self._exchange(raw))
+        # The lock protects both halves of the pipe. Dropping a queued task
+        # saves its slot. Dropping an in-flight reader would poison the next turn.
+        started = asyncio.Event()
+        reader = asyncio.create_task(self._exchange(raw, started))
         self.readers.add(reader)
         def finished(task):
             self.readers.discard(task)
             if not task.cancelled():
                 task.exception()
         reader.add_done_callback(finished)
-        return await asyncio.shield(reader)
+        try:
+            return await asyncio.shield(reader)
+        except asyncio.CancelledError:
+            if not started.is_set():
+                reader.cancel()
+                self.readers.discard(reader)
+            raise
 
-    async def _exchange(self, raw):
+    async def _exchange(self, raw, started):
         async with self.lock:
             if self.closed:
                 raise RuntimeError("Closed worker")
             try:
+                started.set()  # No await between marking ownership and writing.
                 self.process.stdin.write((len(raw)//2).to_bytes(4, "big") + raw)
                 await self.process.stdin.drain()
                 self.sent += 1
@@ -94,7 +104,8 @@ class PoseWorker:
     async def close(self):
         self.closed = True
         if self.readers:
-            await asyncio.gather(*tuple(self.readers), return_exceptions=True)
+            # Even a cancelled close must not interrupt a reader after a write.
+            await asyncio.shield(asyncio.gather(*tuple(self.readers), return_exceptions=True))
         if self.process and self.process.returncode is None:
             self.process.stdin.close()
             try:
