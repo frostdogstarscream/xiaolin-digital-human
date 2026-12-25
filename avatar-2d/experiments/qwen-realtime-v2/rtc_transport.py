@@ -39,6 +39,7 @@ class TransportPolicy:
     repair_burst: str = ''
     peer_deadline: bool = False
     wake_delivery: bool = False
+    rate_exposure: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -70,6 +71,9 @@ class TransportPolicy:
             raise ValueError('Isolate the media connection deadline trial')
         main = env.get('AVATAR_RTC_MAIN','') if trial=='b3' else ''
         rates = env.get('AVATAR_RTC_RATE_METER','') if trial=='b3' else ''
+        exposure = env.get('AVATAR_RTC_RATE_EXPOSURE','') if trial=='b3' else ''
+        if exposure and (exposure!='1' or rates!='1'):
+            raise ValueError('Rate exposure requires the isolated encoder trace')
         clock = env.get('AVATAR_RTC_MEDIA_CLOCK','') if trial=='b3' else ''
         playout = env.get('AVATAR_RTC_PLAYOUT_METER','') if trial=='b3' else ''
         pairs = env.get('AVATAR_RTC_FRAME_PAIRS','') if trial=='b3' else ''
@@ -126,6 +130,7 @@ class TransportPolicy:
                    relay_recovery=bool(recovery), stats_timeout=bool(watch),
                    standby_release=bool(release), peer_deadline=bool(deadline),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
+                   rate_exposure=bool(exposure),
                    wake_delivery=bool(wake_delivery), playout_meter=bool(playout), frame_pairs=bool(pairs), send_time=send_time, repair_burst=burst,
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
@@ -149,6 +154,7 @@ class TransportPolicy:
                     **({'send_time': self.send_time} if self.send_time else {}),
                     **({'playout_meter': True} if self.playout_meter else {}),
                     **({'frame_pairs': True} if self.frame_pairs else {}),
+                    **({'rate_exposure': True} if self.rate_exposure else {}),
                     **({'wake_delivery': True} if self.wake_delivery else {}),
                     **({'media_clock': True} if self.media_clock else {}),
                     **({'main_kbps': 6800} if self.main_trial else {}),

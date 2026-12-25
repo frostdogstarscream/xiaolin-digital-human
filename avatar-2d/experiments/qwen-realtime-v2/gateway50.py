@@ -2201,6 +2201,8 @@ class Gateway:
                         if kind=='media_metrics':
                             session.performance.observe(data.get('metrics'),session.turn,
                                 session.validation or session.acceptance,pc=session.pc,
+                                rate_exposure=(session.validation is True and request.remote=='127.0.0.1'
+                                               and getattr(self.transport,'rate_exposure',False)),
                                 playout_meter=self.transport.playout_meter and request.remote=='127.0.0.1',
                                 frame_pairs=getattr(self.transport,'frame_pairs',False) and request.remote=='127.0.0.1')
                         elif kind in ('route_check','route_done') and session.path_proof:

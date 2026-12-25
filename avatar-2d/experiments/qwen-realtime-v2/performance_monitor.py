@@ -6,6 +6,7 @@ import threading
 from collections import deque
 from pathlib import Path
 import time
+import weakref
 
 from rtc_transport import VideoPacer, recover_video
 from reply_trace import enqueue, _id
@@ -66,6 +67,42 @@ class MediaProbe:
         if self._gc in gc.callbacks:
             gc.callbacks.remove(self._gc)
         self.loop = self.expected = None
+
+
+class RateExposure:
+    """Per-peer, non-overlapping four-window diagnostic. Never controls media."""
+
+    FIELDS = ('window_ms', 'video_kbps', 'framesDecoded', 'framesReceived',
+              'max_frame_bytes', 'sent_frames', 'freezeCount')
+
+    def __init__(self, peer):
+        self.peer = weakref.ref(peer)
+        self.pending = []
+        self.completed = 0
+        self.latest = None
+
+    def observe(self, row):
+        self.pending.append({k: row.get(k) for k in self.FIELDS})
+        if len(self.pending) < 4:
+            return
+        group, self.pending = self.pending, []
+        self.completed += 1
+        result = self.latest = dict(block=self.completed, valid=0)
+        for w in group:
+            if any(type(w[k]) is not int or not 0 <= w[k] <= 10**10 for k in self.FIELDS[:-1]):
+                return result
+            if not 500 <= w['window_ms'] <= 1800 or not w['max_frame_bytes'] or not w['sent_frames']:
+                return result
+        span = sum(w['window_ms'] for w in group)
+        total = sum(w['window_ms'] * w['video_kbps'] for w in group)
+        decoded = sum(w['framesDecoded'] for w in group)
+        low = sum(w['video_kbps'] < 1100 for w in group) >= 3 and total < 1100 * span
+        result.update(valid=1, span_ms=span, mean_kbps=round(total/span, 2),
+                      low=int(low), decoded_fps=round(decoded*1000/span, 3))
+        if all(type(w['freezeCount']) is int and w['freezeCount'] >= 0 for w in group):
+            freezes = sum(w['freezeCount'] for w in group)
+            result.update(freezes=freezes, low_smooth=int(low and not freezes and decoded*1000 >= 49*span))
+        return result
 
 
 class PerformanceMonitor:
@@ -172,6 +209,7 @@ class PerformanceMonitor:
     def __init__(self,directory):
         self.directory = Path(directory)
         self.windows = deque(maxlen=60)
+        self.exposure = None
         self.last = None
         self.probe = None
         self.last_refresh = None
@@ -184,6 +222,7 @@ class PerformanceMonitor:
         return self.probe
 
     def close(self):
+        self.exposure = None
         if self.probe:
             self.probe.close()
             self.probe = None
@@ -199,7 +238,10 @@ class PerformanceMonitor:
                 dict(tail,time_ms=round(time.time()*1000),validation=True,tx_final=1,
                      release_id=_id(os.getenv('MULTI_AVATAR_RELEASE_ID'))))
 
-    def observe(self, data, turn=None, validation=False, *, pc=None, playout_meter=False, frame_pairs=False):
+    def observe(self, data, turn=None, validation=False, *, pc=None, playout_meter=False, frame_pairs=False, rate_exposure=False):
+        enabled = validation is True and rate_exposure is True and pc is not None
+        if self.exposure is not None and (not enabled or self.exposure.peer() is not pc):
+            self.exposure = None
         now = time.monotonic()
         if not isinstance(data,dict) or (self.last is not None and now-self.last<.5):
             return
@@ -225,6 +267,16 @@ class PerformanceMonitor:
         recover_video(self,pc,now,safe)
         self.last = now
         self.windows.append(safe)
+        if enabled:
+            if self.exposure is None:
+                try:
+                    self.exposure = RateExposure(pc)
+                except TypeError:
+                    pass  # No weak reference support. Never keep the peer alive for diagnostics.
+            if self.exposure is not None:
+                result = self.exposure.observe(safe)
+                if result is not None:
+                    safe = dict(safe, rate_exposure=dict(result))
         area = 'validation-timing' if validation else 'timing'
         enqueue(self.directory/area/'media.jsonl',
                 dict(safe,time_ms=round(time.time()*1000),validation=validation,
@@ -232,5 +284,7 @@ class PerformanceMonitor:
 
     def summary(self):
         return dict(latest=self.windows[-1] if self.windows else None,
+                    **({'rate_exposure': dict(self.exposure.latest)}
+                       if self.exposure and self.exposure.latest and self.exposure.peer() is not None else {}),
                     age_ms=round((time.monotonic()-self.last)*1000) if self.last is not None else None,
                     windows=len(self.windows),stalled=sum(w['state']!='receiving' for w in self.windows))
