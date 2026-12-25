@@ -16,7 +16,9 @@ from zipfile import ZipFile,ZIP_DEFLATED
 HERE=Path(__file__).resolve().parent
 MEDIA={'card.mp4':'a307863b3e361d1cfcdfbe5ef378806c682cd3db922fb8b295a20c084a027c05',
        'year.pcm':'e225caad1e191c604f15eeee6508c549d7dcf116ee9466e8859c1fbb7c624fba'}
-LABEL={'U':444,'Q':445,'V':446,'H':447,'N':452,'S':453}
+LABEL={'U':444,'Q':445,'V':446,'H':447,'N':452,'S':453,'Z':455}
+DIRECT={'H','N','S','Z'}
+PAUSE_SERIES=DIRECT|{'U'}
 # Read-only compatibility for the exact earlier source manifests. New runs
 # always require all current worker digests, including on resume.
 PRIOR_N={'U':'1ee842907c68729c7f76996e82563ba02fa9c2c1d78a3d2923ea2d46c4b6bbaa',
@@ -53,6 +55,8 @@ def check(ok,reason):
 
 def names(key):
     check(key in LABEL,'unknown series')
+    if key=='Z':
+        return names('H')|{'rtc_gap_balance.py'}
     if key=='S':
         return names('H')|{'rtc_meter_lab.cjs','rtc_meter_audit.py'}
     if key=='N':
@@ -67,6 +71,9 @@ def lock(key):
 
 
 def orders(key):
+    if key=='Z':
+        import rtc_gap_balance
+        return rtc_gap_balance.schedule()
     if key=='S':
         import rtc_meter_audit
         return rtc_meter_audit.schedule()
@@ -121,7 +128,9 @@ def package(card,clip,dest):
 def prepare(key,root=HERE):
     meta=json.loads((root/'manifest.json').read_bytes())
     series=meta['series']
-    check(series in (['U','Q'],['U','Q','V'],['U','Q','V','H'],['U','Q','V','H','N'],list(LABEL)) and key in series,'registration')
+    # Keep earlier kits in registration order. Every generation starts with U and Q.
+    check(isinstance(series,list) and len(series)>=2 and
+          series==list(LABEL)[:len(series)] and key in series,'registration')
     expected={'README.txt','rtc_lab_series.py'}|{lock(s)for s in series}
     for s in series:
         expected.update(names(s))
@@ -134,18 +143,18 @@ def prepare(key,root=HERE):
 
 
 def wire(plan,key):
-    if key in ('U','H','N','S'):
+    if key in PAUSE_SERIES:
         return [[e['slot'],e['mode'],e['arm'],int(e['seconds'])]for e in plan]
     return plan
 
 
 def command(key,item):
     args=[sys.executable,'-B','-X','utf8']
-    if key in ('U','H','N','S'):
+    if key in PAUSE_SERIES:
         route='udp' if key=='U' else 'direct'
         job=args+['rtc_lab.py','year.pcm',route,'smooth','--duration',item['seconds'],
                   '--card','card.mp4','--gap',item['mode'],'--condition',item['arm']]
-        if key in ('H','N','S'):
+        if key in DIRECT:
             job+=['--offset',item['offset_ms']]
         if key=='N':
             job+=['--settle']
@@ -189,7 +198,7 @@ def execute(key,item):
     before=gpu()
     start=time.time()
     job=subprocess.run(command(key,item),cwd=HERE,stdin=subprocess.DEVNULL,capture_output=True,
-                       timeout=103 if key in ('U','H','N','S') else 145,
+                       timeout=103 if key in PAUSE_SERIES else 145,
                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     value=dict(slot=item['slot'],gpu=before,start=round(start,3),elapsed=round(time.time()-start,3),
                rc=job.returncode,stderr=len(job.stderr),data=json.loads(job.stdout))
@@ -282,7 +291,10 @@ def audit(key,records,dest):
                 files=recorded
         check(progress(key,plan,files,folders)>0,'no trials')
         lockfile=HERE/lock(key)
-        if key=='S':
+        if key=='Z':
+            from rtc_gap_balance import audit as evaluate
+            runs,groups=evaluate(lockfile,folders,dest)
+        elif key=='S':
             from rtc_meter_audit import audit as evaluate
             runs,groups=evaluate(lockfile,folders,dest)
         elif key in ('U','H','N'):
@@ -294,6 +306,11 @@ def audit(key,records,dest):
     measured=sum(r['state']=='measured' for r in runs)
     paired=sum(g['state']=='paired'for g in groups)
     print(key,measured,'/',len(runs),'measured',paired,'/',len(groups),'paired')
+    if key=='Z':
+        from rtc_gap_balance import comparisons
+        blocks=comparisons(runs)[1]
+        if any(b['state']!='paired' for b in blocks):
+            return False
     return measured==len(runs) and paired==len(groups)
 
 
