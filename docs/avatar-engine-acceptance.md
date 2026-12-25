@@ -1,6 +1,6 @@
 # 数字人引擎验收与回退记录
 
-[阶段与模块计划](avatar-engine-roadmap.md) · [本次基线与评审](avatar-engine-baseline.md)
+[12 月 25 日进展和待开发事项](avatar-engine-offline-progress-1225.md) · [阶段与模块计划](avatar-engine-roadmap.md) · [本次基线与评审](avatar-engine-baseline.md)
 
 [B4 弱网语音与音画同步计划](avatar-engine-rtc-b4-plan.md) · [4090 首轮专项 15 场](avatar-engine-rtc-b4.md)未通过，保留实验开关。
 
@@ -30,6 +30,16 @@
 | [B4.19 首问与长尾](avatar-engine-voice-b419.md) | 回看 974 问，普通六问一 / 四同题差值中位 +239 ms，24 次弱网长尾有 20 次在第一问 | 只读诊断，保留超时和失败 |
 | [B4.25 待机内存定位](avatar-engine-rtc-b425.md) | F01 两个 Opus 调用位置合计每分钟约增加 427.7 KiB，20 分钟六次采样 | 跟踪开销明显，仅作诊断 |
 | [B4.27 Opus 编码隔离复核](avatar-engine-rtc-b427.md) | 94 四场每场跟踪 6 万帧，原版两次各留 876 万字节，候选两次为 0，包与回读时钟一致 | 进入隔离会话验证，未更换部署依赖 |
+| [B4.33 平滑发送](avatar-engine-rtc-b433.md) · [B4.34 音频补偿](avatar-engine-rtc-b434-history.md) | 限速加停顿两轮的提交速率和音频补偿变化方向不同。只加停顿时 8 场均冻结 | 分批仍为独立对照，丢包和补偿单列 |
+| [B4.37 编码与弱网](avatar-engine-rtc-b437.md) | 新组合在限速加停顿时提交速率降低，丢帧和补偿增加 | 保持原编码参数 |
+| [B4.38 失败记录](avatar-engine-rtc-b438.md) · [B4.39 换线核验](avatar-engine-rtc-b439.md) | 待机回切前双向检查，在 12 个不可用目标位置保留正常媒体 | 保留独立验证，暂不改现场线路 |
+| [B4.41 候选采集](avatar-engine-rtc-b441.md) · [B4.42 重试](avatar-engine-rtc-b442-retest.md) | 观察到监听器接入前失败。原 J10、J11 清理超时保留。独立 K 批未复现 | 不改真实退避和收集时限 |
+| [B4.43 过期决定](avatar-engine-rtc-b443.md) · [B4.45 队列](avatar-engine-rtc-b445.md) · [B4.49 复测](avatar-engine-rtc-b449.md) | 活动后过期换线 16 → 0。临时回环队列原视频缺口 474 → 0。[V38](avatar-engine-rtc-b446.md) 接收异常保留 | 不调整共享 TURN，待确认真实线路 |
+| [B4.44 中继](avatar-engine-rtc-b444.md) · [B4.47 直连](avatar-engine-rtc-b447.md) · [B4.52 长测](avatar-engine-rtc-b452.md) | 48 秒重复停顿组提前升档后段冻结总时长 1893 → 752 ms，补偿 64.57 → 146 ms。有停顿的 24 场末尾均未确认恢复 | 保持关闭，不取消首次冻结或语音检查 |
+| [B4.50 历史时机](avatar-engine-rtc-b450.md) · [B4.51 帧对](avatar-engine-rtc-b451.md) · [B4.54 同帧](avatar-engine-rtc-b454.md) | 历史 68 次冻结中仅 5 次事前提示不同。回环长测末尾的主要相对等待变化在收到视频之后 | 仅回放诊断，不能假定现场根因 |
+| [B4.53 观测](avatar-engine-rtc-b453.md) · [B4.48 离线复核](avatar-engine-rtc-b448.md) | A、B 各 152 次读取，新增平均 426.32 字节。11 批 340 场的复核页保留 3 个未完成位置 | 仅限隔离验证，随时关闭 |
+| [B4.55 互换位置](avatar-engine-rtc-b455.md) | 48 场记录完整，32 场主比较后段冻结 4569 → 1271 ms。间隔停顿的后段补偿 21.29 → 39.42 ms，所有场次都有首次冻结 | 保持关闭，继续查首次冻结及实际进度 |
+| [B4 与 E5 接口演练](avatar-engine-overlap.md) | 3 个实现文件的 8 处文本冲突在临时副本处理。新增 7 项，组合共 566 项离线检查通过 | 无部署产物，仍需重新集成和实际回归 |
 
 [帧率和回调计数口径](avatar-engine-rtc-cadence.md)与[直连时段假设](avatar-engine-rtc-clock-protocol.md)用于复核。各行均为研究和开发验证，任何单组改善都不能替代完整回归、真人验收及用户明确发布确认。
 

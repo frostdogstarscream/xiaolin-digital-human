@@ -1,6 +1,8 @@
 # 从 B4 弱网复测到可替换的数字人引擎
 
-2026-12-24 · `codex/avatar-engine-core` · 依据提交 `93dcb81` · **开发计划，尚未执行**
+[12 月 25 日进展和待开发事项](avatar-engine-offline-progress-1225.md)。B4 已执行多轮验证，仍有未通过项。另按用户授权在独立分支以虚构角色试验到 E5。以下保留制定时的计划，原计划的阶段顺序不代表真实验收结果。
+
+2026-12-24 · `codex/avatar-engine-core` · 依据提交 `93dcb81` · **制定时的开发计划**
 
 [总体路线](avatar-engine-roadmap.md) · [B4 首轮报告](avatar-engine-rtc-b4.md) · [拟定场次表](avatar-engine-next-trials.csv) · [验收与回退记录](avatar-engine-acceptance.md)
 
