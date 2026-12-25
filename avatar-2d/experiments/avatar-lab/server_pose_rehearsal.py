@@ -173,8 +173,11 @@ class Visitor(Probe):
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def compare(predictor, pcm, rounds, *, visitor=Visitor, factory=routes, offset=0):
-    clips = [pcm, np.frombuffer(pcm, dtype="<i2")[::-1].tobytes()]
+async def compare(predictor, pcm, rounds, *, visitor=Visitor, factory=routes, offset=0,
+                  other_clip=None):
+    counterpart = (np.frombuffer(pcm, dtype="<i2")[::-1].tobytes()
+                   if other_clip is None else other_clip)
+    clips = [pcm, counterpart]
     require(clips[0] != clips[1], "need distinct synthetic fixtures")
     host = factory(predictor)
     stats = []

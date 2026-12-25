@@ -1,6 +1,6 @@
 # 数字人通用核心引擎重构与小霖迁移
 
-**当前优先级**　独立分支已用虚构角色验证 [E6c 整句](avatar-engine-e6c.md)和 [E6d 分段](avatar-engine-e6d.md)的非 LiveTalking 媒体接口。保持离线。B4 仍需完成实际网络、语音和真人验证，详见核心分支的回归记录。未切入小霖、未发布。参见[原始计划](avatar-engine-next-plan.md)与[先期场次](avatar-engine-next-trials.csv)。
+**当前优先级**　独立分支已用虚构角色验证 [E6c 整句](avatar-engine-e6c.md)和 [E6d 分段](avatar-engine-e6d.md)的非 LiveTalking 媒体接口，补充了 [E6e 独立合成信号对照](avatar-engine-e6e.md)。保持离线。B4 仍需完成实际网络、语音和真人验证，详见核心分支的回归记录。未切入小霖、未发布。参见[原始计划](avatar-engine-next-plan.md)与[先期场次](avatar-engine-next-trials.csv)。
 
 **2026-12-24 · 用户确认范晓晴 D 版通过真人验收。** 已启动迁移准备，先提取通用引擎，范晓晴重新回归通过后再接入小霖。见[基线与评审](avatar-engine-baseline.md)及[验收与回滚记录表](avatar-engine-acceptance.md)。
 

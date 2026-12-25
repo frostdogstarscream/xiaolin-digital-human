@@ -14,7 +14,8 @@ import numpy as np
 
 from local_media import PoseWorker
 from server_pose import SAMPLES, SPEC, routes
-from server_pose_rehearsal import CrossLoop, Visitor, compare, diagnostic_pcm, require, run_media_loop
+from server_pose_rehearsal import (CrossLoop, Visitor, alignment, compare, diagnostic_pcm,
+                                   require, run_media_loop)
 from server_pose_stream import BLOCK, FOLLOWING, LEFT, RIGHT, STREAM, stream_routes
 
 
@@ -90,29 +91,56 @@ class PacedVisitor(Visitor):
         return row
 
 
-async def compare_stream(predictor, rounds, *, extended=False):
+def check_fixtures(a, b):
+    """Reject pairs where one isolated signal alone could trip the cross-talk gate."""
+    if any(not isinstance(x, bytes) or len(x) % 2 or not 32000 <= len(x) <= 7*32000
+           for x in (a, b)):
+        raise ValueError("Use two 1 to 7 second mono PCM16 synthetic fixtures")
+    for source, other in ((a, b), (b, a)):
+        x = np.frombuffer(source, "<i2")
+        y = np.frombuffer(other, "<i2")
+        if not np.any(x) or not np.any(y):
+            raise ValueError("Silent reference")
+        _, overlap = alignment(np.pad(x, len(y)), y)
+        if overlap >= .3:
+            raise ValueError("Ambiguous reference pair with silence padding")
+
+
+async def compare_stream(predictor, rounds, *, extended=False, pair=None):
     if type(rounds) is not int or rounds not in (4, 8, 12):
         raise ValueError("use complete ABBA blocks")
-    pcm = diagnostic_pcm() * (2 if extended else 1)
+    if pair is not None:
+        if extended:
+            raise ValueError("Select one fixture mode")
+        pcm, other = pair
+    else:
+        pcm = diagnostic_pcm() * (2 if extended else 1)
+        other = np.frombuffer(pcm, dtype="<i2")[::-1].tobytes()
+    check_fixtures(pcm, other)
     predictor.baselines = {}
-    for raw in (pcm, np.frombuffer(pcm, dtype="<i2")[::-1].tobytes()):
+    for raw in (pcm, other):
         key = sha256(raw).digest()
         await predictor.predict(raw)
         predictor.baselines[key] = list(predictor.reference[key])
     rows = []
     for n in range(rounds):
         factory = routes if n % 4 in (0, 3) else stream_routes
-        rows.extend(await compare(predictor, pcm, 1, visitor=PacedVisitor, factory=factory, offset=n))
+        rows.extend(await compare(predictor, pcm, 1, visitor=PacedVisitor, factory=factory,
+                                  offset=n, other_clip=other))
     return rows
 
 
 async def main(args):
+    pair = None
+    if args.synthetic_pair:
+        if any(path.stat().st_size > 7*32000 for path in args.synthetic_pair):
+            raise ValueError("Synthetic fixture too large")
+        pair = [path.read_bytes() for path in args.synthetic_pair]
     worker = await PoseWorker.start(args.workspace)
     try:
         predictor = CrossLoop(worker)
-        sessions = await asyncio.to_thread(
-            run_media_loop, asyncio.wait_for(compare_stream(predictor, args.rounds, extended=args.extended),
-                                               30*args.rounds))
+        trial = compare_stream(predictor, args.rounds, extended=args.extended, pair=pair)
+        sessions = await asyncio.to_thread(run_media_loop, asyncio.wait_for(trial, 30*args.rounds))
     finally:
         await worker.close()
     require(worker.closed and not worker.readers and worker.process.returncode == 0, "worker exit")
@@ -122,6 +150,8 @@ async def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("workspace", type=Path)
-    parser.add_argument("--extended", action="store_true")
+    fixtures = parser.add_mutually_exclusive_group()
+    fixtures.add_argument("--extended", action="store_true")
+    fixtures.add_argument("--synthetic-pair", type=Path, nargs=2, metavar=("A", "B"))
     parser.add_argument("--rounds", choices=(4, 8, 12), default=4, type=int)
     print(json.dumps(asyncio.run(main(parser.parse_args())), allow_nan=False))
