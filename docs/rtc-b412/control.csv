@@ -1,0 +1,4 @@
+stage,first,last,recorded,opened,closed,upstream,downstream,opening_failed,io_failed,active,pending,connected
+412,Q00,Q00,1,15,15,288417,327675,0,0,0,0,1
+412,Q01,Q12,12,176,176,3234881,3887205,0,0,0,0,1
+412,Q13,Q24,12,181,181,3451778,3924376,0,1,0,0,1

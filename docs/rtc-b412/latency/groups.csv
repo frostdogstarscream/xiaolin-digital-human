@@ -1,0 +1,9 @@
+kind,batch,mode,arm,position,count,over3s,flagged,slower,sound_median,sound_p95,stop_median,stop_p95,model_median,model_p95,render_median,render_p95,after_notice_median,after_notice_p95,create_median,create_p95,after_create_median,after_create_p95,residual_median,residual_p95
+position,rtc-b412,calibrated,A,1,6,2,1,,2939.5,3920,719.0,846,1010.5,1193,239.0,296,861.5,2294,399.5,465,641.0,873,1.0,59
+position,rtc-b412,calibrated,A,2,12,2,0,,2454.5,3560,730.5,789,736.0,972,238.0,333,720.5,1851,197.5,223,572.5,789,0.0,1
+position,rtc-b412,calibrated,B,1,7,6,0,,3300,4280,732,782,1299,1694,211,243,1116,1847,440,614,862,1252,0,21
+position,rtc-b412,calibrated,B,2,14,2,1,,2620.5,3359,739.0,809,839.0,1044,245.0,270,784.0,1569,178.5,252,670.5,841,0.0,42
+position,rtc-b412,calibrated_rate,A,1,6,1,0,,2744.5,3039,738.5,767,1122.0,1272,240.0,256,733.5,841,411.5,518,721.5,783,0.5,2
+position,rtc-b412,calibrated_rate,A,2,12,0,0,,2235.0,2738,740.5,777,765.0,1206,228.0,295,516.5,743,175.0,228,595.0,1027,0.5,18
+position,rtc-b412,calibrated_rate,B,1,5,2,1,,2930,3439,746,795,1099,1461,238,246,808,1521,415,480,659,981,2,34
+position,rtc-b412,calibrated_rate,B,2,10,1,0,,2384.0,3059,747.0,800,774.5,1003,250.0,325,573.5,1320,153.5,222,583.0,857,0.0,4
