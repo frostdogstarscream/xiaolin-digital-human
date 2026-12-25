@@ -1,0 +1,13 @@
+slot,case,arm,group
+J01,forward-A,A,1
+J02,forward-B,B,1
+J03,forward-B,B,1
+J04,forward-A,A,1
+J05,reverse-A,A,2
+J06,reverse-B,B,2
+J07,reverse-B,B,2
+J08,reverse-A,A,2
+J09,forward-A,A,3
+J10,forward-B,B,3
+J11,forward-B,B,3
+J12,forward-A,A,3

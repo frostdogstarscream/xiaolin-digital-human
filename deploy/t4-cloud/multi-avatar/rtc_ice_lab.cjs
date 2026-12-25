@@ -19,6 +19,7 @@ async function gather(m){
   const start=performance.now(),time=()=>Math.round(performance.now()-start);
   const trace={gathering:null,local:null,completed:null,first:null,
     relay:0,host:0,other:0,end:0,errors:[],overflow:0,success:false};
+  if(m.classify===true)trace.categories=[];
   const pending=window.playLeg(m);
   const pc=window.pc;
   const stamp=()=>{
@@ -36,6 +37,16 @@ async function gather(m){
   const failed=e=>{
     if(trace.errors.length===12){trace.overflow++;return;}
     trace.errors.push([time(),Number.isSafeInteger(e.errorCode)?e.errorCode:0]);
+    // Retain a bounded category, never the potentially identifying error string.
+    if(m.classify===true){
+      const text=typeof e.errorText==='string'?e.errorText.toLowerCase():'';
+      const labels=[['policy',/block|unsafe|denied|forbidden|restricted|prohibit|not allowed/],
+        ['address',/incompatible|not compatible|invalid|address family|interface/],
+        ['resolution',/lookup|resolv|dns/],['quota',/quota|capacity|limit/],
+        ['auth',/credent|auth|nonce/],['timeout',/time.?out|timed out/],
+        ['connect',/connect|unreach|socket/],['allocate',/allocat/]];
+      trace.categories.push(labels.find(([,pattern])=>pattern.test(text))?.[0]||(text?'other':'absent'));
+    }
   };
   let out;
   try{

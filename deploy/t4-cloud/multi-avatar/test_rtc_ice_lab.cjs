@@ -26,3 +26,21 @@ test('an empty gather retains only reduced evidence and removes the listeners',a
     assert(!JSON.stringify(out).includes('private-value'));
   }finally{delete global.window;}
 });
+test('coarse diagnostics separate policy and quota without retaining error text',async()=>{
+  const pc=new EventTarget();
+  pc.iceGatheringState='complete';pc.localDescription={sdp:'v=0'};
+  const messages=['connection failed','blocked','authentication failed','quota','timeout',
+                  'unfamiliar private-value','DNS error'];
+  global.window={pc,controller:{tier:2},playLeg:async()=>{
+    await Promise.resolve();
+    for(const message of messages){
+      pc.dispatchEvent(Object.assign(new Event('icecandidateerror'),{errorCode:701,errorText:message}));
+    }
+    throw Error('音视频候选收集超时');
+  }};
+  try{
+    const out=await gather({attempt:2,classify:true});
+    assert.deepEqual(out.trace.categories,['connect','policy','auth','quota','timeout','other','resolution']);
+    assert(!JSON.stringify(out).includes('private-value'));
+  }finally{delete global.window;}
+});
