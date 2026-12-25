@@ -173,6 +173,10 @@
     return out;
   }
 
+  // Independent of the stats deadline. Only trial peers share a stall
+  // retry deadline within this watcher. No peer, track or measurement crosses.
+  const stallPeers=new WeakSet();
+  function protectStall(pc){stallPeers.add(pc);}
   // An unanswered getStats must not hold the monitor (or another peer)
   // indefinitely. Only the transport's validation flag opts a peer in.
   const protectedPeers=new WeakMap();
@@ -211,6 +215,8 @@
     // A browser stats promise may never settle. Suppress overlapping polls
     // on that peer only. Visibility changes must not multiply stuck reads.
     const polls=new WeakMap();
+    let guarded=false,boundRole,priorRole,retryAfter=-Infinity;
+    const sameRole=()=>!guarded||demo.avatarId===boundRole;
     let last=null,active=null,channel=null,shown,cb,frames,epoch=0;
     let paired=null,recovery=recoveryPlan(),meter=false,meterSequence=0,freezeCheckpoint=null;
     function bind(pc){
@@ -226,8 +232,17 @@
       meter=playoutPeers.has(pc);meterSequence=0;freezeCheckpoint=null;
       frames=(typeof module==='object' && module.exports ? require('./rtc_transport.js') : root.AvatarTransport).frameStats();
       recovery=recoveryPlan(!!demo.checkRoute);
+      guarded=stallPeers.has(pc);
+      boundRole=guarded?demo.avatarId:undefined;
+      if(pc){
+        // A null binding can be just a visibility change. Keep the deadline
+        // through it, but never transfer one between roles or unnamed peers.
+        const named=typeof boundRole==='string'&&boundRole.length>0;
+        if(!named||boundRole!==priorRole)retryAfter=-Infinity;
+        priorRole=named?boundRole:undefined;
+      }
       function frame(_,meta){
-        if(current!==epoch||active!==pc||demo.pc!==pc||demo.ws!==channel)return;
+        if(current!==epoch||active!==pc||demo.pc!==pc||demo.ws!==channel||!sameRole())return;
         frames.observe(meta);
         if(paired){
           try{paired.observe(meta);}catch{paired.reset();}
@@ -246,14 +261,14 @@
         label.textContent='';
         return;
       }
-      if(pc!==active||demo.ws!==channel)bind(pc);
+      if(pc!==active||demo.ws!==channel||!sameRole())bind(pc);
       if(polls.has(pc))return;
       const request={};
       polls.set(pc,request);
       if(meter)meterSequence++;
       const guard=protectedPeers.get(pc);
       const current=epoch;
-      const owned=()=>current===epoch&&demo.pc===pc&&pc===active&&demo.ws===channel&&
+      const owned=()=>current===epoch&&demo.pc===pc&&pc===active&&demo.ws===channel&&sameRole()&&
         !document.hidden&&pc.connectionState==='connected';
       try{
         const data=guard?await readStats(pc,guard,request):await pc.getStats();
@@ -284,7 +299,7 @@
           else row.frame_pairs=paired.read();
         }
         const quiet=idle(demo);
-        recovery.observe(playing,performance.now(),quiet);
+        recovery.observe(playing,performance.now(),quiet,retryAfter);
         if(demo.checkRoute&&row&&snap.route_id)row.route_id=snap.route_id;
         if(meter&&row){
           // A failed optional reading must not suppress normal feedback.
@@ -326,7 +341,10 @@
           video.play().catch(()=>{
             if(owned())document.querySelector('#sound-prompt')?.classList.remove('hidden');
           });
-        }else if(row.reconnect_idle)onStall?.();
+        }else if(row.reconnect_idle&&onStall&&owned()){
+          if(guarded&&priorRole)retryAfter=performance.now()+60000;
+          onStall();
+        }
       }catch{
         if(owned()){last=null;paired?.reset();recovery.reset();}
       }finally{
@@ -361,6 +379,6 @@
       if(bad>=2)restore();
     }};
   }
-  if(typeof module==='object'&&module.exports)module.exports={framePairs,measure,snapshot,trialBuffer,recoveryPlan,idle,watch,protectStats,tracePlayout,playoutWindow};
-  else root.AvatarPerformance={watch,trialBuffer,measure,snapshot,protectStats,tracePlayout};
+  if(typeof module==='object'&&module.exports)module.exports={framePairs,measure,snapshot,trialBuffer,recoveryPlan,idle,watch,protectStats,protectStall,tracePlayout,playoutWindow};
+  else root.AvatarPerformance={watch,trialBuffer,measure,snapshot,protectStats,protectStall,tracePlayout};
 })(globalThis);

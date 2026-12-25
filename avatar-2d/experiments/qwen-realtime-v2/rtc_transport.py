@@ -43,6 +43,7 @@ class TransportPolicy:
     repair_budget: str = ''
     initial_route: str = ''
     verified_release: bool = False
+    stall_cooldown: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -75,6 +76,10 @@ class TransportPolicy:
         if deadline and (deadline!='1' or recovery!='1' or not bundle_host or watch or release
                          or env.get('AVATAR_RTC_PATH_PROOF')):
             raise ValueError('Isolate the media connection deadline trial')
+        cooldown = env.get('AVATAR_RTC_STALL_COOLDOWN','') if trial=='b3' else ''
+        if cooldown and (cooldown!='1' or recovery!='1' or not bundle_host or watch or release
+                         or deadline or env.get('AVATAR_RTC_PATH_PROOF')):
+            raise ValueError('Isolate the cross-peer stall cooldown trial')
         main = env.get('AVATAR_RTC_MAIN','') if trial=='b3' else ''
         rates = env.get('AVATAR_RTC_RATE_METER','') if trial=='b3' else ''
         exposure = env.get('AVATAR_RTC_RATE_EXPOSURE','') if trial=='b3' else ''
@@ -146,7 +151,7 @@ class TransportPolicy:
                    tcp_buffer='hold' if buffer=='1' else buffer,
                    relay_start=bool(start),
                    repair_meter=bool(meter),
-                   relay_recovery=bool(recovery), stats_timeout=bool(watch),
+                   relay_recovery=bool(recovery), stats_timeout=bool(watch), stall_cooldown=bool(cooldown),
                    standby_release=bool(release), verified_release=verified, peer_deadline=bool(deadline),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
                    rate_exposure=bool(exposure), repair_budget=budget, initial_route=initial,
@@ -182,6 +187,7 @@ class TransportPolicy:
                     **({'relay_recovery': True} if self.relay_recovery else {}),
                     **({'stats_timeout': True} if self.stats_timeout else {}),
                     **({'peer_deadline': True} if self.peer_deadline else {}),
+                    **({'stall_cooldown': True} if self.stall_cooldown else {}),
                     **({'standby_release': True} if self.standby_release else {}),
                     **({'verified_release': True} if self.verified_release else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),

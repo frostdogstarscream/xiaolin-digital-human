@@ -2195,6 +2195,8 @@ class Gateway:
                 config['relayRecovery'] = True
                 if getattr(self,'path_proof',None):
                     config['pathProof'] = True
+                if getattr(self.transport,'stall_cooldown',False) and request.remote=='127.0.0.1':
+                    config['stallCooldown'] = True
                 if self.transport.peer_deadline:
                     config['peerDeadline'] = True
                 if self.transport.standby_release:

@@ -262,7 +262,7 @@ function waitForCandidates(pc,retry,relayOnly=false){
   function recoveryPlan(fast=false){
     let stalled=0,reboundAt=null,lastReconnect=-Infinity;
     function reset(){stalled=0;reboundAt=null;}
-    function observe(row,now,idle){
+    function observe(row,now,idle,retryAfter=-Infinity){
       if(!row||!Number.isFinite(row.framesDecoded)||row.window_ms<500||row.window_ms>1800){
         reset();return;
       }
@@ -275,7 +275,7 @@ function waitForCandidates(pc,retry,relayOnly=false){
       if(!idle)return;
       if(reboundAt===null&&stalled>=(fast?2400:3900)){
         reboundAt=stalled;row.recover_stream=1;
-      }else if(reboundAt!==null&&stalled-reboundAt>=(fast?1900:2900)&&now-lastReconnect>=60000){
+      }else if(reboundAt!==null&&stalled-reboundAt>=(fast?1900:2900)&&now-lastReconnect>=60000&&now>=retryAfter){
         lastReconnect=now;row.reconnect_idle=1;
       }
     }
