@@ -2,7 +2,7 @@ from pathlib import Path
 import unittest
 
 from compare_rtc_trials import verify_switch
-from rtc_repair_burst_audit import bursts, MODES, schedule
+from rtc_repair_burst_audit import bursts, MODES, schedule, measure_runtime
 from rtc_trial_dataset import matches_plan
 
 
@@ -15,6 +15,21 @@ def capture(**args):
 
 
 class RepairChecks(unittest.TestCase):
+    def test_missing_browser_is_not_a_disagreement(self):
+        server = dict(repair_burst="yield", media=[capture()])
+        peer = dict(repair_burst="yield", slice_tcp=True)
+        def reason(a, b, n=1):
+            return measure_runtime(a,b,"yield","calibrated",n)["burst_result"]
+        self.assertEqual(reason(server,peer),"measured")
+        self.assertEqual(reason(server,{}),"runtime_missing")
+        self.assertEqual(reason(server,dict(peer,slice_tcp=None)),"runtime_missing")
+        self.assertEqual(reason(dict(server,repair_burst=None),peer),"runtime_missing")
+        self.assertEqual(reason(server,dict(peer,slice_tcp=1)),"runtime_switch")
+        self.assertEqual(reason(server,dict(repair_burst="observe")),"runtime_switch")
+        self.assertEqual(reason(dict(server,repair_burst="observe"),{}),"runtime_switch")
+        self.assertEqual(reason(dict(server,media=[capture(rtx_burst_enabled=0)]),{}),"runtime_switch")
+        self.assertEqual(reason(server,{},2),"coverage")
+
     def test_plan(self):
         root = Path(__file__).resolve().parents[3] / "docs"
         rows = schedule(root / "avatar-engine-rtc-b471-locked.csv")

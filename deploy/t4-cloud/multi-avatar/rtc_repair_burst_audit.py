@@ -70,6 +70,20 @@ def bursts(media, mode, route):
     return out
 
 
+def measure_runtime(stats, peer, mode, route, windows):
+    """Keep a missing browser report distinct from a contradictory switch."""
+    data = bursts(stats.get("media") or [], mode, route)
+    observed = (stats.get("repair_burst"), peer.get("repair_burst"), peer.get("slice_tcp"))
+    if any(v is not None and v != mode for v in observed[:2]) or (
+            observed[2] is not None and observed[2] is not True):
+        data["burst_result"] = "runtime_switch"
+    elif any(v is None for v in observed) and data["burst_result"] != "runtime_switch":
+        data["burst_result"] = "runtime_missing"
+    if data["burst_windows"] != windows:
+        data["burst_result"] = "coverage"
+    return data
+
+
 def analyze(source, plan_path, *, complete=True):
     plans = schedule(plan_path)
     if (source / "plan.csv").read_bytes() != plan_path.read_bytes():
@@ -90,12 +104,7 @@ def analyze(source, plan_path, *, complete=True):
             raise ValueError("Repair mode or slot mismatch")
         stats = w.get("stats") or {}
         peer = (w.get("result") or {}).get("transport") or {}
-        data = bursts(stats.get("media") or [], mode, plan["mode"])
-        if (stats.get("repair_burst") != mode or peer.get("repair_burst") != mode
-                or peer.get("slice_tcp") is not True):
-            data["burst_result"] = "runtime_switch"
-        if data["burst_windows"] != row["windows"]:
-            data["burst_result"] = "coverage"
+        data = measure_runtime(stats, peer, mode, plan["mode"], row["windows"])
         row.update(data)
         if row["status"] == "ok" and data["burst_result"] != "measured":
             row["status"] = "burst_review"
