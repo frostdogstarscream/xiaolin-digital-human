@@ -1,0 +1,5 @@
+kind,batch,mode,arm,position,count,over3s,flagged,slower,sound_median,sound_p95,stop_median,stop_p95,model_median,model_p95,render_median,render_p95,after_notice_median,after_notice_p95,create_median,create_p95,after_create_median,after_create_p95,residual_median,residual_p95
+position,rtc-b491,relay,B,1,7,0,1,,2140,2490,760,784,917,1246,254,335,232,262,384,490,549,863,0,36
+position,rtc-b491,relay,B,2,14,0,0,,1925.0,2160,759.5,803,640.5,879,235.5,335,243.0,348,141.5,214,496.5,743,0.0,1
+position,rtc-b491,relay_tcp,A,1,7,0,0,,2171,2370,713,760,956,1150,230,253,258,316,446,481,624,670,0,14
+position,rtc-b491,relay_tcp,A,2,14,0,0,,1995.0,2501,739.0,804,720.0,838,244.5,279,267.5,877,157.0,214,546.0,719,0.0,20

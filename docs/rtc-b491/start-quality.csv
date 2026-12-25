@@ -1,0 +1,15 @@
+slot,run,build,block,mode,config,status,evidence,windows,span_ms,mean_kbps,under_limit,low,initial_peak_bytes,peak_bytes,sent,received,decoded,video_lost,video_lost_windows,audio_lost,audio_lost_windows,freezeCount,freezeCount_windows,freeze_ms,freeze_ms_windows,rtt_ms,rtt_ms_windows,audio_buffer_ms,audio_buffer_ms_windows,video_buffer_ms,video_buffer_ms_windows
+I00,cf9f39628601-relay_tcp,e71ded499d7d,I0,relay_tcp,b4upgrade,ok,ok,4,3999,4462.73,2,0,39367,48237,216,200,200,0,4,0,4,0,4,0,4,20,4,70,4,54,4
+I01,97cf96833611-relay,e71ded499d7d,I0,relay,b4stats,ok,ok,4,4000,4471.75,2,0,36244,44908,214,200,200,0,4,0,4,0,4,0,4,68,4,97,4,54,4
+I02,09fc73c544b7-relay_tcp,e71ded499d7d,I1,relay_tcp,b4upgrade,ok,ok,4,4001,4452.0,2,0,39367,48237,214,200,200,0,4,0,4,0,4,0,4,20,4,60,4,52,4
+I03,3eca4d575223-relay,e71ded499d7d,I1,relay,b4stats,ok,ok,4,4000,4429.94,2,0,36244,44908,217,200,200,0,4,0,4,0,4,0,4,21,4,59,4,51,4
+I04,f6be21228691-relay,e71ded499d7d,I1,relay,b4stats,ok,ok,4,3999,4491.29,2,0,34998,44893,209,204,204,19,4,0,4,0,4,0,4,24,4,121,4,43,4
+I05,1028a8bb54c3-relay_tcp,e71ded499d7d,I1,relay_tcp,b4upgrade,ok,ok,4,4001,3643.86,2,0,39136,48227,236,202,201,28,4,0,4,0,4,0,4,26,4,78,4,53,4
+I06,845851f4c37a-relay_tcp,e71ded499d7d,I2,relay_tcp,b4upgrade,ok,ok,4,4000,7271.68,0,0,34998,52129,210,65,71,1898,4,26,4,3,4,2294,4,106,4,217,4,809,4
+I07,654ab43f1e84-relay,e71ded499d7d,I2,relay,b4stats,ok,ok,4,4000,4474.57,2,0,39136,48227,212,200,199,0,4,0,4,0,4,0,4,27,4,50,4,53,4
+I08,09c1fca04a8e-relay,e71ded499d7d,I2,relay,b4stats,ok,ok,4,4000,5986.64,0,0,38998,38998,206,169,162,679,4,6,4,2,4,727,4,93,4,173,4,200,4
+I09,a3cf913e08c9-relay_tcp,e71ded499d7d,I2,relay_tcp,b4upgrade,ok,ok,4,3999,8046.38,0,0,35000,44851,216,198,198,30,4,0,4,0,4,0,4,20,4,53,4,62,4
+I10,1ae960990186-relay_tcp,e71ded499d7d,I3,relay_tcp,b4upgrade,ok,ok,4,4001,4419.51,2,0,38998,48227,214,201,200,0,4,0,4,0,4,0,4,21,4,60,4,51,4
+I11,784f47781674-relay,e71ded499d7d,I3,relay,b4stats,ok,ok,4,4000,4433.46,2,0,38998,48227,211,200,199,0,4,0,4,0,4,0,4,23,4,50,4,51,4
+I12,87f876e044a4-relay,e71ded499d7d,I3,relay,b4stats,ok,ok,4,3998,4419.93,2,0,39031,48087,215,199,199,0,4,0,4,0,4,0,4,21,4,60,4,51,4
+I13,552cf555d0e0-relay_tcp,e71ded499d7d,I3,relay_tcp,b4upgrade,ok,ok,4,4000,4489.3,2,0,39031,48087,213,200,199,0,4,0,4,0,4,0,4,26,4,50,4,51,4

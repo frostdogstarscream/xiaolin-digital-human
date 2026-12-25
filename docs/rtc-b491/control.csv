@@ -1,0 +1,3 @@
+stage,first,last,recorded,opened,closed,upstream,downstream,opening_failed,io_failed,active,pending,connected
+491,I00,I01,2,43,43,919143,713008,0,0,0,0,1
+491,I02,I13,12,260,260,5525517,4276726,0,0,0,0,1
