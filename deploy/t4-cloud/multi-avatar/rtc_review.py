@@ -9,6 +9,7 @@ import re
 from compare_rtc_trials import summarize
 from rtc_latency import read, MODEL
 from rtc_trial_report import export as trace
+from rtc_playout_history import counters, balanced
 
 
 LABELS = {
@@ -77,9 +78,12 @@ def comparisons(root,runs,turns):
             if checked != record.get("summary",record):
                 raise ValueError("Recorded strict result no longer matches trial rows")
             used.update(blocks)
+            result = group_view(checked)
+            for arm in ('A','B'):
+                result[arm]['conceal_ms'] = balanced(runs,blocks,arm)
             out.append(dict(mode=token(mode), blocks=[token(b) for b in blocks],
                             experiment=token(record.get("switch"),optional=True),
-                            results=group_view(checked)))
+                            results=result))
     return out
 
 
@@ -97,6 +101,7 @@ def collect(root,key,seen):
             if (c["reason"] == "guard_stop" and c.get("complete_summary")=="0"
                     and c.get("summary_count")==""):
                 stops[c["run"]] = (c.get("slot"), c.get("scenario"))
+    playout = counters(root,rows)
     timings = defaultdict(list)
     for item in turns:
         timings[item["run"]].append({k:number(item.get(k)) for k in TIMES})
@@ -116,6 +121,7 @@ def collect(root,key,seen):
         item.update({k:token(r.get(k),optional=True)
                      for k in ("build","wake_status","ice","protocol","relay")})
         item.update({k:number(r.get(k)) for k in NUMBERS})
+        item.update(playout[run])
         replies = timings.pop(run,[])
         if (item["questions"] not in (None,len(replies)) or
                 (item["status"]=="ok" and item["questions"] is None) or

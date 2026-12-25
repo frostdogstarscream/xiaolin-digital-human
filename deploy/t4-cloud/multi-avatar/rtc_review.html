@@ -120,6 +120,9 @@ const middle=x=>median(x.answers.map(y=>y.firstMs));
 const long=x=>x.answers.some(q=>q.firstMs>=3000);
 const freeze=x=>(x.freeze_ms??0)>0||x.window_freeze_ms>0||x.freezes>0;
 const loss=x=>x.video_lost>0||x.audio_lost>0||x.window_vloss>0||x.window_aloss>0;
+const compensation=x=>isOk(x)&&x.route_ok===1&&Number.isSafeInteger(x.concealed)&&x.concealed>=4800;
+const quietLoss=x=>compensation(x)&&[x.video_lost,x.audio_lost,x.window_vloss,x.window_aloss].every(v=>v===0);
+const msFor=n=>value(Number.isSafeInteger(n)?n/48:null);
 const options=(id,pairs)=>$(id).replaceChildren(...pairs.map(([key,name])=>new Option(name,key)));
 const fmt=(x,k)=>value(x[k]), choice=()=>byKey($("batch").value).strict[+$("contrast").value];
 const chip=x=>'<span class="pill '+(isOk(x)?'':'warn')+'">'+status(x)+'</span>';
@@ -180,11 +183,11 @@ function drawContrast(){
   <p class="notice">每一行独立缩放。B 相对 A，首声 P95 ${abGuide(a.p95,b.p95," 毫秒")}，冻结累计 ${abGuide(a.freeze_ms,b.freeze_ms," 毫秒")}。</p>
  <div class="framed mt"><h3>怎样解读</h3>
  <p class="notice">请同时核对丢包和丢弃帧。若 B 的首声更快，但画面或声音损失增加，仍要复查。每个配对组均可追溯到原场次。</p></div>`;
- const items=[["解码 FPS","decode_fps"],["提交 FPS","submit_fps"],["回调 FPS","callback_fps"],["音画偏差 P95 · ms","av_p95"],["视频丢包","video_lost"],["音频丢包","audio_lost"],["丢弃帧","dropped"],["累计秒数","seconds"]];
+ const items=[["解码 FPS","decode_fps"],["提交 FPS","submit_fps"],["回调 FPS","callback_fps"],["音画偏差 P95 · ms","av_p95"],["视频丢包","video_lost"],["音频丢包","audio_lost"],["音频补偿中位数 · ms","conceal_ms"],["丢弃帧","dropped"],["累计秒数","seconds"]];
  $("pairData").innerHTML=`<div class="row"><h2>交付质量</h2><span class="small">A / B / B / A</span></div>
  ${table(["指标","A","B"],items.map(([n,k])=>[n,fmt(a,k),fmt(b,k)]))}
  <div class="notice">组号　${config.blocks.join("　")}<br>A　<span class="key">${a.build}</span>　B　<span class="key">${b.build}</span></div>
- <div class="help mt">提交到合成器的帧数、浏览器回调次数和物理屏幕刷新是不同指标。对照结果不替代真人验收。</div>`;
+ <div class="help mt">音频补偿按 48 kHz 折算。它不能确定丢了哪些字。提交帧数与回调次数均无法证明物理屏幕刷新效果。</div>`;
 }
 if(comparisons.length){
  options("batch",comparisons.map(x=>[x.key,label(x)]));
@@ -195,6 +198,8 @@ if(comparisons.length){
 }else document.querySelector('[data-view="comparison"]').hidden=true;
 const filters={
  all:["所有记录",()=>true], review:["未完成或需复查",x=>!isOk(x)],
+ compensation:["音频补偿 ≥ 100 ms",compensation], quietLoss:["未报丢包且补偿 ≥ 100 ms",quietLoss],
+ quietFreeze:["未报丢包及冻结且补偿 ≥ 100 ms",x=>quietLoss(x)&&[x.freezes,x.freeze_ms,x.window_freeze_ms].every(n=>n===0)],
  freezes:["出现冻结",freeze], loss:["出现丢包",loss], slow:["首声 ≥ 3 秒",long],
  wake:["唤醒异常",x=>["late","no_sound_observed"].includes(x.wake_status)||x.reason.includes("wake")],
  speech:["误拆或截断",x=>/split|truncated/.test(x.reason)],
@@ -219,6 +224,7 @@ function display(x){
  const line=(txt,v)=>`<div><small>${txt}</small><strong>${v}</strong></div>`;
  const f=x.freeze_ms??x.window_freeze_ms;
  const wm=x.freeze_ms==null&&f!=null;
+ const observed=n=>n==null?"缺测":value(n);
  const v=x.video_lost??x.window_vloss, a=x.audio_lost??x.window_aloss;
  const base=byKey(x.stage), letters=x.arm+" · "+(x.config==="A"?"D 版原配置":x.config);
  const w={late:"迟到",no_sound_observed:"未测到声音",on_time:"准时",unmeasured:"未测量"};
@@ -239,7 +245,10 @@ function display(x){
  ${line("音画偏差 P95 · ms",value(x.av_p95))}
  ${line("唤醒",w[x.wake_status]||"—")}
  ${line("记录时长 · 秒",value(x.seconds))}
+ ${line("音频补偿 · 样本",value(x.concealed))}
+ ${line("折算补偿 · ms",msFor(x.concealed))}
  </div>
+ ${x.concealed!=null||x.periods?'<details class="mt"><summary>查看音频补偿的采样区间</summary><p class="notice">问答前后两次统计相减，按 48 kHz 折算补偿量。补偿可能分散在多处，也可能处于静音段。100 毫秒仅用于排查。不能据此判断丢字。两份丢包统计均为零才计入未报丢包筛选。</p>'+table(["统计来源","视频丢包","音频丢包","冻结 ms"],[["问答区间",observed(x.video_lost),observed(x.audio_lost),observed(x.freeze_ms)],["监控窗口",observed(x.window_vloss),observed(x.window_aloss),observed(x.window_freeze_ms)]])+'<p class="notice">页面独立采样 '+value(x.periods)+' 段，约每 2 秒一次。首段 '+msFor(x.period_first)+' ms，后续累计 '+msFor(x.period_later)+' ms，单段最大 '+msFor(x.period_peak)+' ms。起止时间与问答不同，两份结果分开看。</p></details>':""}
  <div class="row mt"><h3>逐问首声</h3><small>毫秒</small></div>
  ${!measured.length?'<div class="notice">缺少可核对的逐问首声记录。</div>':table(["问","识别","模型","渲染","浏览器","总计"],measured)}
  ${x.answers.some(q=>q.stop_to_created_ms!=null||q.created_to_pcm_ms!=null)?'<details class="mt"><summary>查看千问响应分段</summary>'+table(["问","等待创建","创建后至首包","模型合计"],segments)+'<p class="notice">以服务端收到的停说、创建和首个音频事件计时，单位为毫秒。取整可产生微小差值。</p></details>':""}
