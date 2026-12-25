@@ -27,6 +27,10 @@ def direct_schedule():
             for i,(name,offset) in enumerate(seq+seq[::-1]) for n,arm in enumerate('ABBA',1)]
 
 
+def settle_schedule():
+    return [dict(p,slot='N'+p['slot'][1:],seconds='48',offset_ms='0',cutoff='4')for p in schedule()]
+
+
 def check_queue(r,profile,offset=None):
     queue=r['holds']
     if offset is not None:
@@ -164,8 +168,9 @@ INPUTS={'rtc_gap_shape.py','rtc_gap_pattern.py','rtc_gap_client.cjs','rtc_transp
         'rtc_lab_audit.py','rtc_lab_playout.py','rtc_gap_audit.py'}
 
 
-def audit(lock,folders,dest,*,direct=False):
-    plans=direct_schedule() if direct else schedule()
+def audit(lock,folders,dest,*,direct=False,settle=False):
+    require(not settle or direct,'settle scope')
+    plans=settle_schedule() if settle else direct_schedule() if direct else schedule()
     with lock.open(encoding='utf8',newline='') as f:
         require(list(csv.DictReader(f))==plans,'lock')
     files=None
@@ -173,6 +178,8 @@ def audit(lock,folders,dest,*,direct=False):
         hashes=json.loads((folder/'plan.json').read_bytes())['files']
         if direct:
             require('rtc_direct_hold.py' in hashes,'direct_hook')
+        if settle:
+            require('rtc_settle_audit.py' in hashes,'settle_monitor')
         require(INPUTS<=set(hashes) and (files is None or hashes==files),'inputs')
         files=hashes
     data,ids=load_batches(folders,plans)
@@ -192,6 +199,9 @@ def audit(lock,folders,dest,*,direct=False):
     for label,table in [('hints',hints),('holds',shapes)]:
         if table:
             write_csv(dest/(label+'.csv'),table)
+    if settle:
+        from rtc_settle_audit import postcheck
+        postcheck(dest)
     return runs,pairs
 
 
@@ -201,7 +211,8 @@ if __name__=='__main__':
     parser.add_argument('dest',type=Path)
     parser.add_argument('batches',type=Path,nargs='+')
     parser.add_argument('--direct',action='store_true')
+    parser.add_argument('--settle',action='store_true')
     args=parser.parse_args()
-    rows,groups=audit(args.lock,args.batches,args.dest,direct=args.direct)
+    rows,groups=audit(args.lock,args.batches,args.dest,direct=args.direct,settle=args.settle)
     print(sum(x['state']=='measured'for x in rows),'measured',
           sum(t['state']=='paired' for t in groups),'paired')

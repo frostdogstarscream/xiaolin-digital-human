@@ -210,11 +210,14 @@ async def run(args, debug):
     condition=getattr(args,'condition',None)
     offset=getattr(args,'offset',None)
     direct=None
+    settle=getattr(args,'settle',False)
+    if settle and not (mode=='direct' and offset==0 and gap and condition and args.duration==48):
+        raise ValueError('Only the registered 48s direct recovery trial is permitted')
     if gap or condition or offset is not None:
         from rtc_gap_shape import GapRelay,PROFILES
         if (gap not in PROFILES or condition not in ('A','B') or
                 not (mode=='udp' and offset is None or mode=='direct' and offset in (0,650)) or
-                arm!='smooth' or args.profile or not args.card or args.duration!=18):
+                arm!='smooth' or args.profile or not args.card or args.duration!=(48 if settle else 18)):
             raise ValueError('Only the stand-alone 18s UDP experiment is permitted')
     if not 2 <= args.duration <= 100:
         raise ValueError("Trial out of range")
@@ -387,6 +390,7 @@ def main():
     parser.add_argument('--gap',choices=('clean','once','cluster','spaced'))
     parser.add_argument('--condition',choices=('A','B'))
     parser.add_argument('--offset',type=int,choices=(0,650))
+    parser.add_argument('--settle',action='store_true')
     args = parser.parse_args()
     debug = {}
     try:
