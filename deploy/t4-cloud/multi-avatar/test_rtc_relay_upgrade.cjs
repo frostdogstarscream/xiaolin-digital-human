@@ -147,3 +147,73 @@ test('hold only one waiting TCP monitor read and preserve external stats and fra
   assert.equal(e.afterHeldMs,16900);
   assert.equal(f(),17);assert.equal(e.statsLater,2);
 });
+
+test('only the marked data peer withholds the alternative answer while media stays up',async()=>{
+  const w=harness('proof-held');
+  const current=w.qwenDemo.pc={connectionState:'connected'};
+  w.qwenDemo.pathProof={};
+  const p=new w.RTCPeerConnection(2,true);
+  p.getTransceivers=()=>[];
+  let original=0;
+  p.setRemoteDescription=async()=>{ original++; };
+  p.getStats=async()=>new Map();
+  await p.setLocalDescription();
+  const e=w.trialEvents[0];
+  assert.ok(e.data&&e.probe&&e.liveStart&&e.proofBound);
+  void p.setRemoteDescription({sdp:'sensitive value'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(original,0);
+  assert.equal(e.held,true);
+  assert.equal(current.connectionState,'connected');
+  p.close();
+  assert.equal(e.liveEnd,true);
+  let observe;
+  w.AvatarPathProof={watch(opts){observe=opts.observe;}};
+  w.AvatarPathProof.watch({});
+  observe({tier:1,ok:false,reason:'timeout',private:'sensitive value'});
+  observe({tier:1,ok:true,reason:'confirmed'});
+  assert.equal(e.accepted,false);
+  assert.equal(e.reason,'timeout');
+  assert.ok(!JSON.stringify(e).includes('sensitive'));
+  assert.equal(e.idleClose,true);
+});
+
+test('two-way proof records direction and lifetime without transport addresses',async()=>{
+  for(const selected of [true,false]){
+    const w=harness('proof-direct');
+    w.qwenDemo.pc={connectionState:'connected'};
+    w.qwenDemo.pathProof={};
+    const p=new w.RTCPeerConnection(1,true);
+    p.getTransceivers=()=>[];
+    p.setRemoteDescription=async()=>{};
+    const stats=new Map([
+      ['t',{type:'transport',dtlsState:'connected',selectedCandidatePairId:'pair'}],
+      ['pair',{nominated:true,state:'succeeded',bytesSent:10,bytesReceived:selected?20:0,
+               localCandidateId:'l',remoteCandidateId:'r'}],
+      ['l',{candidateType:'prflx',protocol:'udp',address:'sensitive'}],
+      ['r',{candidateType:'host',protocol:'udp',address:'sensitive'}],
+    ]);
+    p.getStats=async()=>stats;
+    await p.setLocalDescription();
+    await p.setRemoteDescription({});
+    assert.equal(await p.getStats(),stats);
+    w.qwenDemo.pc={connectionState:'connected'};
+    p.close();
+    const [e]=w.trialEvents;
+    assert.equal(e.twoWay,selected);
+    assert.equal(e.liveEnd,false);
+    assert.ok(e.answerMs<=e.checkedMs && e.checkedMs<=e.closedMs);
+    assert.ok(!JSON.stringify(e).includes('sensitive'));
+  }
+});
+
+test('data-only instrumentation is absent on existing probes and non-loopback pages',async()=>{
+  const old=harness('recover');
+  const direct=new old.RTCPeerConnection(1,true);
+  await direct.setLocalDescription();
+  assert.equal(old.trialEvents[0].data,undefined);
+  assert.equal(Object.hasOwn(old,'AvatarPathProof'),false);
+  const other=harness('proof-held','https://127.0.0.1:6444');
+  assert.equal(other.trialEvents,undefined);
+  assert.equal(Object.hasOwn(other,'AvatarPathProof'),false);
+});
