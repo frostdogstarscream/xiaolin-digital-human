@@ -20,10 +20,15 @@ VARIANTS = {
 }
 
 
+# Follow-up: change only the size of the VBV at the same maximum bitrate.
+BUFFERS = {f'B6{n:03}': (6800,'p4',None,n*68) for n in (12,18,24,36,48,60,80,100)}
+
+
 def options(variant):
-    if variant not in VARIANTS:
+    pool = VARIANTS if variant in VARIANTS else BUFFERS
+    if variant not in pool:
         raise ValueError('Expected registered variant')
-    rate,preset,passes,buffer = VARIANTS[variant]
+    rate,preset,passes,buffer = pool[variant]
     opts = {'profile':'main','preset':preset}
     if passes:
         opts.update(multipass=passes)

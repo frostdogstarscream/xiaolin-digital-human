@@ -1,14 +1,15 @@
 """Predeclared screening order and independent shifted-card checks."""
 from rtc_grid_audit import assess
-from rtc_grid_variants import VARIANTS
+from rtc_grid_variants import VARIANTS,BUFFERS
 from rtc_lab_audit import require, count, write_csv
 
 
 def cases(variants,stage):
     require(stage in ('scan','confirm','shift'),'stage')
-    require(variants and variants==[k for k in VARIANTS if k in variants],'variants')
+    group = BUFFERS if variants and variants[0] in BUFFERS else VARIANTS
+    require(variants and variants==[k for k in group if k in variants],'variants')
     if stage=='scan':
-        require(variants==list(VARIANTS),'complete_scan')
+        require(variants==list(group),'complete_scan')
     checks = {'scan':[('AB',0)], 'confirm':[('BA',0)], 'shift':[('AB',125),('BA',125)]}
     return [(f'{name}{order}{offset}',name,order,offset)
             for name in variants for order,offset in checks[stage]]

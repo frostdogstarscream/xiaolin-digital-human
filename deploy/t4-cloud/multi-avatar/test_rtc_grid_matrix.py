@@ -1,6 +1,6 @@
 import unittest
 from rtc_grid_matrix import cases,review,rank
-from rtc_grid_variants import VARIANTS,options
+from rtc_grid_variants import BUFFERS,VARIANTS,options
 from test_rtc_grid_audit import sample
 
 
@@ -23,6 +23,17 @@ class MatrixTests(unittest.TestCase):
             options('override')
         self.assertEqual(options('P4B53')[1]['bufsize'],'1590k')
         self.assertEqual(options('P5Q62')[1]['multipass'],'qres')
+
+    def test_separate_buffer_schedule(self):
+        self.assertEqual(len(cases(list(BUFFERS),'scan')),8)
+        for name,duration in zip(BUFFERS,[120,180,240,360,480,600,800,1000],strict=True):
+            rate,opts=options(name)
+            self.assertEqual(rate,6800000)
+            self.assertEqual(opts['maxrate'],'6800k')
+            self.assertEqual(opts['bufsize'],f'{duration*68//10}k')
+        for mixed in [['B6012','P4Q68'],['P4Q68','B6100']]:
+            with self.assertRaises(ValueError):
+                cases(mixed,'confirm')
 
     def test_records(self):
         selected,metrics,frames=review(records(),['P4Q68'],'shift')
