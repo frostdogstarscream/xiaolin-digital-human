@@ -100,9 +100,13 @@ def blockage(leg,entry):
 
 
 def check(data,name):
-    require(data['scenario']==name and data['full'] is True and name in SCENARIOS and 'error' not in data
+    require(name in SCENARIOS,'case')
+    return validate_media(data,name,SCENARIOS[name],check_votes)
+
+
+def validate_media(data,name,entries,check_probe):
+    require(data['scenario']==name and data['full'] is True and 'error' not in data
             and data['released'] is True and data['external']==data['scriptErrors']==0,'execution')
-    entries=SCENARIOS[name]
     require(len(data['legs'])==len(entries),'legs')
     rows,probes=[],[]
     planned,now=None,0
@@ -123,7 +127,7 @@ def check(data,name):
         else:
             require('sink' not in leg,'unexpected_sink')
             details=playback(leg,entry)
-            now,planned=check_votes(entry,leg['probes'],now)
+            now,planned=check_probe(entry,leg['probes'],now)
             probes.extend(dict(leg=index,**v) for v in leg['probes'])
         rows.append(dict(leg=index,route=entry.tier,attempt=entry.attempt,blocked=int(entry.block),
                          planned=leg['planned'],next_tier=planned,elapsed=leg['elapsed'],close=release['ms'],
@@ -172,16 +176,21 @@ def export(rows,dest):
 
 
 def audit(lock,folders,dest):
+    return export(read_batches(lock,folders,schedule()),dest)
+
+
+def read_batches(lock,folders,expected,extra=()):
     import csv
     import json
     import hashlib
     from rtc_lab_audit import MEDIA
     with lock.open(encoding='utf8',newline='') as f:
         plans=list(csv.DictReader(f))
-    require(plans==schedule(),'schedule')
+    require(plans==expected,'schedule')
     required={'rtc_route_lab.cjs','rtc_route_lab.py','rtc_route_audit.py','rtc_transport.js',
               'rtc_lab.py','rtc_lab_receiver.cjs','rtc_lab_turn.py','rtc_transport.py',
               'rtc_clock_sender.py','rtc_lab_audit.py','encoder50.py','video_policy.py'}
+    required.update(extra)
     files=None
     collected=[]
     for folder in folders:
@@ -199,11 +208,12 @@ def audit(lock,folders,dest):
             have.remove(slot)
             raw=(folder/f'{slot}.json').read_bytes()
             packet=json.loads(raw)
-            require(packet['slot']==slot and packet['data']['scenario']==p['case'],'identity')
+            require(packet['slot']==slot and packet['data']['scenario']==p['case']
+                    and packet['data'].get('arm')==p.get('arm'),'identity')
             packet['digest']=hashlib.sha256(raw).hexdigest()
             collected.append(packet)
         require(not have,'order')
-    return export(zip(plans,collected+[None]*(len(plans)-len(collected))),dest)
+    return list(zip(plans,collected+[None]*(len(plans)-len(collected))))
 
 
 if __name__=='__main__':

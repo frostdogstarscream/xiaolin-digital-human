@@ -19,13 +19,13 @@ from rtc_transport import EncoderRates
 
 
 @asynccontextmanager
-async def browser():
+async def browser(driver=None):
     import subprocess
     env = os.environ.copy()
     modules = Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules'
     if (modules/'playwright').is_dir():
         env['NODE_PATH'] = str(modules)
-    node = await asyncio.create_subprocess_exec('node',str(Path(__file__).with_suffix('.cjs')),
+    node = await asyncio.create_subprocess_exec('node',str(driver or Path(__file__).with_suffix('.cjs')),
         stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,
         limit=8*1024*1024,env=env,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     try:
@@ -75,6 +75,29 @@ def substitute(sdp,port):
     return result
 
 
+class RouteRelay(LabTurn):
+    """Bound teardown of our disposable relay after both media peers are closed."""
+    async def __aexit__(self,*exc):
+        writer=self.client
+        task=asyncio.create_task(super().__aexit__(*exc))
+        try:
+            await asyncio.wait_for(asyncio.shield(task),4)
+        except (asyncio.TimeoutError,asyncio.CancelledError):
+            # Only a writer accepted on this loopback server. A late or hung
+            # drain must invalidate this leg, never leak into a new connection.
+            self.counts['close_timeout']=1
+            if writer:
+                writer.transport.abort()
+            if self.server:
+                self.server.close()
+            for sock in (self.front,self.peer):
+                if sock:
+                    sock.close()
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+            raise
+
+
 class Reflector(LabTurn):
     """A disposable mapping on our own second socket, modelling a STUN response.
 
@@ -103,10 +126,10 @@ async def probe(node,label):
                     media=server.counts['outbound']+server.counts['inbound'],**result)
 
 
-async def connect(node,entry,record,sound,card,base):
+async def connect(node,entry,record,sound,card,base,probe_fn=probe):
     async with AsyncExitStack() as stack:
-        udp = await stack.enter_async_context(LabTurn('udp'))
-        tcp = await stack.enter_async_context(LabTurn('tcp'))
+        udp = await stack.enter_async_context(RouteRelay('udp'))
+        tcp = await stack.enter_async_context(RouteRelay('tcp'))
         record['stage']='choose'
         offer = await request(node,'choose',attempt=entry.attempt,control=entry.control,
                               pin=entry.pin,udp=udp.settings(),tcp=tcp.settings())
@@ -171,7 +194,7 @@ async def connect(node,entry,record,sound,card,base):
                 record['stage']='probe'
                 record['probes']=[]
                 for label in entry.probes:
-                    record['probes'].append(await probe(node,label))
+                    record['probes'].append(await probe_fn(node,label))
                     await sample()
                 for _ in range(3):
                     await asyncio.sleep(1)
@@ -193,7 +216,8 @@ async def connect(node,entry,record,sound,card,base):
                 track.stop()
         record['client_closed']=(await request(node,'end'))['closed']
         record['spare']=sum(item.counts['allocations'] for item in (udp,tcp) if item is not relay)
-        record['stage']='done'
+        record['stage']='relay_close'
+    record['stage']='done'
 
 
 async def execute(args,result):

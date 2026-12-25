@@ -163,4 +163,4 @@ async function main(){
   }finally{lines.close();await browser.close();}
 }
 if(require.main===module)main().catch(()=>{emit({error:'route_lab'});process.exitCode=1;});
-module.exports={validate};
+module.exports={validate,drive};
