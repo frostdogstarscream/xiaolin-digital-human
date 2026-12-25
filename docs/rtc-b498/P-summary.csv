@@ -1,0 +1,9 @@
+trial,mode,arm,attempts,complete,some_low,some_smooth,measured,measured_ms,unknown,partial,first_low,later_low,low,low_ms,low_missing_freeze,low_smooth,first_missing,longest_ms
+P,ordinary,A,6,6,5,5,78,312003,0,4,0,39,39,156002,0,39,0,44001
+P,ordinary,B,6,6,1,1,78,311944,0,7,0,3,3,12000,0,3,0,12000
+P,relay,A,6,6,3,3,42,167981,0,7,0,10,10,40002,0,10,0,16001
+P,relay,B,6,6,1,1,42,167999,0,6,0,4,4,16002,0,4,0,16002
+P,relay_tcp,A,6,6,5,5,42,167999,0,8,0,19,19,76001,0,19,0,19999
+P,relay_tcp,B,6,6,1,1,42,167998,0,8,0,5,5,20001,0,5,0,20001
+P,calibrated,A,6,6,0,0,42,168003,0,10,0,0,0,0,0,0,0,0
+P,calibrated,B,6,6,1,1,42,167994,0,7,0,5,5,19999,0,4,0,19999

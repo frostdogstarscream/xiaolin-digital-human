@@ -1,0 +1,5 @@
+stage,first,last,recorded,opened,closed,upstream,downstream,opening_failed,io_failed,active,pending,connected
+417,P00,P03,4,61,61,1808493,1351652,0,0,0,0,1
+417,P04,P19,16,247,247,5478969,5364552,0,0,0,0,1
+417,P20,P35,16,249,249,5471123,5366805,0,0,0,0,1
+417,P36,P51,16,247,247,5469448,5363558,0,0,0,0,1
