@@ -34,6 +34,7 @@ class TransportPolicy:
     rate_meter: bool = False
     media_clock: bool = False
     playout_meter: bool = False
+    send_time: str = ''
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -63,6 +64,9 @@ class TransportPolicy:
         rates = env.get('AVATAR_RTC_RATE_METER','') if trial=='b3' else ''
         clock = env.get('AVATAR_RTC_MEDIA_CLOCK','') if trial=='b3' else ''
         playout = env.get('AVATAR_RTC_PLAYOUT_METER','') if trial=='b3' else ''
+        send_time = env.get('AVATAR_RTC_SEND_TIME','') if trial=='b3' else ''
+        if send_time and (send_time not in ('observe','pace') or rates!='1'):
+            raise ValueError('Send-time trial requires the isolated encoder rate trace')
         if playout and (playout!='1' or env.get('AVATAR_RTC_SLICE')!='1' or main or recovery or meter
                         or clock or rates or start or buffer or any(env.get(k)=='1' for k in (
                             'AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
@@ -102,7 +106,7 @@ class TransportPolicy:
                    relay_recovery=bool(recovery), stats_timeout=bool(watch),
                    standby_release=bool(release),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
-                   playout_meter=bool(playout),
+                   playout_meter=bool(playout), send_time=send_time,
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -121,6 +125,7 @@ class TransportPolicy:
                     **({'relay_start': '5m'} if self.relay_start else {}),
                     **({'repair_meter': True} if self.repair_meter else {}),
                     **({'rate_meter': True} if self.rate_meter else {}),
+                    **({'send_time': self.send_time} if self.send_time else {}),
                     **({'playout_meter': True} if self.playout_meter else {}),
                     **({'media_clock': True} if self.media_clock else {}),
                     **({'main_kbps': 6800} if self.main_trial else {}),
@@ -335,7 +340,8 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
                            coalesce=policy.trial in ('stable','b3'), fine=policy.trial=='b3',
                            slice_tcp=policy.slice_tcp, small_tcp=policy.small_tcp, startup=startup,
                            repair_meter=policy.repair_meter, rate_meter=policy.rate_meter,
-                           media_clock=policy.media_clock,
+                           media_clock=policy.media_clock, send_time=policy.send_time,
+                           extensions=getattr(video, '_headerExtensions', ()) if policy.send_time else (),
                            trace_sends=policy.trace_sends, yield_repeats=policy.yield_repeats)
     answer = await pc.createAnswer()
     if policy.early_render and callable(getattr(player, "prepare_render", None)):
@@ -467,6 +473,117 @@ class PlayoutClock:
         return row
 
 
+class PacedSendTime:
+    """Measure a waited original packet just before handing it back to aiortc.
+
+    Preserve the byte layout, every other extension, RTP time, and history.
+    A negotiation without a unique ID is an observation failure, not a call
+    to synthesize a new extension. No state is shared across senders.
+    """
+    URI = 'http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time'
+    MASK = (1 << 24) - 1
+    TICKS = 1 << 18
+
+    def __init__(self, mode, extensions, ntp):
+        if mode not in ('observe', 'pace'):
+            raise ValueError('Unknown send-time experiment')
+        self.apply = mode == 'pace'
+        self.ntp = ntp
+        self.task = None
+        self.extension = None
+        ids = [getattr(x, 'id', None) for x in extensions]
+        matched = [i for i, x in zip(ids, extensions) if getattr(x, 'uri', None) == self.URI]
+        if (len(matched) == 1 and type(matched[0]) is int and 0 < matched[0] <= 255
+                and ids.count(matched[0]) == 1):
+            self.extension = matched[0]
+        self.reset()
+
+    def reset(self):
+        self.waited = self.measured = self.changed = 0
+        self.other_task = self.missing = self.unstable = 0
+        self.total_us = self.peak_us = self.wait_us = 0
+
+    def snapshot(self):
+        row = dict(stamp_supported=int(self.extension is not None), stamp_active=int(self.apply),
+                   stamp_waited=self.waited, stamp_measured=self.measured, stamp_changed=self.changed,
+                   stamp_other_task=self.other_task, stamp_missing=self.missing,
+                   stamp_unstable=self.unstable, stamp_total_us=self.total_us,
+                   stamp_peak_us=self.peak_us, stamp_wait_us=self.wait_us)
+        self.reset()
+        return row
+
+    def offset(self, packet):
+        # aiortc 1.14 emits 0xBEDE or 0x1000. Do not reserialize a packet:
+        # the sender may also have negotiated extensions unknown to this tool.
+        if (self.extension is None or len(packet) < 16 or packet[0] & 0xf0 != 0x90
+                or 192 <= packet[1] <= 223):
+            return None
+        header = 12 + 4 * (packet[0] & 15)
+        if header + 4 > len(packet):
+            return None
+        profile = packet[header:header+2]
+        if profile not in (b'\xbe\xde', b'\x10\x00'):
+            return None
+        pos = header + 4
+        end = pos + 4 * int.from_bytes(packet[header+2:pos], 'big')
+        if end >= len(packet):
+            return None
+        found = None
+        while pos < end:
+            tag = packet[pos]
+            pos += 1
+            if not tag:
+                continue
+            if profile == b'\xbe\xde':
+                tag, size = tag >> 4, (tag & 15) + 1
+                if tag in (0, 15):
+                    return None
+            else:
+                if pos >= end:
+                    return None
+                size = packet[pos]
+                pos += 1
+            if pos + size > end:
+                return None
+            if tag == self.extension:
+                if found is not None or size != 3:
+                    return None
+                found = pos
+            pos += size
+        return found
+
+    def after_wait(self, packet, elapsed):
+        self.waited += 1
+        if not self.task or self.task() is not asyncio.current_task():
+            self.other_task += 1
+            return packet
+        pos = self.offset(packet)
+        if pos is None:
+            self.missing += 1
+            return packet
+        old = int.from_bytes(packet[pos:pos+3], 'big')
+        try:
+            now = (self.ntp() >> 14) & self.MASK
+        except (OSError, OverflowError, ValueError, TypeError):
+            self.unstable += 1
+            return packet
+        # The extension wraps every 64 seconds. Do not refresh stale packets
+        # or guess a timestamp after discontinuities in either source clock.
+        age = ((now - old) & self.MASK) / self.TICKS
+        if not (0 < elapsed <= .050 and 0 < age <= .050 and abs(age - elapsed) <= .005):
+            self.unstable += 1
+            return packet
+        us = round(age * 1_000_000)
+        self.measured += 1
+        self.total_us += us
+        self.wait_us += round(elapsed * 1_000_000)
+        self.peak_us = max(self.peak_us, us)
+        if not self.apply:
+            return packet
+        self.changed += 1
+        return packet[:pos] + now.to_bytes(3, 'big') + packet[pos+3:]
+
+
 class VideoPacer:
     """Pace only the original video SSRC, without queuing frames or touching PTS."""
 
@@ -483,7 +600,7 @@ class VideoPacer:
         self.slice_tcp = self.slicing = False
         self.small_tcp = self.small_frame = False
         self.startup = None
-        self.rate_probe = self.media_clock = None
+        self.rate_probe = self.media_clock = self.send_time = None
         self.initial_frames = self.initial_bytes = self.first_rtp_size = 0
         self.tcp_until = 0.
         self.repeat_delay = self.feedback_until = 0.
@@ -502,7 +619,7 @@ class VideoPacer:
         if self.startup and (encoder := self.startup()) is not None:
             encoder.release(3)
         self.startup = None
-        self.rate_probe = self.media_clock = None
+        self.rate_probe = self.media_clock = self.send_time = None
         for owner, name, existed, original, installed in reversed(self._hooks):
             if vars(owner).get(name) is installed:
                 if existed:
@@ -516,7 +633,7 @@ class VideoPacer:
     @classmethod
     def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False,
                 yield_repeats=False, slice_tcp=False, small_tcp=False, startup=False, repair_meter=False,
-                rate_meter=False, media_clock=False):
+                rate_meter=False, media_clock=False, send_time='', extensions=()):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -533,6 +650,9 @@ class VideoPacer:
         if rate_meter and pacer.slice_tcp:
             encoder = getattr(sender, '_RTCRtpSender__encoder', None)
             pacer.rate_probe = weakref.ref(encoder) if isinstance(encoder,EncoderRates) else False
+            if send_time:
+                from aiortc.clock import current_ntp_time
+                pacer.send_time = PacedSendTime(send_time, extensions or (), current_ntp_time)
         pacer.yield_repeats = yield_repeats and coalesce
         pacer.repair_meter = repair_meter and pacer.slice_tcp and coalesce
         if trace_sends:
@@ -553,6 +673,9 @@ class VideoPacer:
         async def encode_and_count(codec):
             frame = await encode(codec)
             pacer.packet_count = len(frame.payloads) if frame else 0
+            if pacer.send_time:
+                task = asyncio.current_task()
+                pacer.send_time.task = weakref.ref(task) if task and frame else None
             if frame and pacer.startup and (active := pacer.startup()) is not None:
                 active.sent()
             return frame
@@ -685,6 +808,8 @@ class VideoPacer:
                 row['relay_start_frames'] = encoder.frames
                 row['relay_start_exit'] = encoder.reason
                 row['relay_target_bps'] = encoder.target_bitrate
+        if self.send_time:
+            row.update(self.send_time.snapshot())
         if self.media_clock:
             row.update(self.media_clock.snapshot())
         if self.tx:
@@ -755,6 +880,8 @@ class VideoPacer:
                 self.longest = max(self.longest,self.waited)
                 self.waits += 1
                 self.burst = 0
+                if self.send_time:
+                    packet = self.send_time.after_wait(packet, elapsed)
             self.index += 1
             self.burst += len(packet)
             self.peak_burst = max(self.peak_burst,self.burst)
