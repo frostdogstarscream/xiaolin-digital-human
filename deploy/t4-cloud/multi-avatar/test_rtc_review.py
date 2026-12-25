@@ -73,6 +73,44 @@ class Review(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     collect(self.fixture,"43",set())
 
+    def test_interruption_kept_only_as_checked_incomplete_attempt(self):
+        rows = read(self.fixture, 'runs')
+        extra = dict(rows[0], slot="G26", run="interrupted-ordinary", block="G7",
+                     status="guard_stop", parallel="1", questions="", model="")
+        checks = [dict(run=r["run"], slot=r["slot"], scenario=r["mode"], reason="",
+                       complete_summary="1", summary_count=r["questions"]) for r in rows]
+        stop = dict(run=extra["run"], slot=extra["slot"], scenario=extra["mode"],
+                    reason="guard_stop", complete_summary="0", summary_count="")
+        self.save("runs", rows+[extra])
+        self.save("checks", checks+[stop])
+        # Legacy B4.3 implicitly includes all blocks. A guarded block in
+        # that set must still fail. Later batches explicitly name the blocks.
+        with self.assertRaisesRegex(ValueError, "Review window"):
+            collect(self.fixture,"43",set())
+        spec = self.fixture/"strict.json"
+        original = json.loads(spec.read_bytes())
+        explicit = {mode:dict(blocks=list(dict.fromkeys(
+            r["block"] for r in rows if r["mode"]==mode)), summary=stats)
+            for mode,stats in original.items()}
+        spec.write_text(json.dumps(explicit),encoding="utf8")
+        batch = collect(self.fixture,"43",set())
+        last = batch["runs"][-1]
+        self.assertEqual(last["status"], "guard_stop")
+        self.assertEqual(last["answers"], [])
+        self.assertIsNone(last["questions"])
+        self.assertTrue(all("G7" not in c["blocks"] for c in batch["strict"]))
+        for change in ({"slot":"G25"},{"scenario":"different"},{"reason":""},
+                       {"complete_summary":"1"},{"summary_count":"0"}):
+            self.save("checks", checks+[dict(stop,**change)])
+            with self.assertRaises(ValueError):
+                collect(self.fixture,"43",set())
+        self.save("checks",checks+[stop])
+        for change in ({"entry":"6444"},{"parallel":"2"},{"status":"parallel"},
+                       {"status":"ok"},{"questions":"0"}):
+            self.save("runs", rows+[dict(extra,**change)])
+            with self.assertRaises(ValueError):
+                collect(self.fixture,"43",set())
+
     def test_missing_not_zero_and_finite(self):
         for bad in ('nan','+Inf','-Inf',False,-1):
             with self.assertRaises(ValueError):

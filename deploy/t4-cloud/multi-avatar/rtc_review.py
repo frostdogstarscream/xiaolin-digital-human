@@ -88,19 +88,28 @@ def collect(root,key,seen):
     if not rows or len({r["slot"] for r in rows})!=len(rows):
         raise ValueError("Missing or repeated slots")
     reasons = {}
+    stops = {}
     if (root/"avatar-engine-rtc-checks.csv").is_file():
         for c in read(root,"checks"):
             if c["run"] in reasons:
                 raise ValueError("Repeated check")
             reasons[c["run"]] = token(c["reason"],optional=True)
+            if (c["reason"] == "guard_stop" and c.get("complete_summary")=="0"
+                    and c.get("summary_count")==""):
+                stops[c["run"]] = (c.get("slot"), c.get("scenario"))
     timings = defaultdict(list)
     for item in turns:
         timings[item["run"]].append({k:number(item.get(k)) for k in TIMES})
     cards = []
     for r in rows:
         run = r["run"]
+        # Retain guard interruptions in the attempted denominator. Only
+        # independent checks for the same uncompleted slot can attest a stop.
+        stopped = (r["status"]=="guard_stop" and r["parallel"]=="1"
+                   and r["questions"]=="" and not timings.get(run)
+                   and stops.get(run)==(r["slot"],r["mode"]))
         if (not token(run) or run in seen or r["model"] not in ("",MODEL) or
-                r["entry"]!="6445" or r["parallel"]!="0" or (not r["model"] and r["status"]=="ok")):
+                r["entry"]!="6445" or (r["parallel"]!="0" and not stopped) or (not r["model"] and r["status"]=="ok")):
             raise ValueError("Duplicate run or unexpected scope")
         seen.add(run)
         item = {k:token(r[k]) for k in ("slot","mode","block","arm","config","status")}
