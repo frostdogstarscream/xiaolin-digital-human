@@ -35,6 +35,29 @@ class VoiceAuditTests(unittest.TestCase):
                     else:
                         self.assertNotIn('shape_ok', e)
 
+    def test_dialogue_has_more_voice_turns_than_clip_labels(self):
+        r, v = mock('dialogue')
+        self.assertEqual(r['passed'], ['wake', 'year', 'team', 'listen', 'stop', 'team', 'ask',
+                                       'wakeask', 'joint', 'talk3', 'bye', 'wake', 'team'])
+        r['interruptMs'] = [800, 900, 1000, 1100]
+        events = reconcile('dialogue', r, v)
+        self.assertEqual(len(events), 14)
+        self.assertEqual([(e['turn'], e['clip'], e['command_to_notice_ms']) for e in events
+                          if e['role'] == 'followup'],
+                         [(5, 'team', 800), (7, 'team', 900), (9, 'year', 1000), (11, 'team', 1100)])
+        self.assertEqual(events[-2]['shape_ok'], 0)
+        self.assertEqual(events[-1]['role'], 'after_idle')
+        r['interruptMs'].pop(1)
+        with self.assertRaisesRegex(ValueError, 'interrupt_coverage'):
+            reconcile('dialogue', r, v)
+
+    def test_long_is_never_graded_on_the_short_clip_regex(self):
+        r, v = mock('long')
+        last = reconcile('long', r, v)[-1]
+        self.assertEqual((last['role'], last['clip'], last['shape_ok']), ('manual', 'long', 0))
+        for mode in ('relay', 'relay_tcp', 'calibrated', 'calibrated_rate'):
+            self.assertEqual(len(reconcile(mode, *mock(mode))), 3)
+
     def test_followup_is_not_the_previous_intro(self):
         r, v = mock('edge')
         events = reconcile('edge', r, v)
@@ -89,6 +112,10 @@ class VoiceAuditTests(unittest.TestCase):
         self.assertEqual(coverage[0]['outcome'], 'shape_review')
         self.assertEqual(coverage[0]['shape_review'], 1)
         self.assertNotIn('private', repr(events))
+        row['integration'] = 'session'
+        rejected, partial = analyze([w], tables)
+        self.assertEqual((rejected[0]['outcome'], partial), ('original_review', []))
+        del row['integration']
         r['turns'].pop()
         self.assertEqual(analyze([w], tables)[0][0]['outcome'], 'turn_coverage')
         self.assertEqual(analyze([w], tables)[1], [])

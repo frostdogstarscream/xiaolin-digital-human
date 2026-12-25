@@ -1,4 +1,4 @@
-"""Reconcile G-series clip roles, interruption counters and both sides of the audio clock.
+"""Reconcile RTC clip roles, interruption counters and both sides of the audio clock.
 
 An input-shape regex built for the three short prompts cannot grade the long
 introduction. Never infer an omitted clip or align a partial array by position.
@@ -23,10 +23,21 @@ EDGE_DELAYS = (105, 160, 145)
 
 def sequence(mode):
     """Return the expected result labels separately from the heard replies."""
-    if mode not in (*FOLLOW, 'ordinary', 'idle', 'reconnect', 'onset'):
+    if mode not in (*FOLLOW, 'ordinary', 'idle', 'reconnect', 'onset',
+                    'relay', 'relay_tcp', 'calibrated', 'calibrated_rate', 'dialogue', 'long'):
         raise ValueError('Unknown voice scenario')
     labels = ['wake', *SHORT]
     roles = [('standard', name) for name in SHORT]
+    if mode == 'long':
+        labels.append('long')
+        roles.append(('manual', 'long'))
+    if mode == 'dialogue':
+        # Four interrupted introductions produce four follow-ups. In the last
+        # three pairs one command covers both the stop and the new question.
+        labels.extend(('stop', 'team', 'ask', 'wakeask', 'joint', 'talk3', 'bye', 'wake', 'team'))
+        for name in ('team', 'team', 'year', 'team'):
+            roles.extend((('interrupted', 'intro'), ('followup', name)))
+        roles.extend((('standard', 'year'), ('manual', 'bye'), ('after_idle', 'team')))
     if mode in ('ordinary', 'idle'):
         if mode == 'idle':
             labels.append('wake')
@@ -53,7 +64,8 @@ def all_times(items, n):
 
 def reconcile(mode, r, voice):
     labels, roles = sequence(mode)
-    n, interrupts, wakes = len(roles), len(FOLLOW.get(mode, ())), labels.count('wake')
+    n, wakes = len(roles), labels.count('wake')
+    interrupts = sum(role == 'followup' for role, _ in roles)
     probe = r.get('probe') or {}
     require(r.get('passed') == labels, 'clip_order')
     require(r.get('meteredPlays') == n + wakes and r.get('meteredVoice') == n
@@ -98,7 +110,9 @@ def reconcile(mode, r, voice):
         if role != 'interrupted':
             require(isinstance(shape, dict) and type(shape.get('n')) is int and shape['n'] >= 0,
                     'missing_shape')
-            entry.update(shape_ok=int(shape.get('part') == clip and shape.get('head') is True
+            # Long and goodbye clips have no validated short-prompt rule.
+            entry.update(shape_ok=int(role != 'manual' and shape.get('part') == clip
+                                      and shape.get('head') is True
                          and shape.get('tail') is True and shape.get('open') is False),
                          characters=shape['n'])
         if role == 'followup':
@@ -122,7 +136,7 @@ def analyze(attempts, tables):
         key = dict(slot=row['slot'], run=row['run'], mode=mode, arm=row['arm'])
         summary = dict(**key, outcome='unverified', expected=len(sequence(mode)[1]))
         coverage.append(summary)
-        if row['status'] != 'ok' or check['reason']:
+        if row['status'] != 'ok' or check['reason'] or row.get('integration', 'measured') != 'measured':
             summary['outcome'] = 'original_review'
             continue
         r = w['result']
