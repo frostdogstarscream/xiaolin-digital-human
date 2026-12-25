@@ -192,9 +192,49 @@ def inspect_trace(events, case):
     return finish()
 
 
-def verify(source, slots, *, deadline=False, stats=False):
+def measure_handoff(events, enabled):
+    """One TCP frame range, one retirement and at most one accelerated control connect."""
+    result=dict(requested=0,confirmed=0,ack_ms=None,retry_ms=None,
+                visible_ms=None,presentation_gap_ms=None,handoff_issue='')
+    def fail(reason):
+        result['handoff_issue']=reason
+        return result
+    if not isinstance(events,list) or any(not isinstance(e,dict) for e in events):
+        return fail('no_trace')
+    peers=[e for e in events if e.get('probe') is False]
+    if len(peers) not in (4,5):
+        return fail('no_transition')
+    old,new=peers[2],peers[-1]
+    if old.get('selected')!='tcp':
+        return fail('not_tcp')
+    close,again=old.get('closedMs'),old.get('wsNextMs')
+    if not ordered(old.get('frameMs'),old.get('lastCallback'),close,again,
+                   peers[3].get('ms'),new.get('firstCallback')):
+        return fail('callback_order')
+    if not ordered(old.get('lastPresent'),new.get('firstPresent')):
+        return fail('presentation_order')
+    result.update(retry_ms=again-close,visible_ms=new['firstCallback']-old['lastCallback'],
+                  presentation_gap_ms=new['firstPresent']-old['lastPresent'])
+    if any('requestCount' in e or 'ackMs' in e or 'releaseMs' in e or 'confirmed' in e
+           for e in events if e is not old):
+        return fail('unrelated_receipt')
+    if enabled:
+        if old.get('requestCount')!=1 or not ordered(old.get('releaseMs'),close):
+            return fail('missing_request')
+        result['requested']=1
+        if (old.get('confirmed') is not True or not ordered(close,old.get('ackMs'),again)
+                or again-old['ackMs']>100 or again-close>=1500):
+            return fail('no_early_retry')
+        result.update(confirmed=1,ack_ms=old['ackMs']-old['releaseMs'])
+    elif (any(k in old for k in ('requestCount','releaseMs','ackMs','confirmed'))
+            or again-close<1490):
+        return fail('control_contaminated')
+    return result
+
+
+def verify(source, slots, *, deadline=False, stats=False, handoff=False):
     """Pin the injected harness independently of the existing voice scripts."""
-    if deadline and stats:
+    if sum(map(bool,(deadline,stats,handoff)))>1:
         raise ValueError('Multiple fault injections')
     cases = STATS_CASES if stats else DEADLINE_CASES if deadline else CASES
     if any(p.get('case') not in cases for p in slots):
@@ -218,7 +258,17 @@ def verify(source, slots, *, deadline=False, stats=False):
             raise ValueError('Missing common stats fault')
         if deadline and w.get('injection')!='deadline':
             raise ValueError('Missing common deadline injection')
-        if ((w['variant'], w['mode']) != cases[case][:2] or w.get('case') != case or
+        variant,mode=cases[case][:2]
+        if handoff:
+            proof=hashlib.sha256((source/'sealed/rtc_handoff_probe.cjs').read_bytes()).hexdigest()
+            enabled=p['arm']=='B'
+            if (p['arm'] not in ('A','B') or case=='stay' or p.get('standby_release')!=str(int(enabled))
+                    or w.get('handoff_probe')!=proof or p.get('handoff_probe')!=proof
+                    or p['sha256']!='09bcd2a1700cabc63b8738b4ba27189e09341621503b300962fbfcd1ac1260fa'):
+                raise ValueError('Unregistered handoff')
+            if enabled:
+                variant='b4confirm'
+        if ((w['variant'], w['mode']) != (variant,mode) or w.get('case') != case or
                 w.get('relay_probe') != digest or p.get('relay_probe') != digest or
                 w.get('harness') != port or p.get('harness') != port):
             raise ValueError('Unregistered transition or injection script')
@@ -227,6 +277,15 @@ def verify(source, slots, *, deadline=False, stats=False):
         if not events and partial.is_file():
             events = json.loads(partial.read_bytes()).get('events')
         row = inspect_trace(events, case)
+        if handoff:
+            transition=measure_handoff(events,enabled)
+            row.update(transition)
+            if transition['handoff_issue']:
+                row['issues']=(row['issues']+'|'+transition['handoff_issue']).lstrip('|')
+            run.update(release_case='confirm' if enabled else 'normal',
+                       release_confirmed=row['confirmed'], release_ack_ms=row['ack_ms'],
+                       release_visible_ms=row['visible_ms'], release_retry_ms=row['retry_ms'],
+                       release_present_ms=row['presentation_gap_ms'])
         if stats:
             timed=[r for r in tables['media'] if r['run']==run['run'] and 'stats_timeouts' in r]
             if timed:

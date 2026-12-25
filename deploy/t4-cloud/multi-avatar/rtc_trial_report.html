@@ -194,6 +194,8 @@ if(records.some(r=>r.row.meter_result)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.25 待机内存诊断';
 }else if(records.some(r=>r.row.clock_result)){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.23 音画时钟核验';
+}else if(records.some(r=>r.row.release_case)){
+ document.title=document.querySelector('h1').textContent='范晓晴 B4.32 待机释放确认';
 }else if(records.some(r=>['stuck','guarded'].includes(r.row.recovery_case))){
  document.title=document.querySelector('h1').textContent='范晓晴 B4.24 网络统计超时恢复';
 }else if(records.some(r=>['blocked','bounded'].includes(r.row.recovery_case))){
@@ -265,6 +267,11 @@ function show(i){
    const ok=r.encoding_check==='ok'?'已核实':'待复核';
    $('context').textContent+='　·　'+label+'　·　协商 '+(r.encoding_answer||'未知')+' / PT '+(r.encoding_pt||'未知')+
       '　·　解码器 '+(r.decoder_name||'未知')+'　·　'+ok;
+ }
+ if(r.release_case){
+   const release=r.release_case==='normal'?'原重连等待':r.release_confirmed==='1'?'已核实释放确认':'未确认提前重连';
+   $('context').textContent+='　·　'+release+'　·　首末帧间隔 '+fmt(r.release_present_ms)
+      +' ms　·　重连等待 '+fmt(r.release_retry_ms)+' ms';
  }
  if(r.recovery_case){
    const verdict=r.recovery_issues?'待查 '+r.recovery_issues:'线路记录完整';

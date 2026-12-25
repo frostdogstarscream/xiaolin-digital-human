@@ -1,6 +1,6 @@
 import unittest
 
-from rtc_relay_audit import CASES, inspect_trace
+from rtc_relay_audit import CASES, inspect_trace, measure_handoff
 from rtc_trial_dataset import matches_plan
 
 
@@ -38,6 +38,46 @@ def trace(case='recover'):
 
 
 class Routes(unittest.TestCase):
+    def test_receipt_order_and_frame_cost(self):
+        for case in ('recover','direct','rollback'):
+            events=trace(case)
+            events[2].update(wsNextMs=66700,lastCallback=65180,lastPresent=65173)
+            events[-1].update(firstCallback=events[-1]['frameMs'],firstPresent=events[-1]['frameMs']-7)
+            self.assertEqual(measure_handoff(events,False)['handoff_issue'],'')
+            events[2].update(wsNextMs=65300,confirmed=True,releaseMs=65199,ackMs=65298,requestCount=1)
+            row=measure_handoff(events,True)
+            self.assertEqual((row['handoff_issue'],row['ack_ms'],row['retry_ms']),('',99,100))
+            self.assertEqual(row['presentation_gap_ms'],events[-1]['frameMs']-65180)
+            self.assertTrue(measure_handoff(events,False)['handoff_issue'])
+            for k,v in [('wsNextMs',65297),('ackMs',65200-1),('requestCount',2),
+                        ('confirmed',False),('releaseMs',65201),('lastCallback',65203)]:
+                broken=events[:]
+                broken[2]={**events[2],k:v}
+                self.assertTrue(measure_handoff(broken,True)['handoff_issue'])
+            events[-1]['ackMs']=90000
+            self.assertTrue(measure_handoff(events,True)['handoff_issue'])
+
+    def test_receipt_fallback_is_not_an_accelerated_cutover(self):
+        events=trace()
+        events[2].update(wsNextMs=66700,lastCallback=65180,lastPresent=65173,
+                         requestCount=1,confirmed=True,releaseMs=65199,ackMs=66700)
+        events[-1].update(firstCallback=67400,firstPresent=67394)
+        self.assertEqual(measure_handoff(events,True)['handoff_issue'],'no_early_retry')
+        for e in ([],None,trace('stay'),events[:-1]):
+            self.assertTrue(measure_handoff(e,True)['handoff_issue'])
+
+    def test_confirmation_policy_and_observation_bound_to_assignment(self):
+        for enabled in (True,False):
+            p=dict(config='b4confirm' if enabled else 'b4upgrade',mode='relay',build='abc',
+                   tx_trace='0',yield_repeats='0',slice_tcp='1',relay_recovery='1',
+                   standby_release=str(int(enabled)))
+            settings=dict(trial='b3',slice_tcp=True,relay_recovery=True,standby_release=enabled)
+            w=dict(mode='relay',variant=p['config'],build=p['build'],result=dict(transport=settings))
+            self.assertTrue(matches_plan(w,p))
+            settings['standby_release']=not enabled
+            self.assertFalse(matches_plan(w,p))
+            self.assertFalse(matches_plan(w,{**p,'standby_release':str(int(not enabled))}))
+
     def test_stuck_stats_and_later_guarded_reads_are_independently_verified(self):
         for case in ('guarded','stuck'):
             rows=trace('recover') if case=='guarded' else trace('stay')[:3]
