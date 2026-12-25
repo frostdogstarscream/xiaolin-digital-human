@@ -1,0 +1,4 @@
+group,first,last,state,repeated_A,natural_failed_A,natural_recovered_A,transient_recovered_A,continual_stopped_A,repeated_B,natural_failed_B,natural_recovered_B,transient_recovered_B,continual_stopped_B
+1,J01,J04,paired,8,0,0,4,4,8,0,0,4,4
+2,J05,J08,paired,8,0,0,4,4,8,0,0,4,4
+3,J09,J12,paired,8,0,0,4,4,8,0,0,4,4

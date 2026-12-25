@@ -1,0 +1,13 @@
+slot,case,arm,group,state,digest,elapsed,gpu,use,free,browser,python,aiortc,av,aioice,backend,loop_faults,attempts,repeated,natural_failed,natural_recovered,missed,transient_recovered,continual_stopped,late
+J01,forward-A,A,1,measured,de5b777d9b09b97e0e3e15ad80dd08875666ac01134a34c25b84c51e7fe44f00,17.936,NVIDIA GeForce RTX 4090,1,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
+J02,forward-B,B,1,measured,9aee6d771a9c56cb2c93fdc2714ff7c3dfd5bdddcd427bfb428ff6d23ab5dd28,13.377,NVIDIA GeForce RTX 4090,1,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
+J03,forward-B,B,1,measured,50e9dc3e094b66f0a5930b70b5c31d583f056d5028a69f8d62f2069669230650,13.29,NVIDIA GeForce RTX 4090,1,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
+J04,forward-A,A,1,measured,e6e399799e192021058a95b5dad1abe10d2bdf42dda6860237f9c423e34e00ac,17.939,NVIDIA GeForce RTX 4090,1,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
+J05,reverse-A,A,2,measured,ea22f661d7164634fc64b186cdbc9fb620bebb518c521846251e4e42e5c330cc,17.826,NVIDIA GeForce RTX 4090,1,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
+J06,reverse-B,B,2,measured,ba83679459d16d6b92981f408bff41095991704b2d46226769753eb261aa4485,13.326,NVIDIA GeForce RTX 4090,0,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
+J07,reverse-B,B,2,measured,f4bb6a7013dad63327f2561f6ae867addd1c8d6e7684a37131a0e71f51ce396f,13.345,NVIDIA GeForce RTX 4090,1,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
+J08,reverse-A,A,2,measured,241ace41aadc8e5c008a3411ee611799d8387d5d120b9ef6ca2267ace40292d2,17.805,NVIDIA GeForce RTX 4090,1,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
+J09,forward-A,A,3,measured,c61ed940e27efe92ef9e5d476ed733bde0fdcb429eef4e18925ee2aef56cebf8,17.908,NVIDIA GeForce RTX 4090,1,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
+J10,forward-B,B,3,measured,5160e3e634f8ed731e25a3f94d7cc73f3dfbb2142c1f1cb047e1680ffb65e8b7,13.414,NVIDIA GeForce RTX 4090,1,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
+J11,forward-B,B,3,measured,a11d458424fa7b0b6bea68c7fe634358d685a509e98b828003c0f927fe344b43,13.551,NVIDIA GeForce RTX 4090,0,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
+J12,forward-A,A,3,measured,7ce27d7f2a396040303e38e0a8d51a9de90ecde841669ef33e6f44a25fd880ef,17.776,NVIDIA GeForce RTX 4090,1,22523,158.0.4370.61,3.12.7,1.14.0,16.1.0,0.10.2,selector,0,68,4,0,0,0,2,2,0
