@@ -63,12 +63,12 @@ def sources(repo, root, head, paths):
             output.write_bytes(tar.extractfile(item).read())
 
 
-def conflict_file(repo, name, expected):
+def conflict_file(repo, name, expected, *, core=CORE, lab=LAB, recipe=None):
     # Use a separate, disposable location even for the three merge inputs.
     with tempfile.TemporaryDirectory() as path:
-        for head in (CORE, BASE, LAB):
+        for head in (core, BASE, lab):
             (Path(path) / head).write_bytes(git(repo, "show", head + ":" + GATE + "/" + name))
-        p = subprocess.run(["git", "merge-file", "-p", "--diff3", CORE, BASE, LAB],
+        p = subprocess.run(["git", "merge-file", "-p", "--diff3", core, BASE, lab],
                            cwd=path, capture_output=True, timeout=15)
     if p.returncode != expected:
         raise ValueError("Different merge result for " + name)
@@ -79,6 +79,8 @@ def conflict_file(repo, name, expected):
     def resolve(match):
         left, base, right = match.groups()
         n = next(index)
+        if recipe is not None:
+            return recipe.resolve(name, n, left, base, right)
         if name == "gateway50.py":
             if n == 0:
                 return "from session_lifecycle import SessionLifetime, STANDBY_RELEASED, start_reader\n"
@@ -108,6 +110,10 @@ def conflict_file(repo, name, expected):
     merged, count = matches.subn(resolve, p.stdout.decode("utf8"))
     if count != expected or "<<<<<<<" in merged:
         raise ValueError("Unresolved conflict")
+    if recipe is not None:
+        merged = recipe.adjust(name, merged)
+        compile(merged, name, "exec")
+        return merged.encode("utf8")
     if name == "gateway50.py":
         merged = merged.replace("or not self.pc or not self.player or self.lifetime.negotiating",
                                 "or not self.pc or not self.media or self.lifetime.negotiating")
@@ -132,29 +138,37 @@ def conflict_file(repo, name, expected):
     return merged.encode("utf-8")
 
 
-def prepare(repo, root):
-    if git(repo, "merge-base", CORE, LAB).strip().decode() != BASE:
+def prepare(repo, root, *, recipe=None):
+    core, lab = (CORE, LAB) if recipe is None else (recipe.CORE, recipe.LAB)
+    overlap, checks = ((SHARED, EXPECTED) if recipe is None else (recipe.SHARED, recipe.EXPECTED))
+    extra = set() if recipe is None else recipe.NOTES
+
+    if git(repo, "merge-base", core, lab).strip().decode() != BASE:
         raise ValueError("Unexpected merge base")
-    changed, added = changes(repo, CORE), changes(repo, LAB)
-    if changed & added != {GATE + "/" + name for name in SHARED}:
+    changed, added = changes(repo, core), changes(repo, lab)
+    if changed & added != {GATE + "/" + name for name in overlap} | extra:
         raise ValueError("Unexpected overlapping paths")
-    sources(repo, root, CORE, SOURCES)
-    sources(repo, root, LAB, sorted(k for k in added - changed
+    sources(repo, root, core, SOURCES)
+    sources(repo, root, lab, sorted(k for k in added - changed
                                    if not k.startswith("docs/") or k == "docs/avatar-lab-pose.json"))
-    for name, count in SHARED.items():
-        data = conflict_file(repo, name, count)
-        if sha256(data).hexdigest() != EXPECTED[name]:
+    for name, count in overlap.items():
+        data = conflict_file(repo, name, count, core=core, lab=lab, recipe=recipe)
+        if sha256(data).hexdigest() != checks[name]:
             raise ValueError("Review required for " + name)
         (root / GATE / name).write_bytes(data)
         print(name, count, sha256(data).hexdigest(), flush=True)
 
 
-def exercise(repo, project, workspace):
+def exercise(repo, project, workspace, *, recipe=None):
     with tempfile.TemporaryDirectory(dir=workspace) as temp:
         root = Path(temp)
-        prepare(repo, root)
+        prepare(repo, root, recipe=recipe)
         gate, studio = root / GATE, root / STUDIO
         (gate / "test_receipt.py").write_bytes(Path(__file__).with_name("receipt_probe.py").read_bytes())
+        counts = (424, 99, 42, 1)
+        if recipe is not None:
+            recipe.prepare_extra(gate)
+            counts = recipe.COUNTS
         python = project / "avatar-2d/.venv/Scripts/python.exe"
         vendor = project / "avatar-2d/vendor/LiveTalking-c7269433a2b6ecebcd9342445d2ecc882c98b0da"
         if not (vendor / "server/webrtc.py").is_file():
@@ -172,10 +186,10 @@ def exercise(repo, project, workspace):
         js = sorted(p.name for p in gate.glob("test*.js"))
         results = []
         for title, size, cwd, cmd in [
-            ("gateway", 424, gate, [python, "-B", "-m", "unittest", *modules]),
-            ("client", 99, gate, ["node", "--test", *js]),
-            ("studio", 42, studio, [python, "-B", "-m", "unittest", "discover"]),
-            ("studio-client", 1, studio, ["node", "--test", "test_portable_edge.cjs"]),
+            ("gateway", counts[0], gate, [python, "-B", "-m", "unittest", *modules]),
+            ("client", counts[1], gate, ["node", "--test", *js]),
+            ("studio", counts[2], studio, [python, "-B", "-m", "unittest", "discover"]),
+            ("studio-client", counts[3], studio, ["node", "--test", "test_portable_edge.cjs"]),
         ]:
             run = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, timeout=135)
             report = (run.stdout + run.stderr).decode("utf8", "replace")
@@ -203,5 +217,9 @@ if __name__ == "__main__":
     cli = ArgumentParser(description=__doc__)
     cli.add_argument("project", type=Path)
     cli.add_argument("--workspace", type=Path)
+    cli.add_argument("--e6", action="store_true", help="Use the separately pinned E6f rehearsal")
     args = cli.parse_args()
-    sys.exit(exercise(Path(__file__).resolve().parents[2], args.project.resolve(), args.workspace))
+    extended = None
+    if args.e6:
+        import e6 as extended
+    sys.exit(exercise(Path(__file__).resolve().parents[2], args.project.resolve(), args.workspace, recipe=extended))
