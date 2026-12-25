@@ -62,6 +62,16 @@ async function probe(m){
     live:window.pc===pc&&pc.connectionState==='connected',frames:window.mark.frames-initial};
 }
 
+async function observe(page,browser,event,status){
+  try{return await page.evaluate(drive,event)}
+  catch{
+    // Page closures and failed evaluate calls are not a missing RTP stream.
+    const code=status.crash?'crash':!browser.isConnected()?'disconnected':
+      page.isClosed()?'closed':'evaluate';
+    return {error:'sample',code};
+  }
+}
+
 async function main(drivers={start,probe}){
   const {chromium}=require('playwright');
   const lines=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
@@ -72,6 +82,8 @@ async function main(drivers={start,probe}){
   try{
     const page=await browser.newPage({viewport:{width:1080,height:1920}});
     let scriptErrors=0,external=0,sockets=0;
+    const status={crash:false};
+    page.on('crash',()=>{status.crash=true});
     page.on('pageerror',()=>scriptErrors++);
     page.on('websocket',()=>sockets++);
     await page.route('**/*',r=>{external++;return r.abort();});
@@ -85,6 +97,12 @@ async function main(drivers={start,probe}){
       const m=JSON.parse(line);
       check(m);
       drivers.validate?.(m);
+      if(m.action==='read'){
+        const observation=await observe(page,browser,m,status);
+        emit(observation);
+        if(observation.error){process.exitCode=1;return}
+        continue;
+      }
       if(m.action==='start'){
         await page.evaluate(drivers.start,m);
       }else if(m.action==='choose'){
@@ -118,4 +136,4 @@ async function main(drivers={start,probe}){
   }finally{lines.close();await browser.close();}
 }
 if(require.main===module)main().catch(()=>{emit({error:'path_lab'});process.exitCode=1;});
-module.exports={check,main};
+module.exports={check,main,observe};

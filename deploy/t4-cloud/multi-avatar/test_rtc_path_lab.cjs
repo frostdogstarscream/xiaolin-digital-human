@@ -29,3 +29,16 @@ test('both the preliminary and proof relay must use loopback UDP',()=>{
   assert.throws(()=>check({...probe,stun:80}));
   assert.throws(()=>check({action:'other'}));
 });
+
+test('observation failure is typed without returning page content or raw exceptions',async()=>{
+  const {observe}=require('./rtc_path_lab.cjs');
+  const call={action:'read'};
+  for(const [crash,open,closed,code] of [[true,false,true,'crash'],[false,false,true,'disconnected'],
+      [false,true,true,'closed'],[false,true,false,'evaluate']]){
+    const page={isClosed:()=>closed,evaluate:async()=>{throw Error('private input')}};
+    assert.deepEqual(await observe(page,{isConnected:()=>open},call,{crash}),{error:'sample',code});
+  }
+  let calls=0;
+  const value=await observe({evaluate:async(fn,m)=>{calls++;assert.equal(m,call);return {frames:17}}},{},call,{});
+  assert.deepEqual(value,{frames:17});assert.equal(calls,1)
+});

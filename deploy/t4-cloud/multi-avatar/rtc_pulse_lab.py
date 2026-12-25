@@ -33,6 +33,9 @@ def main():
         run_isolated(asyncio.wait_for(run,65),result)
     except Exception as exc:
         import traceback
+        from rtc_loop_worker import SampleFailed
+        if isinstance(exc,SampleFailed):
+            result['sample_fault']=exc.code
         result.update(error=type(exc).__name__,
                       where=[f'{Path(f.filename).name}#{f.lineno}' for f in traceback.extract_tb(exc.__traceback__)[-6:]])
     print(json.dumps(result,separators=(',',':'),allow_nan=False),flush=True)

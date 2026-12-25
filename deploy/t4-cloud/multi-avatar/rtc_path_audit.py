@@ -153,8 +153,12 @@ def analyze(p,packet,*,checker=check):
     row.update(digest=packet['digest'],start=packet['start'],seconds=packet['elapsed'])
     if packet['rc'] or 'error' in data:
         row.update(state='failed',reason=(data.get('legs') or [{}])[-1].get('stage','boot'))
+        if 'sample_fault' in data:
+            from rtc_loop_worker import SampleFailed
+            row.update(sample_fault=SampleFailed(data['sample_fault']).code)
         return row,[],[]
     try:
+        require('sample_fault' not in data,'read_failure')
         gpu,use,free=packet['gpu']
         require('RTX 4090' in gpu and count(use) and use<=25 and count(free) and free>=8192,'hardware')
         require(packet['stderr']==0 and number(packet['start']) and number(packet['elapsed']),'worker')

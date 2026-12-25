@@ -32,3 +32,51 @@ test('both media sections must target the same local candidate',()=>{
     assert.throws(()=>validate({action:'answer',sdp:altered+altered}));
   }
 });
+
+const {drive}=require('./rtc_route_lab.cjs');
+
+function sample(){
+  return new Map([
+    ['transport',{type:'transport',selectedCandidatePairId:'selected',dtlsState:'connected'}],
+    ['selected',{id:'selected',localCandidateId:'sender',remoteCandidateId:'receiver',state:'succeeded',nominated:true}],
+    ['sender',{candidateType:'relay',protocol:'udp',relayProtocol:'tcp'}],
+    ['receiver',{address:'127.0.0.1'}],
+    ['a',{type:'inbound-rtp',kind:'audio',packetsReceived:48,codecId:'aac'}],
+    ['v',{type:'inbound-rtp',kind:'video',packetsReceived:720,codecId:'avc'}],
+    ['aac',{mimeType:'audio/opus'}],['avc',{mimeType:'video/H264'}]
+  ])
+}
+
+test('first read distinguishes transport, pair and each inbound stream, without another read',async t=>{
+  let reads=0;
+  global.window={mark:{start:0,frames:3},pc:null};
+  t.after(()=>{delete global.window});
+  assert.deepEqual(await drive({action:'read'}),{error:'sample',code:'peer'});
+  for(const [name,code] of Object.entries({transport:'transport',selected:'pair',sender:'local',
+      receiver:'remote',a:'audio_none',v:'video_none',ua:'audio_many',uv:'video_many',reject:'stats'})){
+    const data=sample();
+    if(name.startsWith('u'))data.set('unknown',data.get(name.slice(1)));
+    else data.delete(name);
+    window.pc={getStats:async()=>{
+      reads++;
+      if(name==='reject')throw Error('sample text to discard');
+      return data
+    }};
+    assert.deepEqual(await drive({action:'read'}),{error:'sample',code});
+  }
+  assert.equal(reads,9)
+});
+
+test('normal receiver telemetry remains intact, including route changes',async t=>{
+  const data=sample();
+  global.window={mark:{start:0,frames:4},pc:{getStats:async()=>data,connectionState:'connected',iceConnectionState:'completed'}};
+  t.after(()=>{delete global.window});
+  let s=await drive({action:'read'});
+  assert.equal(s.video.codec,'video/H264');
+  assert.equal(s.audio.received,48);
+  assert.equal(s.relay,'tcp');
+  assert.equal(s.samePair,true);
+  assert.equal(s.connected,true);
+  data.get('selected').id='new';
+  assert.equal((await drive({action:'read'})).samePair,false);
+});

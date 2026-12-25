@@ -30,6 +30,35 @@ class Child:
 
 
 class Worker(unittest.IsolatedAsyncioTestCase):
+
+    async def test_only_fixed_observation_categories_cross_the_pipe(self):
+        from rtc_loop_worker import SampleFailed,SAMPLE_FAILURES
+        import json
+        for code in [*SAMPLE_FAILURES,'unknown string',None,[],False,{}]:
+            msg=json.dumps(dict(error='sample',code=code))+'\n'
+            child=Child(msg.encode())
+            probe=PipeBrowser(child)
+            with self.assertRaises(SampleFailed) as caught:
+                await probe.request(dict(action='read'))
+            self.assertEqual(caught.exception.code,code if isinstance(code,str) and code in SAMPLE_FAILURES else 'unknown')
+            self.assertFalse(child.killed)
+            self.assertFalse(probe.busy)
+        child=Child(b'{"error":"sample","code":"local","extra":1}\n')
+        with self.assertRaises(RuntimeError) as failed:
+            await PipeBrowser(child).request(dict(action='read'))
+        self.assertNotIsInstance(failed.exception,SampleFailed)
+
+    async def test_sample_error_reaps_node_and_retains_diagnostic(self):
+        from rtc_loop_worker import SampleFailed
+        child=Child(b'{"error":"sample","code":"video_none"}\n')
+        with patch('rtc_loop_worker.subprocess.Popen',return_value=child),self.assertRaises(SampleFailed) as caught:
+            async with browser(Path(__file__).with_name('rtc_pulse_lab.cjs'),{}) as pipe:
+                await pipe.request(dict(action='read'))
+        self.assertEqual(caught.exception.code,'video_none')
+        self.assertEqual(child.returncode,0)
+        self.assertTrue(child.stdin.closed and child.stdout.closed)
+        self.assertFalse(child.killed)
+
     async def test_exchange_one_frame_and_eof(self):
         child=Child()
         env={}

@@ -28,6 +28,26 @@ def run_isolated(job,result):
         raise RuntimeError('Loop errors during fixture teardown')
 
 
+SAMPLE_FAILURES=frozenset({
+    'peer','stats','transport','pair','local','remote',
+    'audio_none','video_none','audio_many','video_many',
+    'disconnected','closed','crash','evaluate',
+})
+
+
+class SampleFailed(RuntimeError):
+    def __init__(self,code):
+        self.code=code if isinstance(code,str) and code in SAMPLE_FAILURES else 'unknown'
+        super().__init__('Receiver observation failed')
+
+
+def sample_error(message):
+    """Never serialize child strings, identifiers or arbitrary fields."""
+    if type(message) is dict and message.get('error')=='sample' and set(message)=={'error','code'}:
+        raise SampleFailed(message['code'])
+    raise RuntimeError('Browser lab error')
+
+
 class PipeBrowser:
     """Selector loops on Windows do not support asyncio subprocess pipes.
 
@@ -46,7 +66,7 @@ class PipeBrowser:
             raise RuntimeError('Invalid lab frame')
         value=json.loads(line)
         if type(value) is not dict or 'error' in value:
-            raise RuntimeError('Browser lab error')
+            sample_error(value)
         return value
 
     async def request(self,packet):
@@ -58,6 +78,10 @@ class PipeBrowser:
         self.busy=True
         try:
             return await asyncio.wait_for(asyncio.to_thread(self._exchange,record),25)
+        except SampleFailed:
+            # Node has sent its terminal receipt and is closing Edge. Let the
+            # browser context wait for that bounded teardown before killing it.
+            raise
         except BaseException:
             if self.child.poll() is None:
                 self.child.kill()

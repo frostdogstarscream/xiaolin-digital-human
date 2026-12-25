@@ -71,6 +71,38 @@ async function drive(m){
       sdp:lines.filter(l=>!l.startsWith('a=candidate:')&&l!=='a=end-of-candidates').join('\r\n')};
   }
   const pc=window.pc,mark=window.mark;
+  if(m.action==='read'){
+    // Closed categories only. A missing or ambiguous source is still fatal.
+    // No identifiers, candidate addresses, raw reports or browser messages.
+    const failure=code=>({error:'sample',code});
+    if(!pc||!mark)return failure('peer');
+    let data;
+    try{data=await pc.getStats()}catch{return failure('stats')}
+    const values=[...data.values()];
+    const selected=values.find(x=>x.type==='transport'&&x.selectedCandidatePairId);
+    if(!selected)return failure('transport');
+    const pair=data.get(selected.selectedCandidatePairId);
+    if(!pair)return failure('pair');
+    const local=data.get(pair.localCandidateId),remote=data.get(pair.remoteCandidateId);
+    if(!local)return failure('local');
+    if(!remote)return failure('remote');
+    window.firstPair??=pair.id;
+    const result={status:pc.connectionState,at:Math.round(performance.now()-mark.start),
+      frames:mark.frames,samePair:window.firstPair===pair.id,dtls:selected.dtlsState,nominated:pair.nominated,
+      ice:pc.iceConnectionState,connected:pair.state==='succeeded'&&selected.dtlsState==='connected',
+      state:pair.state,remoteLoop:remote.address==='127.0.0.1',local:local.candidateType,
+      protocol:local.protocol,relay:local.relayProtocol||null};
+    for(const kind of ['audio','video']){
+      const matches=values.filter(s=>s.type==='inbound-rtp'&&s.kind===kind);
+      if(matches.length!==1)return failure(kind+(matches.length?'_many':'_none'));
+      const track=matches[0];
+      result[kind]={codec:data.get(track.codecId)?.mimeType,received:track.packetsReceived,
+        lost:track.packetsLost,bytes:track.bytesReceived,decoded:track.framesDecoded,
+        frozen:track.freezeCount,dropped:track.framesDropped,width:track.frameWidth,height:track.frameHeight,
+        concealed:track.concealedSamples};
+    }
+    return result;
+  }
   if(!pc)throw Error('missing peer');
   if(m.action==='answer'){
     mark.start=performance.now();
@@ -85,29 +117,6 @@ async function drive(m){
       };
       poll();
     });
-  }
-  if(m.action==='read'){
-    const data=await pc.getStats();
-    const values=[...data.values()];
-    const selected=values.find(x=>x.type==='transport'&&x.selectedCandidatePairId);
-    const pair=data.get(selected.selectedCandidatePairId);
-    const local=data.get(pair.localCandidateId),remote=data.get(pair.remoteCandidateId);
-    window.firstPair??=pair.id;
-    const result={status:pc.connectionState,at:Math.round(performance.now()-mark.start),
-      frames:mark.frames,samePair:window.firstPair===pair.id,dtls:selected.dtlsState,nominated:pair.nominated,
-      ice:pc.iceConnectionState,connected:pair.state==='succeeded'&&selected.dtlsState==='connected',
-      state:pair.state,remoteLoop:remote.address==='127.0.0.1',local:local.candidateType,
-      protocol:local.protocol,relay:local.relayProtocol||null};
-    for(const kind of ['audio','video']){
-      const matches=values.filter(s=>s.type==='inbound-rtp'&&s.kind===kind);
-      if(matches.length!==1)throw Error('tracks');
-      const track=matches[0];
-      result[kind]={codec:data.get(track.codecId)?.mimeType,received:track.packetsReceived,
-        lost:track.packetsLost,bytes:track.bytesReceived,decoded:track.framesDecoded,
-        frozen:track.freezeCount,dropped:track.framesDropped,width:track.frameWidth,height:track.frameHeight,
-        concealed:track.concealedSamples};
-    }
-    return result;
   }
   if(m.action==='probe'){
     window.time+=m.advance;

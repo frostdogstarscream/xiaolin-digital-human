@@ -12,6 +12,21 @@ def blocked():
 
 
 class ProofAuditTests(unittest.TestCase):
+    def test_first_sample_fault_cannot_count_as_success(self):
+        from rtc_path_audit import analyze
+        packet=dict(digest='a'*64,start=8,elapsed=1,rc=1,
+                    data=dict(legs=[dict(stage='receive')],sample_fault='audio_none'))
+        entry=schedule()[0]
+        row,legs,events=analyze(entry,packet)
+        self.assertEqual((row['state'],row['reason'],row['sample_fault']),('failed','receive','audio_none'))
+        self.assertEqual((legs,events),([],[]))
+        packet['data']['sample_fault']='free text'
+        self.assertEqual(analyze(entry,packet)[0]['sample_fault'],'unknown')
+        packet.update(rc=0)
+        row,legs,events=analyze(entry,packet)
+        self.assertEqual((row['state'],row['reason']),('invalid','read_failure'))
+        self.assertEqual((legs,events),([],[]))
+
     def test_failed_packet_must_also_match_its_slot_and_arm(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
