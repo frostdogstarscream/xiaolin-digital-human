@@ -30,6 +30,28 @@ def sequence(values, *names):
     return {k: values[k] for k in names if type(values.get(k)) in (int, float, bool)}
 
 
+def receiver_meter_matches(attempt, slot, observed):
+    """Only the named validation meter and the pre-registered arm may run."""
+    flags = {"playout_meter": "wake_delivery", "rate_meter": "rate_exposure"}
+    meter = slot.get("meter")
+    feature = flags.get(meter)
+    mode = {"A": "control", "B": "instrument"}.get(slot.get("arm"))
+    stats = attempt.get("stats") or {}
+    if (not mode or not feature or slot.get("feature") != feature
+            or slot.get("config") != "b4slice" or attempt["variant"] != "b4slice"
+            or slot.get("slice_tcp") != "1" or slot.get("meter_arm") != mode
+            or attempt.get("meter_arm") != mode or stats.get("meter_arm") != mode
+            or stats.get("meter_active") is not True):
+        return False
+    excluded = ("repair_budget", "repair_burst", "send_time", "stamp_mode",
+                "frame_pairs", "media_clock", "path_proof", "main_kbps")
+    if any(k in section for section in (attempt, slot, observed, stats) for k in excluded):
+        return False
+    return (observed.get(meter) is True
+            and observed.get(feature, False) is (mode == "instrument")
+            and all(k not in observed and v not in observed for k, v in flags.items() if k != meter))
+
+
 def matches_plan(attempt, slot):
     if attempt['mode'] != slot['mode'] or attempt.get('build') != slot['build']:
         return False
@@ -52,7 +74,13 @@ def matches_plan(attempt, slot):
         if slot.get('tcp_buffer')!=tcp_buffer:
             return False
     observed = attempt.get('result',{}).get('transport',{}) or {}
-    if playout or 'playout_meter' in slot or 'playout_meter' in observed:
+    receiver = any('meter_arm' in obj for obj in (slot, attempt, attempt.get('stats') or {}))
+    if receiver:
+        if not receiver_meter_matches(attempt, slot, observed):
+            return False
+    elif 'wake_delivery' in observed or 'rate_exposure' in observed or 'feature' in slot:
+        return False
+    if not receiver and (playout or 'playout_meter' in slot or 'playout_meter' in observed):
         if slot.get('playout_meter')!=str(int(playout)):
             return False
         if attempt.get('result') and observed.get('playout_meter',False) is not playout:
@@ -86,7 +114,7 @@ def matches_plan(attempt, slot):
                 or (attempt.get('result') and observed.get('send_time') != stamp)
                 or (attempt.get('stats') and attempt['stats'].get('send_time') != stamp)):
             return False
-    if rates or 'rate_meter' in slot or 'rate_meter' in observed:
+    if not receiver and (rates or 'rate_meter' in slot or 'rate_meter' in observed):
         if slot.get('rate_meter')!=str(int(rates)):
             return False
         if attempt.get('result') and observed.get('rate_meter',False) is not rates:
