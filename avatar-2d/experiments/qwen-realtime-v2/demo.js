@@ -773,6 +773,7 @@ let cancelStandbyRelease=null;
 function releaseMedia(released=null){
   cancelStandbyRelease?.();cancelStandbyRelease=null;
   const {ws,pc}=demo;
+  demo.pathProof?.close();demo.pathProof=null;
   demo.ws=null;demo.pc=null;demo.ready=false;demo.checkRoute=null;
   demo.provider=false;demo.wakeState='off';demo.voiceRows=[];
   demo.userSpeaking=false;demo.speaking=false;demo.thinking=false;demo.coordinating=false;
@@ -957,7 +958,7 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,standbyRelease,mainTrial,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,standbyRelease,pathProof,mainTrial,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
@@ -976,11 +977,24 @@ async function connectRtc(prepareVideo=false){
     const standby=()=>demo.pc===pc && demo.ws===owner && !leaving && !document.hidden &&
       !reconnectAttempts && demo.ready && demo.wakeState==='waiting' && !demo.provider &&
       !retryQuota && pc.connectionState==='connected' && AvatarTransport.idle(demo);
-    demo.checkRoute=()=>smartRoute.check(pc,performance.now(),standby,
-      ()=>AvatarTransport.probeUdp(config),
-      tier=>reconnectMedia(tier===1?'尝试 UDP 中继':'UDP 已恢复，重新选择线路',true,tier===1,
-          relayRecovery===true&&standbyRelease===true&&location.origin==='https://127.0.0.1:6445'),
-      relayRecovery===true?()=>AvatarTransport.probeUdpRelay(config):null);
+    const promote=tier=>reconnectMedia(tier===1?'尝试 UDP 中继':'UDP 已恢复，重新选择线路',true,tier===1,
+          relayRecovery===true&&standbyRelease===true&&location.origin==='https://127.0.0.1:6445');
+    if(pathProof===true){
+      // Without this trial's client and validation origin keep the working stream.
+      demo.checkRoute=null;
+      if(location.origin==='https://127.0.0.1:6445'&&relayRecovery===true&&window.AvatarPathProof){
+        const proof=demo.pathProof=window.AvatarPathProof.client(message=>{
+          if(owner!==demo.ws||owner.readyState!==WebSocket.OPEN)throw Error('控制连接已更换');
+          owner.send(JSON.stringify(message));
+        });
+        demo.checkRoute=()=>window.AvatarPathProof.check(smartRoute,pc,performance.now(),standby,
+          AvatarTransport,config,promote,proof);
+      }
+    }else{
+      demo.checkRoute=()=>smartRoute.check(pc,performance.now(),standby,
+        ()=>AvatarTransport.probeUdp(config),promote,
+        relayRecovery===true?()=>AvatarTransport.probeUdpRelay(config):null);
+    }
   }
   // Let the dedicated gateway open its encoder while the browser gathers ICE.
   if(prepareVideo && demo.avatarId==='peizong')send({type:'prepare_video'});
@@ -1131,7 +1145,9 @@ function controlConnect(){
   },24000);
   ws.onmessage=async message=>{
     if(demo.ws!==ws||leaving)return;
-    const event=JSON.parse(message.data);demo.events.push(event);if(demo.events.length>300)demo.events.shift();
+    const event=JSON.parse(message.data);
+    if(event.type==='route_answer'){demo.pathProof?.answer(event);return;}
+    demo.events.push(event);if(demo.events.length>300)demo.events.shift();
     if(event.type==='playing')$('#metrics').textContent='首包到服务端播放 '+Math.round(event.pcm_to_play_ms)+' ms';
     latency.event(event,(demo.mic?.context.currentTime??0)*1000,performance.now());
     if(event.type==='ready'){

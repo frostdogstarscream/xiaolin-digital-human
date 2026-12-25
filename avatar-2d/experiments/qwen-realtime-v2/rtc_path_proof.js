@@ -1,0 +1,158 @@
+// An optional bidirectional check, separate from the active audio/video peer.
+(function(root){
+'use strict';
+const label='avatar-path-v1';
+
+function parameters(sdp){
+  const lines=sdp.split(/\r?\n/);
+  const one=prefix=>{
+    const selected=lines.filter(s=>s.startsWith(prefix));
+    if(selected.length!==1)throw Error('Ambiguous preflight description');
+    return selected[0].slice(prefix.length);
+  };
+  if(!one('m=').startsWith('application ')||one('a=mid:')!=='0')throw Error('Expected data only');
+  return {ufrag:one('a=ice-ufrag:'),password:one('a=ice-pwd:'),fingerprint:one('a=fingerprint:sha-256 ')};
+}
+
+function endpoint(sdp){
+  const lines=sdp.split(/\r?\n/);
+  const media=lines.filter(l=>l.startsWith('m='));
+  const ice=lines.filter(l=>l.startsWith('a=candidate:'));
+  if(media.length!==1||!media[0].startsWith('m=application ')||ice.length!==1)throw Error('Expected one data path');
+  const [,component,protocol,,address,raw,typ,kind]=ice[0].split(' ');
+  const port=Number(raw);
+  if(component!=='1'||protocol?.toLowerCase()!=='udp'||typ!=='typ'||kind!=='host'||
+     !Number.isInteger(port)||port<1024||port>65535||!/^(\d{1,3}\.){3}\d{1,3}$/.test(address)||
+     address.split('.').some(x=>Number(x)>255))throw Error('Unexpected endpoint');
+  return {address,port};
+}
+
+function selected(stats,tier,peer){
+  const transports=[...stats.values()].filter(t=>t.type==='transport'&&t.selectedCandidatePairId);
+  if(transports.length!==1||transports[0].dtlsState!=='connected')return false;
+  const pair=stats.get(transports[0].selectedCandidatePairId);
+  if(pair?.state!=='succeeded'||pair.nominated!==true||!(pair.bytesSent>0&&pair.bytesReceived>0))return false;
+  const local=stats.get(pair.localCandidateId),remote=stats.get(pair.remoteCandidateId);
+  if(local?.protocol!=='udp'||remote?.protocol!=='udp'||remote.address!==peer.address||
+      remote.port!==peer.port||remote.candidateType!=='host')return false;
+  if(tier===1)return local.candidateType==='relay'&&local.relayProtocol==='udp';
+  return tier===0&&!local.relayProtocol&&['host','srflx','prflx'].includes(local.candidateType);
+}
+
+function policyFor(policy,tier){
+  if(!policy||![0,1].includes(tier)||policy.iceTransportPolicy!==(tier?'relay':'all'))
+    throw Error('Unknown preflight path');
+  const iceServers=policy.iceServers.flatMap(server=>{
+    const urls=[].concat(server.urls).filter(u=>typeof u==='string'&&
+        (tier?/^turn:[^?]+\?transport=udp$/i.test(u):/^stun:/i.test(u)));
+    return urls.length?[{...server,urls}]:[];
+  });
+  if(tier&&!iceServers.length)throw Error('No explicit UDP relay');
+  return {iceServers,iceTransportPolicy:policy.iceTransportPolicy,iceCandidatePoolSize:0,bundlePolicy:'max-bundle'};
+}
+
+function client(send,observe=()=>{}){
+  let active=null,disposed=false;
+  function answer(event){
+    if(!active||event?.type!=='route_answer'||active.ticket!==event.ticket)return;
+    active.receive(event.sdp);
+  }
+  function close(){
+    disposed=true;
+    active?.finish(false,'cancelled');
+  }
+  function confirm(tier,route,eligible){
+    const ready=()=>{try{return eligible()===true;}catch{return false;}};
+    if(disposed||active||!ready())return Promise.resolve(false);
+    const started=performance.now(),deadline=started+2500;
+    return new Promise(resolve=>{
+      let pc,ch,timer,watch,ticket,addressed=false,received=false,ended=false,peer;
+      const fresh=()=>!ended&&!disposed&&performance.now()<deadline&&ready();
+      function finish(ok,reason){
+        if(ended)return;
+        ended=true;active=null;
+        clearTimeout(timer);clearInterval(watch);
+        if(addressed)try{send({type:'route_done',ticket});}catch{}
+        if(ch)ch.onmessage=ch.onopen=ch.onerror=ch.onclose=null;
+        if(pc){
+          pc.onconnectionstatechange=null;
+          try{pc.close();}catch{}
+        }
+        const valid=ok&&!disposed&&performance.now()<deadline&&ready();
+        resolve(valid);
+        try{observe({tier,ok:valid,reason:valid?'confirmed':ok?'ineligible':reason,
+                     ms:Math.round(performance.now()-started)});}catch{}
+      }
+      const fail=()=>finish(false,'unavailable');
+      async function receive(sdp){
+        if(!addressed||received||!fresh())return;
+        received=true;
+        try{
+          peer=endpoint(sdp);
+          await pc.setRemoteDescription({type:'answer',sdp});
+        }catch{fail();}
+      }
+      async function start(){
+        pc=new RTCPeerConnection(policyFor(route,tier));
+        ch=pc.createDataChannel(label);
+        ch.onerror=ch.onclose=fail;
+        pc.onconnectionstatechange=()=>{
+          if(!ended&&['closed','disconnected','failed'].includes(pc.connectionState))fail();
+        };
+        ch.onopen=()=>{
+          if(!fresh()||!received)return fail();
+          try{ch.send('check:'+ticket);}catch{fail();}
+        };
+        ch.onmessage=async({data})=>{
+          if(!fresh()||data!=='ok:'+ticket)return fail();
+          try{
+            const stats=await pc.getStats();
+            if(ended)return;
+            const ok=fresh()&&pc.connectionState==='connected'&&ch.readyState==='open'&&
+              selected(stats,tier,peer);
+            finish(ok,'unverified');
+          }catch{fail();}
+        };
+        const offer=await pc.createOffer();
+        if(!fresh())return fail();
+        await pc.setLocalDescription(offer);
+        if(!fresh())return fail();
+        // Never forward the offer, network addresses or media candidates.
+        const info=parameters(offer.sdp);
+        addressed=true;
+        send({type:'route_check',ticket,tier,...info});
+      }
+      try{
+        ticket=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+        active={finish,receive,ticket};
+        timer=setTimeout(()=>finish(false,'timeout'),2500);
+        watch=setInterval(()=>{if(!fresh())finish(false,'ineligible');},75);
+        start().catch(fail);
+      }catch{fail();}
+    });
+  }
+  return {confirm,answer,close};
+}
+
+// A failed direct end-to-end probe must not mask a working UDP relay.
+// A failed or interrupted check never inherits a vote from a different path.
+function check(controller,pc,now,eligible,transport,config,upgrade,proof){
+  let stopped=false;
+  const ready=()=>{
+    if(!stopped&&!eligible())stopped=true;
+    return !stopped;
+  };
+  const verify=async(tier,test)=>{
+    if(!ready()||(test&&!(await test(config)))||!ready())return false;
+    const policy=transport.routeController().choose(config,0,false,tier?'udp':'direct');
+    return proof.confirm(tier,policy,ready);
+  };
+  // The data-only relay already needs an allocation. Never make a
+  // second allocation just to check that the first one could be made.
+  return controller.check(pc,now,ready,()=>verify(0,transport.probeUdp),upgrade,()=>verify(1));
+}
+
+const api={client,check,selected,policyFor,parameters,endpoint};
+if(typeof module==='object'&&module.exports)module.exports=api;
+else root.AvatarPathProof=api;
+})(globalThis);

@@ -8,7 +8,10 @@ from voice_trial_package import GW, PROJECT, digest, manifest
 
 B43 = "24c9dfd369c0e4a943fa90050a68c3ced4e68bb08e7138c62d55c870a29a00fe"
 B416 = "61e5dc727d21b6b9cee882493b1f55cf4b20ee366f8aba36c49d6a8126ce63ba"
-PATCHES = {"stats-timeout": ("rtc_transport.py", "rtc_transport.js", "demo.js", "gateway50.py",
+B432 = "09bcd2a1700cabc63b8738b4ba27189e09341621503b300962fbfcd1ac1260fa"
+PROOF_FILES = ("rtc_path_proof.py","rtc_path_proof.js")
+PATCHES = {"path-proof": ("demo.js","gateway50.py")+PROOF_FILES,
+           "stats-timeout": ("rtc_transport.py", "rtc_transport.js", "demo.js", "gateway50.py",
                              "video_policy.py", "performance_monitor.py", "performance_monitor.js",
                              "adaptive_endpoint.py"),
            "probe-deadline": ("rtc_transport.js",),
@@ -27,9 +30,10 @@ PATCHES = {"stats-timeout": ("rtc_transport.py", "rtc_transport.js", "demo.js", 
 
 
 def package(base, target, variant):
-    parent = B416 if variant == "probe-deadline" else B43
+    parent = {"probe-deadline":B416,"path-proof":B432}.get(variant,B43)
     if base.is_symlink() or base.stat().st_size > 2_000_000 or digest(base.read_bytes()) != parent:
-        raise ValueError("B4.16 locked candidate required" if parent == B416 else "B4.3 locked candidate required")
+        version = {B416:"B4.16", B432:"B4.32"}.get(parent,"B4.3")
+        raise ValueError(version+" locked candidate required")
     with ZipFile(base) as z:
         files = {k: z.read(k) for k in z.namelist() if k != "SHA256SUMS"}
         if len(files)+1 != len(z.namelist()) or z.read("SHA256SUMS") != manifest(files):
@@ -41,7 +45,10 @@ def package(base, target, variant):
         if source.is_symlink() or not source.is_file():
             raise ValueError("Missing source")
         body = source.read_bytes().replace(b"\r\n", b"\n")
-        if files[key] != body:
+        added = variant=="path-proof" and name in PROOF_FILES
+        if added == (key in files):
+            raise ValueError("Unexpected parent layout")
+        if added or files[key] != body:
             if key.endswith(".py"):
                 compile(body, key, "exec")
             files[key] = body

@@ -142,6 +142,7 @@ class XiaolinPlayer(HumanPlayer):
 
 class Session(VoiceInteraction):
     def __init__(self,gateway,ws,user):
+        self.path_proof=None
         self.gateway=gateway;self.ws=ws;self.id=uuid.uuid4().hex;self.provider=None;self.reader=None
         self.p=None;self.player=None;self.pc=None;self.lock=asyncio.Lock();self.idle=asyncio.Event();self.idle.set()
         self.response=None;self.blocked=turn_manager.RecentIds();self.jobs={};self.connect_lock=asyncio.Lock();self.closed=False
@@ -1467,6 +1468,12 @@ class Gateway:
         self.lifecycle_counts=Counter()
         self.transport=TransportPolicy.resolve(
             bundle_host=cloud_bundle_host(peizong=kiosk.PEIZONG), studio=kiosk.PEIZONG)
+        self.path_proof=None
+        proof_flag=os.getenv('AVATAR_RTC_PATH_PROOF','')
+        if proof_flag and self.transport.trial=='b3':
+            import rtc_path_proof
+            if rtc_path_proof.enabled(self.transport,proof_flag):
+                self.path_proof=rtc_path_proof
         self.render_loader=RenderLoader();self.renderer=None;self.settings_lock=asyncio.Lock();self.assets=None;self.owner=None;self.loop=None
         self.settings=Settings(default_vad_ms=DEFAULT_VAD_MS);self.dlog=DialogueWriter(self.settings.directory);self.validation_log=None;self.http=None;self.router=None;self.monitor=None;self.owner_lock=asyncio.Lock()
         self.fay_runner=None;self.fay_sync_lock=asyncio.Lock();self.fay_refresh_task=None
@@ -2103,6 +2110,8 @@ class Gateway:
                 config['mainTrial'] = 6800
             if self.transport.relay_recovery:
                 config['relayRecovery'] = True
+                if getattr(self,'path_proof',None):
+                    config['pathProof'] = True
                 if self.transport.standby_release:
                     config['standbyRelease'] = True
                 if self.transport.stats_timeout:
@@ -2163,6 +2172,8 @@ class Gateway:
                 session.validation=True
             session.acceptance=(kiosk.ENABLED and Path('/formal/.validating').is_file()
                                 and not Path('/formal/activated.json').exists())
+            if getattr(self,'path_proof',None):
+                session.path_proof=self.path_proof.bind(session,request.headers.get('Origin'))
             if session.validation or session.acceptance:
                 if self.validation_log is None:
                     self.validation_log=DialogueWriter(Path('/formal/validation-logs'))
@@ -2183,6 +2194,8 @@ class Gateway:
                         data=json.loads(message.data);kind=data.get('type')
                         if kind=='media_metrics':
                             session.performance.observe(data.get('metrics'),session.turn,session.validation or session.acceptance,pc=session.pc)
+                        elif kind in ('route_check','route_done') and session.path_proof:
+                            session.path_proof.accept(data)
                         elif kind=='release_standby' and self.transport.standby_release:
                             if await session.release_standby():
                                 break
@@ -2245,8 +2258,10 @@ async def main(*,knowledge_backends=None,identity_resolver=None):
     app.on_startup.append(gateway.startup);app.on_shutdown.append(gateway.shutdown)
     async def gone(request):raise web.HTTPGone()
     # Load matching HTML and scripts once, so a reconnect cannot mix releases.
-    script_bytes=b'\n'.join((HERE/name).read_bytes() for name in
-                           ('rtc_transport.js','performance_monitor.js','capture_session.js','demo.js'))
+    scripts=('rtc_transport.js','performance_monitor.js','capture_session.js','demo.js')
+    if getattr(gateway,'path_proof',None):
+        scripts=('rtc_path_proof.js',)+scripts
+    script_bytes=b'\n'.join((HERE/name).read_bytes() for name in scripts)
     if kiosk.ENABLED:
         display_html=render_display((HERE/'index.html').read_text(encoding='utf8'),
                                     script_bytes,peizong=kiosk.PEIZONG)
