@@ -155,13 +155,15 @@ def enqueue_pcm(job, raw, enqueue):
     pending = job['pending'] + converted
     count = max(0, (len(pending) - 1) // 640) * 640
     if count:
-        enqueue(job, pending[:count])
+        if enqueue(job, pending[:count]) is False:
+            return
     job['pending'] = pending[count:]
 
 
 def finish_pcm(job, enqueue):
     if not job.get('audio_done') and not job.get('cancelled') and job.get('audio_bytes') and job.get('pending'):
-        enqueue(job, job['pending'], end=True)
+        if enqueue(job, job['pending'], end=True) is False:
+            return
         job['pending'] = b''
         job['audio_done'] = True
 

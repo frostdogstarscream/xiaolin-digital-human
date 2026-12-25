@@ -390,6 +390,7 @@ class Session(LegacyBindings, VoiceInteraction):
 
     async def _attach_registered_media(self, routes, avatar):
         owner = weakref.ref(self)
+        source = None
 
         def current(s):
             return (s is not None and not s.closed and s.gateway.owner is s
@@ -397,13 +398,15 @@ class Session(LegacyBindings, VoiceInteraction):
 
         def publish(event):
             s = owner()
-            if current(s) and s.media is not None:
+            if current(s) and s.media is not None and source is not None and source() is s.media:
                 s._schedule_playback(event)
 
         def callback(event):
             s = owner()
-            if s is not None and not s.closed:
-                s.gateway.loop.call_soon_threadsafe(publish, event)
+            if (s is not None and not s.closed and isinstance(event, dict)
+                    and source is not None and source() is not None):
+                # The producer may reuse its event dict on a different thread.
+                s.gateway.loop.call_soon_threadsafe(publish, dict(event))
 
         media = await self.lifetime.acquire_media(routes.open(ServerRequest(avatar, self.id, callback)))
         if not current(self) or self.media is not None:
@@ -412,6 +415,7 @@ class Session(LegacyBindings, VoiceInteraction):
             await self.lifetime.discard_unattached(media)
             raise web.HTTPConflict(text="Session expired")
         self.media = media
+        source = weakref.ref(media)
 
     async def offer(self,data):
         if (not isinstance(data,dict) or data.get("type","offer")!="offer"
@@ -851,15 +855,37 @@ class Session(LegacyBindings, VoiceInteraction):
             self.media.request_motion('acknowledge-nod')
             await self.emit('gesture',gesture='acknowledge-nod')
         except Exception:pass
+    def _submit_media_block(self,wave,metadata,*,start,end,generation):
+        media = self.media
+        if getattr(self.gateway, 'media_routes', None) is None:
+            media.enqueue(wave, metadata, start=start, end=end, generation=generation)
+            return
+        # A registered renderer must explicitly and synchronously accept the block.
+        # Never retry a partially consumed block on a different producer.
+        try:
+            accepted = media.enqueue(wave, metadata, start=start, end=end, generation=generation)
+            if asyncio.iscoroutine(accepted):
+                accepted.close()
+            if accepted is not True or self.media is not media or generation != media.generation:
+                raise RuntimeError('Registered renderer did not accept audio')
+        except Exception:
+            try:
+                if self.media is media and media.generation == generation:
+                    media.cancel()
+            except Exception:
+                self.lifetime.counts['renderer_cancel_errors'] += 1
+            raise RuntimeError('Registered renderer did not accept audio') from None
+
     def _enqueue_filler_pcm(self,pcm):
-        if not self.media or not pcm:return
+        if not self.media or not pcm:return False
         filler_id='filler_'+uuid.uuid4().hex
         gen=self.media.generation
         step=3200
         for off in range(0,len(pcm),step):
             chunk=pcm[off:off+step]
             wave=np.frombuffer(chunk,dtype='<i2').astype(np.float32)/32768
-            self.media.enqueue(wave,{'id':filler_id,'generation':gen,'action':'idle'},start=(off==0),end=(off+step>=len(pcm)),generation=gen)
+            self._submit_media_block(wave,{'id':filler_id,'generation':gen,'action':'idle'},start=(off==0),end=(off+step>=len(pcm)),generation=gen)
+        return True
     async def _schedule_thinking_filler(self,turn,delay=1.0):
         # This path doesn't own a playback callback or echo shield.
         if kiosk.ENABLED:return
@@ -874,9 +900,9 @@ class Session(LegacyBindings, VoiceInteraction):
         pcm=cache.get((aid,phrase))
         if not pcm:
             return
-        self._filler_idx+=1
-        turn['filler_enqueued']=True
-        self._enqueue_filler_pcm(pcm)
+        if self._enqueue_filler_pcm(pcm):
+            self._filler_idx+=1
+            turn['filler_enqueued']=True
     async def _handle_fay_utterance(self,pcm,epoch,item_id):
         try:
             async with self.gateway.http.post('http://127.0.0.1:8780/transcribe',data=wav_bytes(pcm),
@@ -980,16 +1006,25 @@ class Session(LegacyBindings, VoiceInteraction):
         return min(ready,key=lambda phrase:len(cache[aid,phrase]),default=SHORT_WELCOME)
 
     def enqueue(self,job,raw,end=False):
-        if job.get('cancelled') or job['generation']!=self.media.generation:return
+        if job.get('cancelled'):return False
+        if self.media is None or job['generation']!=self.media.generation:
+            job.update(cancelled=True, pending=b'', rate_state=None)
+            return False
         wave=np.frombuffer(raw,dtype='<i2').astype(np.float32)/32768
         turn=job['turn'];context=self.actions.context(turn['epoch'])
         enqueued_ms=job.setdefault('enqueued_ms',0.0)
         metadata={**context,'id':job['id'],'plan_id':turn['plan_id'],'gesture':turn['gesture'],
             '_burst_head':bool(job.get('burst_head') and not job['started']),
             'action':turn['gesture'] if not turn.get('motion_enqueued') else 'idle'}
+        start = not job['started']
+        if start:first_enqueue_at=time.monotonic()
+        try:
+            self._submit_media_block(wave,metadata,start=start,end=end,generation=job['generation'])
+        except Exception:
+            job.update(cancelled=True, pending=b'', rate_state=None)
+            raise
+        if start:job['first_enqueue_at']=first_enqueue_at
         job['queued_samples']=job.get('queued_samples',0)+len(wave)
-        if not job['started']:job['first_enqueue_at']=time.monotonic()
-        self.media.enqueue(wave,metadata,start=not job['started'],end=end,generation=job['generation'])
         job['enqueued_ms']=enqueued_ms+(len(raw)/32.0)
         if not job['started'] and turn['gesture']!='idle':turn['motion_enqueued']=True
         job['started']=True
