@@ -53,6 +53,7 @@ SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'receiver': ('b4slice','b4slice'),
             'clock': ('b4slice','b4clock'),
             'main': ('b4slice','b4main'), 'rates': ('b4slice','b4rates'),
+            'send-time': ('b4rates','b4rates'),
             'relay-start': ('b4slice', 'b4start'), 'align': ('b4slice','b4align')}
 
 
@@ -114,12 +115,32 @@ def verify_switch(row, switch, enabled):
             raise ValueError('Unexpected receiver clock trace '+row['run'])
     elif row.get('clock_result'):
         raise ValueError('Unexpected media clock group '+row['run'])
-    if switch=='rates':
-        if (row.get('meter_result')!=('observed' if enabled else 'off')
+    if switch=='send-time':
+        mode='pace' if enabled else 'observe'
+        keys=('waited','measured','changed','other_task','missing','unstable','total_us','peak_us','wait_us')
+        values={k:int(row.get('stamp_'+k) or -1) for k in keys}
+        n=values['measured']
+        if (row.get('stamp_result')!='measured' or row.get('stamp_mode')!=mode
+                or row.get('mode') not in ('ordinary','calibrated')
+                or int(row.get('stamp_windows') or -1)!=int(row['windows'])
+                or int(row.get('meter_samples') or -1)!=int(row['windows'])
+                or min(values.values())<0 or not n
+                or values['waited']!=n+sum(values[k] for k in ('other_task','missing','unstable'))
+                or values['changed']!=n*int(enabled)
+                or not 0<values['peak_us']<=50_000
+                or not max(n,values['peak_us'])<=values['total_us']<=n*values['peak_us']
+                or not n<=values['wait_us']<=n*50_000
+                or abs(values['wait_us']-values['total_us'])>5001*n):
+            raise ValueError('Missing waited packet evidence '+row['run'])
+    elif row.get('stamp_result') or row.get('stamp_mode'):
+        raise ValueError('Unexpected send-time measurement '+row['run'])
+    if switch in ('rates','send-time'):
+        metered=enabled or switch=='send-time'
+        if (row.get('meter_result')!=('observed' if metered else 'off')
                 or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'
                 or row.get('relay_start') or row.get('repair_meter')):
             raise ValueError('Unexpected rate trace state '+row['run'])
-        if enabled and (row.get('rate_start')!='8000000' or row.get('rate_open')!='8000000'
+        if metered and (row.get('rate_start')!='8000000' or row.get('rate_open')!='8000000'
                          or int(row.get('rate_payload') or 0)<=0 or row.get('rate_errors')!='0'
                          or int(row.get('rate_first_rtp') or 0)<=int(row['rate_payload'])):
             raise ValueError('Missing first frame trace '+row['run'])

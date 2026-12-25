@@ -62,6 +62,14 @@ def matches_plan(attempt, slot):
             return False
         if attempt.get('result') and observed.get('media_clock',False) is not clock:
             return False
+    if ('stamp_mode' in slot or 'stamp_mode' in attempt or 'send_time' in observed
+            or 'send_time' in (attempt.get('stats') or {})):
+        stamp = {'A': 'observe', 'B': 'pace'}.get(slot.get('arm'))
+        if (not rates or not stamp or slot.get('stamp_mode') != stamp
+                or attempt.get('stamp_mode') != stamp
+                or (attempt.get('result') and observed.get('send_time') != stamp)
+                or (attempt.get('stats') and attempt['stats'].get('send_time') != stamp)):
+            return False
     if rates or 'rate_meter' in slot or 'rate_meter' in observed:
         if slot.get('rate_meter')!=str(int(rates)):
             return False
