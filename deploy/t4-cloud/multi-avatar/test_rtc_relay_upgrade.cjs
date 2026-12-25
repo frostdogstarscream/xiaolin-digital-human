@@ -217,3 +217,26 @@ test('data-only instrumentation is absent on existing probes and non-loopback pa
   assert.equal(other.trialEvents,undefined);
   assert.equal(Object.hasOwn(other,'AvatarPathProof'),false);
 });
+
+test('observe the original candidate before the application closes its probe', async () => {
+  for(const [tier, type, key] of [[1, 'srflx', 'reflexiveMs'], [2, 'relay', 'allocatedMs']]){
+    const w = harness(tier===1 ? 'direct' : 'recover');
+    const pc = new w.RTCPeerConnection(tier,true);
+    const next = new w.RTCPeerConnection(tier,true);
+    // Application registration happens before setLocalDescription. An observer
+    // installed inside setLocalDescription loses the race to this listener.
+    pc.addEventListener('icecandidate', () => pc.close(), {capture:true});
+    await pc.setLocalDescription();
+    await next.setLocalDescription();
+    const event = new Event('icecandidate');
+    event.candidate = {protocol:'udp', type, relayProtocol:'udp'};
+    pc.dispatchEvent(event);
+    const [first, second] = w.trialEvents;
+    assert.ok(first.ms <= first[key] && first[key] < first.closedMs);
+    assert.equal(second[key], undefined);
+    next.close();
+    next.dispatchEvent(event);
+    assert.ok(second.closedMs < second[key], 'late input must still be visibly late');
+    assert.ok(first[key] < first.closedMs);
+  }
+});

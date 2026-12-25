@@ -115,7 +115,19 @@ function install(scenario) {
     });
   }
   let mediaAttempts = 0;
+  const observations = new WeakMap();
   window.RTCPeerConnection = class extends Peer {
+    constructor(...args) {
+      super(...args);
+      // Register before the caller can close the probe in its own ICE handler.
+      this.addEventListener('icecandidate', ({candidate:c}) => {
+        const e = observations.get(this);
+        if (!e) return;
+        if (c?.protocol === 'udp' && c.type === 'srflx') e.reflexiveMs ??= now();
+        if (c?.protocol === 'udp' && c.type === 'relay' &&
+            (c.relayProtocol == null || c.relayProtocol === 'udp')) e.allocatedMs ??= now();
+      }, {capture:true});
+    }
     async setLocalDescription(description) {
       const policy = this.getConfiguration();
       const urls = policy.iceServers.flatMap(x => [].concat(x.urls));
@@ -126,6 +138,7 @@ function install(scenario) {
       const probe = data || tracks===1;
       const e = {tier, probe, ms:now(), waiting:waiting()};
       events.push(e);
+      observations.set(this, e);
       if (pathTrial) {
         e.data=data;
         e.proofBound=!!window.qwenDemo?.pathProof;
@@ -193,11 +206,6 @@ function install(scenario) {
           return new Promise(() => {});
         }
       }
-      this.addEventListener('icecandidate', ({candidate:c}) => {
-        if (c?.protocol === 'udp' && c.type === 'srflx') e.reflexiveMs ??= now();
-        if (c?.protocol === 'udp' && c.type === 'relay' &&
-            (c.relayProtocol == null || c.relayProtocol === 'udp')) e.allocatedMs ??= now();
-      }, {capture:true});
       if (!probe) this.addEventListener('connectionstatechange',async () => {
         if (this.connectionState !== 'connected' || e.readyMs != null) return;
         e.readyMs = now();
