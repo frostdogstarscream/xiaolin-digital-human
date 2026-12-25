@@ -23,9 +23,9 @@
 | [E2](avatar-engine-e-package.md) | Windows 便携包、自检和解包后的浏览器复验 | `9f7f85f` → `b752f69` |
 | [E3](avatar-engine-e3-isolation.md) | 单角色配置损坏恢复、读写事务内归属校验和重新打包 | `5e7ac16` → `f93f33f` |
 | [E4](avatar-engine-e4-windows.md) | 同一角色多窗口停用、切换、迟到回复和交付验证 | `6e7a3a0` |
-| [E5](avatar-engine-e5-windows.md) | 跨浏览器环境撤销旧会话，验证延迟响应与无广播场景 | 本次复验 |
+| [E5](avatar-engine-e5-windows.md) | 跨浏览器环境撤销旧会话，验证延迟响应与无广播场景 | `368d732` → `6f7eaee` |
 
-网关 373 项 Python、51 项 JavaScript，部署工具 104 项 Python、8 项 JavaScript，工作台 42 项 Python，合计 578 项通过。另用源码和便携包分别验证六窗口、两个浏览器环境、桌面、15 种宽度和故障恢复。这些数值只代表本机开发验证。
+网关 373 项 Python、51 项 JavaScript，部署工具 104 项 Python、8 项 JavaScript，工作台 42 项 Python，合计 578 项通过。另用源码和便携包分别验证六窗口、两个浏览器环境、桌面、15 种宽度和故障恢复。随后补充 1 项启动地址边界测试，并在 4090 用原包跑通六窗口、7 种宽度、延迟响应隔离、回滚、停用和退出。见 [4090 脱敏报告](avatar-engine-e5-4090-edge.json)。这些数值只代表离线开发验证。
 
 ## 仍锁定的真实关卡
 

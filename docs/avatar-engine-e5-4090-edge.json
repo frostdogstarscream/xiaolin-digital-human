@@ -1,0 +1,30 @@
+{
+  "stage": "done",
+  "windows": 6,
+  "requests": 115,
+  "external": 0,
+  "errors": 0,
+  "http_errors": 0,
+  "watch": 10,
+  "held": 3,
+  "stale": 0,
+  "receipts": 2,
+  "widths": 7,
+  "browser": "158.0.4370.61",
+  "old_receipts": 0,
+  "checks": 6,
+  "roles": 3,
+  "running": 2,
+  "old_revision_restored": true,
+  "remaining_sessions": 0,
+  "exit": 0,
+  "archive": "cc472cca2f544f218abe71b793fbfeb6e01dcd962284848b3b793c3e65645338",
+  "cleaned": true,
+  "platform_build": 26200,
+  "inputs": {
+    "AvatarStudio-offline.zip": "cc472cca2f544f218abe71b793fbfeb6e01dcd962284848b3b793c3e65645338",
+    "portable_edge.cjs": "70fa6a0ad4f2171c596902086d10b9b503e0362aca525859674b1af886c062d6",
+    "portable_edge.py": "dda9fab1b6dd06e4e77ee078a4ea48fc1e783409350113e2dffc1abb613f6287",
+    "portable_rehearsal.py": "a90b86f1e6b9063260d309500e0cfd6531cba0ef2c5737e643ff507c113ab938"
+  }
+}
