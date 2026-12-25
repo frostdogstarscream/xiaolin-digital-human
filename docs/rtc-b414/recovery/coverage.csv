@@ -1,0 +1,14 @@
+slot,run,outcome,arm,interval_ms,frames,freezes,freeze_ms,callbacks,resets,intervals,skipped_pairs,unknown_rx,reversed_rx,negative_wait,primary,long_primary,valid,samples,measured_ms,page_ms,median_interval_ms,scheduler_delays,gaps,drift_ms,decoder,efficient,decode_us
+Z01,46691db790dd-ordinary,measured,B,50,2572,2,397,2572,0,2571,132,0,0,0,0,0,1286,1289,63990,56550,47.0,0,2,0,unknown,,1036
+Z02,482fd20be01a-ordinary,coarse_control,A,1000,2554,1,225,,,,,,,,,,,,,,,,,,,,
+Z03,7099546eb763-ordinary,measured,B,50,2477,3,673,2477,0,2476,131,0,0,0,3,2,1258,1261,62618,55390,47.0,0,4,0,unknown,,885
+Z04,67270e0bd8bf-ordinary,measured,B,50,2575,0,0,2575,0,2574,124,0,0,0,0,0,1273,1278,63325,56285,47,0,0,0,unknown,,1001
+Z05,8b6ccc41cdfc-ordinary,coarse_control,A,1000,2495,0,0,,,,,,,,,,,,,,,,,,,,
+Z06,5820838a72ff-ordinary,coarse_control,A,1000,2559,1,228,,,,,,,,,,,,,,,,,,,,
+Z07,6e29af480442-ordinary,measured,B,50,2508,1,270,2508,0,2507,147,0,1,0,1,0,1272,1273,63286,55910,46.0,0,3,1,unknown,,1328
+Z08,10ef579ef090-ordinary,measured,B,50,2594,1,218,2594,0,2593,132,0,0,0,0,0,1301,1306,64742,57773,47,0,1,0,unknown,,892
+Z09,96571e7283d6-ordinary,coarse_control,A,1000,2546,2,463,,,,,,,,,,,,,,,,,,,,
+Z10,a0621a38387e-ordinary,coarse_control,A,1000,2512,1,259,,,,,,,,,,,,,,,,,,,,
+Z11,2a0845a1e98e-ordinary,measured,B,50,2565,2,450,2565,0,2564,141,0,0,0,1,1,1281,1284,63743,56665,47,0,2,1,unknown,,1053
+Z12,82cd2ac0befc-ordinary,measured,B,50,2520,1,203,2520,0,2519,140,0,0,0,1,1,1265,1266,62943,55621,47,0,1,1,unknown,,1018
+Z13,1ba2a871cf09-ordinary,coarse_control,A,1000,2699,0,0,,,,,,,,,,,,,,,,,,,,

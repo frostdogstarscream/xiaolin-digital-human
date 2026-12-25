@@ -1,0 +1,2 @@
+slot,interval_ms,valid,samples,measured_ms,page_ms,median_interval_ms,scheduler_delays,gaps,drift_ms,decoder,efficient,decode_us
+Z06,1000,63,64,62996,56149,1000,0,1,0,unknown,,933

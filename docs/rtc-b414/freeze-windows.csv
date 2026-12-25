@@ -1,0 +1,15 @@
+run,slot,arm,mode,category,prior_loss,next_loss,window,time_ms,window_ms,freezeCount,freeze_ms,route_id,send_gap_ms,receive_gap_ms,present_gap_ms,decode_peak_ms,rtt_ms,audio_lost,video_lost,audio_buffer_ms,video_buffer_ms,playout_target_ms,framesDropped,nackCount
+46691db790dd-ordinary,Z01,B,ordinary,no_loss_receive_gap,0,0,22,1798185733254,1000,1,190,1,28.4,271,195,2,20,0,0,85,53,90,0,0
+46691db790dd-ordinary,Z01,B,ordinary,no_loss_receive_gap,0,0,23,1798185734267,1000,1,207,1,22.4,273,209,2,20,0,0,216,67,120,0,0
+482fd20be01a-ordinary,Z02,A,ordinary,no_loss_receive_gap,0,0,14,1798185832436,1000,1,225,1,20.7,266,225,1,42,0,0,140,41,90,0,0
+7099546eb763-ordinary,Z03,B,ordinary,no_loss_receive_gap,0,0,13,1798185909131,1000,1,220,1,22.7,282,234,2,22,0,0,69,30,90,0,0
+7099546eb763-ordinary,Z03,B,ordinary,no_loss_receive_gap,0,0,16,1798185912125,1000,2,453,1,21.7,267,264,2,23,0,0,212,39,90,0,0
+5820838a72ff-ordinary,Z06,A,ordinary,no_loss_receive_gap,0,0,14,1798186138936,1000,1,228,1,21.8,267,228,2,52,0,0,247,33,90,0,0
+6e29af480442-ordinary,Z07,B,ordinary,no_loss_receive_gap,0,0,42,1798186244082,1002,1,270,1,21.0,274,273,2,28,0,0,335,99,60,0,0
+10ef579ef090-ordinary,Z08,B,ordinary,no_loss_receive_gap,0,0,22,1798186303128,1000,1,218,1,22.4,294,228,1,55,0,0,183,54,90,0,0
+96571e7283d6-ordinary,Z09,A,ordinary,no_loss_receive_gap,0,0,9,1798186367268,1001,1,259,1,21.5,297,259,2,23,0,0,76,36,60,0,0
+96571e7283d6-ordinary,Z09,A,ordinary,no_loss_receive_gap,0,0,11,1798186369262,1000,1,204,1,24.5,272,204,2,44,0,0,251,73,60,0,0
+a0621a38387e-ordinary,Z10,A,ordinary,no_loss_receive_gap,0,0,3,1798186439377,1000,1,259,1,52.3,265,259,2,22,0,0,223,44,90,0,0
+2a0845a1e98e-ordinary,Z11,B,ordinary,no_loss_receive_gap,0,0,12,1798186524394,1000,1,215,1,24.3,259,224,2,26,0,0,123,30,60,0,0
+2a0845a1e98e-ordinary,Z11,B,ordinary,no_loss_receive_gap,0,0,13,1798186525407,1002,1,235,1,23.3,271,235,1,26,0,0,228,30,60,0,0
+82cd2ac0befc-ordinary,Z12,B,ordinary,no_loss_receive_gap,0,0,51,1798186641371,1000,1,203,1,23.8,266,203,2,24,0,0,229,83,60,0,0

@@ -1,0 +1,14 @@
+slot,run,build,block,mode,config,status,evidence,windows,span_ms,mean_kbps,under_limit,low,initial_peak_bytes,peak_bytes,sent,received,decoded,video_lost,video_lost_windows,audio_lost,audio_lost_windows,freezeCount,freezeCount_windows,freeze_ms,freeze_ms_windows,rtt_ms,rtt_ms_windows,audio_buffer_ms,audio_buffer_ms_windows,video_buffer_ms,video_buffer_ms_windows
+Z01,46691db790dd-ordinary,be931da50635,Z1,ordinary,b4slice,ok,ok,4,4000,4542.25,2,0,39621,44908,212,200,200,0,4,0,4,0,4,0,4,19,4,54,4,49,4
+Z02,482fd20be01a-ordinary,be931da50635,Z2,ordinary,b4slice,ok,ok,4,4000,4454.25,2,0,39358,48227,210,199,200,0,4,0,4,0,4,0,4,24,4,50,4,50,4
+Z03,7099546eb763-ordinary,be931da50635,Z2,ordinary,b4slice,ok,ok,4,4000,3124.75,1,0,39254,48155,249,201,202,0,4,0,4,0,4,0,4,27,4,63,4,53,4
+Z04,67270e0bd8bf-ordinary,be931da50635,Z2,ordinary,b4slice,ok,ok,4,3998,4541.94,2,0,39156,44850,208,200,200,0,4,0,4,0,4,0,4,18,4,50,4,51,4
+Z05,8b6ccc41cdfc-ordinary,be931da50635,Z2,ordinary,b4slice,ok,ok,4,4000,7117.46,0,0,34853,44893,212,200,198,0,4,0,4,0,4,0,4,24,4,168,4,49,4
+Z06,5820838a72ff-ordinary,be931da50635,Z3,ordinary,b4slice,ok,ok,4,4000,4467.75,2,0,39254,48155,210,200,199,0,4,0,4,0,4,0,4,23,4,56,4,50,4
+Z07,6e29af480442-ordinary,be931da50635,Z3,ordinary,b4slice,ok,ok,4,4000,8184.72,0,0,34853,52173,210,200,199,0,4,0,4,0,4,0,4,26,4,49,4,50,4
+Z08,10ef579ef090-ordinary,be931da50635,Z3,ordinary,b4slice,ok,ok,4,4004,3188.91,2,0,39358,48227,244,201,201,0,4,0,4,0,4,0,4,23,4,66,4,51,4
+Z09,96571e7283d6-ordinary,be931da50635,Z3,ordinary,b4slice,ok,ok,4,4000,8178.75,0,0,34853,52168,212,198,198,0,4,0,4,0,4,0,4,23,4,58,4,49,4
+Z10,a0621a38387e-ordinary,be931da50635,Z4,ordinary,b4slice,ok,ok,4,3999,2275.1,0,0,39781,39781,246,206,202,0,4,0,4,1,4,259,4,76,4,389,4,130,4
+Z11,2a0845a1e98e-ordinary,be931da50635,Z4,ordinary,b4slice,ok,ok,4,4001,4469.72,2,0,39254,48155,213,200,200,0,4,0,4,0,4,0,4,35,4,56,4,52,4
+Z12,82cd2ac0befc-ordinary,be931da50635,Z4,ordinary,b4slice,ok,ok,4,4000,4471.61,2,0,34853,44893,209,200,199,0,4,0,4,0,4,0,4,25,4,113,4,59,4
+Z13,1ba2a871cf09-ordinary,be931da50635,Z4,ordinary,b4slice,ok,ok,4,3999,4481.36,2,0,39358,48227,205,200,200,0,4,0,4,0,4,0,4,24,4,50,4,50,4

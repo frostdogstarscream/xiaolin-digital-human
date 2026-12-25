@@ -1,0 +1,14 @@
+batch,slot,mode,arm,status,complete,questions,paired,trace_links,server_only,missing_traces
+rtc-b414,Z01,ordinary,B,ok,1,6,1,6,0,0
+rtc-b414,Z02,ordinary,A,ok,1,6,1,6,0,0
+rtc-b414,Z03,ordinary,B,ok,1,6,1,6,0,0
+rtc-b414,Z04,ordinary,B,ok,1,6,1,6,0,0
+rtc-b414,Z05,ordinary,A,ok,1,6,1,6,0,0
+rtc-b414,Z06,ordinary,A,ok,1,6,1,6,0,0
+rtc-b414,Z07,ordinary,B,ok,1,6,1,6,0,0
+rtc-b414,Z08,ordinary,B,ok,1,6,1,6,0,0
+rtc-b414,Z09,ordinary,A,ok,1,6,1,6,0,0
+rtc-b414,Z10,ordinary,A,ok,1,6,1,6,0,0
+rtc-b414,Z11,ordinary,B,ok,1,6,1,6,0,0
+rtc-b414,Z12,ordinary,B,ok,1,6,1,6,0,0
+rtc-b414,Z13,ordinary,A,ok,1,6,1,6,0,0

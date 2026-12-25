@@ -1,0 +1,14 @@
+run,slot,arm,block,mode,status,tcp_ms,tcp_bytes,tcp_mbps,startup_frames,startup_rtp_bytes,feedback_frames,exit_reason,early_windows,early_audio_buffer_peak,early_video_buffer_peak,early_rtt_peak,early_freeze_ms,later_freeze_ms,first_ms,browser_ms
+46691db790dd-ordinary,Z01,B,Z1,ordinary,ok,,,,,,,,6,72,49,19,0,397,2121,215
+482fd20be01a-ordinary,Z02,A,Z2,ordinary,ok,,,,,,,,6,71,50,27,0,225,2289,206
+7099546eb763-ordinary,Z03,B,Z2,ordinary,ok,,,,,,,,6,71,53,27,0,673,1882,228
+67270e0bd8bf-ordinary,Z04,B,Z2,ordinary,ok,,,,,,,,6,50,51,18,0,0,2202,218
+8b6ccc41cdfc-ordinary,Z05,A,Z2,ordinary,ok,,,,,,,,6,198,69,24,0,0,2181,280
+5820838a72ff-ordinary,Z06,A,Z3,ordinary,ok,,,,,,,,6,73,50,23,0,228,1941,220
+6e29af480442-ordinary,Z07,B,Z3,ordinary,ok,,,,,,,,6,60,55,26,0,270,2261,211
+10ef579ef090-ordinary,Z08,B,Z3,ordinary,ok,,,,,,,,6,72,51,23,0,218,2560,188
+96571e7283d6-ordinary,Z09,A,Z3,ordinary,ok,,,,,,,,6,70,69,24,0,463,2419,428
+a0621a38387e-ordinary,Z10,A,Z4,ordinary,ok,,,,,,,,6,440,130,76,259,0,2470,475
+2a0845a1e98e-ordinary,Z11,B,Z4,ordinary,ok,,,,,,,,6,60,52,35,0,450,2340,217
+82cd2ac0befc-ordinary,Z12,B,Z4,ordinary,ok,,,,,,,,6,113,59,25,0,203,2500,239
+1ba2a871cf09-ordinary,Z13,A,Z4,ordinary,ok,,,,,,,,6,70,50,24,0,0,2450,249

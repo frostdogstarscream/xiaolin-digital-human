@@ -1,0 +1,4 @@
+frame,presentation_ms,present_gap_ms,receive_gap_ms,skipped,decoder_ms,scheduler_overlap_ms,evidence
+431,11030,260,298,0,2,0,coarse
+509,12567,204,272,0,1,0,coarse
+604,14346,122,231,5,1,0,coarse

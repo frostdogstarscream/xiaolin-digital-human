@@ -1,0 +1,2 @@
+frame,presentation_ms,present_gap_ms,receive_gap_ms,skipped,decoder_ms,scheduler_overlap_ms,evidence,samples,coverage_ms,prior_samples,rx_kbps,prior_kbps,rx_packets,rx_errors,rx_drops
+1098,25182,228,294,1,1,0,no_arrivals,4,213,39,0.0,881.5,0,0,0
