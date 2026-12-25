@@ -1,0 +1,20 @@
+# Locked RTC experiments compare checked-out bytes with the registered SHA-256.
+docs/avatar-engine-*-locked.csv text eol=lf
+docs/avatar-engine-*-extra*.csv text eol=lf
+avatar-2d/experiments/qwen-realtime-v2/rtc_transport.py text eol=lf
+deploy/t4-cloud/multi-avatar/peizong_voice_test.cjs text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_display_probe.cjs text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_fast_nic.py text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_handoff_probe.cjs text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_main_client.cjs text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_main_decode.cjs text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_media_clock.cjs text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_nic_probe.py text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_receiver_clock.cjs text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_relay_upgrade.cjs text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_trial_browser.cjs text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_trial_link.py text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_trial_sampler.py text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_trial_sequences.py text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_trial_voice.py text eol=lf
+deploy/t4-cloud/multi-avatar/rtc_wlan_probe.py text eol=lf
