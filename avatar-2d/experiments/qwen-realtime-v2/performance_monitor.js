@@ -51,8 +51,45 @@
     return out;
   }
 
-  const {recoveryPlan,idle,observeBuffer} = typeof module==='object' && module.exports
+  const {recoveryPlan,idle,observeBuffer,receiverHint} = typeof module==='object' && module.exports
     ? require('./rtc_transport.js') : root.AvatarTransport;
+
+  // An isolated validation peer can record receiver queues from the stats
+  // already read by the monitor. Never modify the receiver from this path.
+  const playoutPeers=new WeakSet();
+  function tracePlayout(pc){playoutPeers.add(pc);}
+  function playoutWindow(a,b,stats){
+    const out={};
+    for(const kind of ['audio','video']){
+      const x=a?.[kind],y=b?.[kind];
+      if(!x||!y||!x.id||x.id!==y.id||!Number.isSafeInteger(x.ssrc)||x.ssrc!==y.ssrc||
+         !Number.isFinite(x.timestamp)||!Number.isFinite(y.timestamp)||
+         y.timestamp-x.timestamp<250||y.timestamp-x.timestamp>4000)continue;
+      const count=key=>Number.isSafeInteger(x[key])&&Number.isSafeInteger(y[key])&&
+        x[key]>=0&&y[key]>=x[key]?y[key]-x[key]:null;
+      const n=count('jitterBufferEmittedCount');
+      if(n!=null)out[kind+'_emitted']=n;
+      if(n>0){
+        for(const [field,suffix]of [['jitterBufferDelay','buffer'],['jitterBufferTargetDelay','target'],
+                                    ['jitterBufferMinimumDelay','minimum']]){
+          if(!Number.isFinite(x[field])||!Number.isFinite(y[field])||x[field]<0||y[field]<x[field])continue;
+          const us=Math.round(1e6*(y[field]-x[field])/n);
+          if(Number.isSafeInteger(us)&&us<=60000000)out[kind+'_'+suffix+'_us']=us;
+        }
+      }
+      if(kind==='audio'){
+        const clock=x.codecId&&x.codecId===y.codecId?stats.get(y.codecId)?.clockRate:null;
+        if(Number.isSafeInteger(clock)&&clock>0&&clock<=192000)out.audio_clock_hz=clock;
+        for(const [name,field]of [['concealed','concealedSamples'],['silent','silentConcealedSamples'],
+            ['removed','removedSamplesForAcceleration'],['inserted','insertedSamplesForDeceleration']]){
+          const v=count(field);
+          if(v!=null)out['audio_'+name]=v;
+        }
+        if(out.audio_concealed==null||out.audio_silent>out.audio_concealed)delete out.audio_silent;
+      }
+    }
+    return out;
+  }
 
   // An unanswered getStats must not hold the monitor (or another peer)
   // indefinitely. Only the transport's validation flag opts a peer in.
@@ -90,7 +127,7 @@
   }
   function watch(demo,video,label,onStall){
     let last=null,active=null,busy=null,shown,cb,frames,epoch=0;
-    let recovery=recoveryPlan();
+    let recovery=recoveryPlan(),meter=false,meterSequence=0;
     function bind(pc){
       if(busy && (busy.cancel||protectedPeers.has(pc))){
         busy.cancel?.();
@@ -99,6 +136,7 @@
       if(cb!=null)video.cancelVideoFrameCallback?.(cb);
       const current=++epoch;
       last=null;active=pc;shown=undefined;
+      meter=playoutPeers.has(pc);meterSequence=0;
       frames=(typeof module==='object' && module.exports ? require('./rtc_transport.js') : root.AvatarTransport).frameStats();
       recovery=recoveryPlan(!!demo.checkRoute);
       function frame(_,meta){
@@ -121,6 +159,7 @@
       if(pc!==active)bind(pc);
       if(busy)return;
       const request=busy={};
+      if(meter)meterSequence++;
       const guard=protectedPeers.get(pc);
       const current=epoch;
       try{
@@ -142,12 +181,25 @@
         }
         const timing=frames.read();
         if(row)Object.assign(row,timing);
+        const prior=last;
         last=snap;
         const playing=video.paused||video.ended?null:row;
         const quiet=idle(demo);
         recovery.observe(playing,performance.now(),quiet);
         if(demo.checkRoute&&row&&snap.route_id)row.route_id=snap.route_id;
+        if(meter&&row){
+          // A failed optional reading must not suppress normal feedback.
+          Object.assign(row,{playout_meter:1,playout_epoch:current,playout_sequence:meterSequence,
+                             playout_idle:+quiet,playout_playing:+!!playing});
+          try{Object.assign(row,playoutWindow(prior,snap,data));}catch{}
+          const before=receiverHint?.(pc);
+          if(before!=null)row.playout_before_ms=before;
+        }
         observeBuffer(pc,playing,quiet,!!demo.checkRoute);
+        if(meter&&row){
+          const after=receiverHint?.(pc);
+          if(after!=null)row.playout_after_ms=after;
+        }
         if(demo.checkRoute && row){
           demo.checkRoute();
         }
@@ -204,6 +256,6 @@
       if(bad>=2)restore();
     }};
   }
-  if(typeof module==='object'&&module.exports)module.exports={measure,snapshot,trialBuffer,recoveryPlan,idle,watch,protectStats};
-  else root.AvatarPerformance={watch,trialBuffer,measure,snapshot,protectStats};
+  if(typeof module==='object'&&module.exports)module.exports={measure,snapshot,trialBuffer,recoveryPlan,idle,watch,protectStats,tracePlayout,playoutWindow};
+  else root.AvatarPerformance={watch,trialBuffer,measure,snapshot,protectStats,tracePlayout};
 })(globalThis);

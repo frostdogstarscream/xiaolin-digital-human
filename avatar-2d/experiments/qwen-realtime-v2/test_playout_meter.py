@@ -1,0 +1,86 @@
+"""Receiver-only observations cannot change the validated playback policy."""
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from performance_monitor import PerformanceMonitor
+from rtc_transport import TransportPolicy
+
+
+def base():
+    return dict(window_ms=1000,framesDecoded=50,playout_meter=1,playout_epoch=2,
+                playout_sequence=19,playout_idle=1,playout_playing=1,
+                audio_emitted=48000,video_emitted=50,audio_concealed=20,audio_silent=8,
+                audio_buffer_us=92000,video_buffer_us=100001,playout_after_ms=60,
+                audio_target_us=68000,video_target_us=220000,
+                audio_minimum_us=60000,video_minimum_us=78000)
+
+
+class MeterTests(unittest.IsolatedAsyncioTestCase):
+    def test_isolation_and_no_implicit_trial(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            def load(studio=True,**extra):
+                env={'AVATAR_RTC_TRIAL':'b3','AVATAR_RTC_SLICE':'1','AVATAR_RTC_PLAYOUT_METER':'1'}
+                env.update({'AVATAR_RTC_'+k:v for k,v in extra.items()})
+                return TransportPolicy.resolve(bundle_host=None,studio=studio,env=env,root=root)
+            self.assertNotIn('playout_meter',load().summary())
+            (root/'.validating').touch()
+            self.assertNotIn('playout_meter',load(False).summary())
+            self.assertNotIn('playout_meter',load(TRIAL='smooth').summary())
+            baseline=load(PLAYOUT_METER='')
+            self.assertEqual(load().summary(),dict(baseline.summary(),playout_meter=True))
+            self.assertEqual(load().playout_ms,60)
+            for k,v in (('SLICE',''),('PLAYOUT_METER','true'),('MAIN','6800'),('RELAY_START','5m'),
+                        ('MEDIA_CLOCK','1'),('REPAIR_METER','1'),('RATE_METER','1'),('SMALL','1'),
+                        ('YIELD','1'),('TX_TRACE','1'),('BUFFER','fixed'),('RELAY_RECOVERY','1')):
+                with self.assertRaises(ValueError):
+                    load(**{k:v})
+            (root/'activated.json').touch()
+            self.assertFalse(load().playout_meter)
+
+    async def test_browser_config_only_on_loopback(self):
+        # Extract the actual handler without loading model providers or network code.
+        tree=ast.parse(Path(__file__).with_name('gateway50.py').read_text(encoding='utf8'))
+        cls,=[e for e in tree.body if isinstance(e,ast.ClassDef)and e.name=='Gateway']
+        method,=[e for e in cls.body if isinstance(e,ast.AsyncFunctionDef)and e.name=='rtc_config']
+        scope={'web':SimpleNamespace(json_response=lambda data:data),'cloud_runtime':None}
+        exec(compile(ast.Module(body=[method],type_ignores=[]),'<isolated rtc_config>','exec'),scope)
+        for trial,on,remote,active in [('b3',True,'127.0.0.1',True),('b3',True,'192.0.2.1',False),
+                                      ('b3',False,'127.0.0.1',False),('',True,'127.0.0.1',False)]:
+            policy=TransportPolicy(trial=trial,playout_meter=on)
+            data=await scope['rtc_config'](SimpleNamespace(transport=policy),SimpleNamespace(remote=remote))
+            self.assertIs(data.get('playoutMeter'),True if active else None)
+
+    def test_validation_flag_and_server_option_both_required(self):
+        for server,validation,expect in [(False,False,False),(True,False,False),(False,True,False),
+                                         (True,True,True),('1',True,False)]:
+            p=PerformanceMonitor('unused')
+            with patch('performance_monitor.enqueue')as sink:
+                p.observe(dict(base(),ssrc=8,user_id=432,unknown='data'),validation=validation,
+                          playout_meter=server)
+            row,=p.windows
+            self.assertEqual('audio_buffer_us'in row,expect)
+            self.assertEqual('playout_meter'in row,expect)
+            self.assertNotIn('user_id',row)
+            self.assertNotIn('ssrc',row)
+            self.assertNotIn('unknown',row)
+            self.assertEqual(row['state'],'receiving')
+            self.assertEqual('video_target_us' in sink.call_args.args[1],expect)
+
+    def test_numeric_limits_and_zero_are_distinct_from_observation_gaps(self):
+        parse=PerformanceMonitor.playout_metrics
+        for k,v in [('playout_meter',True),('playout_meter',2),('playout_epoch',0),('playout_sequence',None),
+                    ('playout_idle',2),('playout_playing',False)]:
+            self.assertEqual(parse(dict(base(),**{k:v})),{})
+        info=parse(dict(base(),playout_before_ms=65,playout_after_ms=120,video_emitted=0,audio_emitted=0,
+                        audio_concealed=11,audio_silent=20,audio_removed=0,audio_inserted=-1,audio_clock_hz=0))
+        for k in ('video_buffer_us','audio_minimum_us','audio_target_us','playout_before_ms',
+                  'audio_silent','audio_inserted','audio_clock_hz'):
+            self.assertNotIn(k,info)
+        self.assertEqual((info['playout_after_ms'],info['audio_removed'],info['video_emitted']),(120,0,0))
+        for value in (False,0.1,'1',-1,60000001):
+            self.assertNotIn('video_buffer_us',parse(dict(base(),video_buffer_us=value)))

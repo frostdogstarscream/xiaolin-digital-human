@@ -18,7 +18,7 @@ function check(settings) {
 }
 
 async function sampleStats(){
-  const all=await window.pc.getStats();
+  const all=window.gapLab?.capture?await window.gapLab.capture():await window.pc.getStats();
   const transport=[...all.values()].find(x=>x.type==='transport'&&x.selectedCandidatePairId);
   const pair=transport && all.get(transport.selectedCandidatePairId);
   const local=pair && all.get(pair.localCandidateId), remote=pair&&all.get(pair.remoteCandidateId);
@@ -67,7 +67,10 @@ async function trial(browser,settings,input) {
   try{
     await page.setContent('<!doctype html><style>body{margin:0}</style><video id="avatar" muted autoplay playsinline></video>');
     if(diagnostic)await page.addScriptTag({content:'window.cardStreamGuard='+diagnostic.streamGuard.toString()});
-    if(settings.gap)await require('./rtc_gap_client.cjs').install(page,settings.gap);
+    if(settings.gap?.meter===true){
+      if(settings.server||settings.duration!==18)throw Error('Direct lab only');
+      await require('./rtc_meter_lab.cjs').install(page,settings.gap);
+    }else if(settings.gap)await require('./rtc_gap_client.cjs').install(page,settings.gap);
     await page.evaluate(observeDisplay);
     await page.addScriptTag({content:sampleClock.toString()});
     const offer=await page.evaluate(async s=>{
@@ -133,7 +136,7 @@ async function trial(browser,settings,input) {
     if(diagnostic)result.codecSample=await diagnostic.readCodec(page);
     emit({result:{...result,scriptErrors,external,samples,browser:browser.version()}});
     await input.next();
-    await page.evaluate(()=>window.pc.close());
+    await page.evaluate(()=>{window.gapLab?.close?.();window.pc.close();});
   }finally{await page.close();}
 }
 

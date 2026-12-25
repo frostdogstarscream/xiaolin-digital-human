@@ -285,6 +285,14 @@ function setPair(pair,target){
     if(prior)tracks.forEach((r,i)=>{try{r.jitterBufferTarget=prior[i];}catch{}});
   }
 }
+function receiverHint(pc){
+  const pair=pairs.get(pc);
+  if(!pair?.active)return;
+  try{
+    const v=pair.video.jitterBufferTarget;
+    if([60,90,120,240].includes(v)&&v===pair.audio.jitterBufferTarget)return v;
+  }catch{}
+}
 function observeBuffer(pc,row,quiet,graded=false,udpBurst=false){
   const pair=pairs.get(pc);
   if(!pair?.active||!row)return;
@@ -369,7 +377,7 @@ function frameStats(){
     }
   };
 }
-const api={mainApproval,requestStandbyRelease,routeController,probeUdp,probeUdpRelay,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,frameStats};
+const api={mainApproval,requestStandbyRelease,routeController,probeUdp,probeUdpRelay,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,receiverHint,frameStats};
 if(typeof module==='object' && module.exports)module.exports=api;
 else root.AvatarTransport=api;
 })(globalThis);

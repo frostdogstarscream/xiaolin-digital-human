@@ -16,9 +16,14 @@ from zipfile import ZipFile,ZIP_DEFLATED
 HERE=Path(__file__).resolve().parent
 MEDIA={'card.mp4':'a307863b3e361d1cfcdfbe5ef378806c682cd3db922fb8b295a20c084a027c05',
        'year.pcm':'e225caad1e191c604f15eeee6508c549d7dcf116ee9466e8859c1fbb7c624fba'}
-LABEL={'U':444,'Q':445,'V':446,'H':447,'N':452}
+LABEL={'U':444,'Q':445,'V':446,'H':447,'N':452,'S':453}
 # Read-only compatibility for the exact earlier source manifests. New runs
 # always require all current worker digests, including on resume.
+PRIOR_N={'U':'1ee842907c68729c7f76996e82563ba02fa9c2c1d78a3d2923ea2d46c4b6bbaa',
+         'Q':'51f50467ffeae43ea7449d4dbf16dedba30ab1904058eee08f3e581135202f12',
+         'V':'51f50467ffeae43ea7449d4dbf16dedba30ab1904058eee08f3e581135202f12',
+         'H':'6df4f987e559d0e2c8e2fa5f15bb6af4245189314aea740ab08de33f9b6867e7',
+         'N':'4418a664f2999f3d369fbce9ad6e63bfa43c63ee67392c428b8b5659a3e73b15'}
 PRIOR_H={'U':'2039cb16f8bea7c16d03acf999b2c4687441eae84a2cd4efe6bbe8598c398a74',
          'Q':'aac4fcbf37c46efd4f9697851ee9887a8bef8597f878648d95525a642f1c2853',
          'H':'fc683992a0026c21ff87802ae08fafc4ef1ef3784a36d55bc1cf9f3f69b3dc6b',
@@ -48,6 +53,8 @@ def check(ok,reason):
 
 def names(key):
     check(key in LABEL,'unknown series')
+    if key=='S':
+        return names('H')|{'rtc_meter_lab.cjs','rtc_meter_audit.py'}
     if key=='N':
         return names('H')|{'rtc_settle_audit.py'}
     if key=='H':
@@ -60,6 +67,9 @@ def lock(key):
 
 
 def orders(key):
+    if key=='S':
+        import rtc_meter_audit
+        return rtc_meter_audit.schedule()
     if key in ('U','H','N'):
         import rtc_gap_audit
         if key=='N':
@@ -111,7 +121,7 @@ def package(card,clip,dest):
 def prepare(key,root=HERE):
     meta=json.loads((root/'manifest.json').read_bytes())
     series=meta['series']
-    check(series in (['U','Q'],['U','Q','V'],['U','Q','V','H'],list(LABEL)) and key in series,'registration')
+    check(series in (['U','Q'],['U','Q','V'],['U','Q','V','H'],['U','Q','V','H','N'],list(LABEL)) and key in series,'registration')
     expected={'README.txt','rtc_lab_series.py'}|{lock(s)for s in series}
     for s in series:
         expected.update(names(s))
@@ -124,21 +134,23 @@ def prepare(key,root=HERE):
 
 
 def wire(plan,key):
-    if key in ('U','H','N'):
+    if key in ('U','H','N','S'):
         return [[e['slot'],e['mode'],e['arm'],int(e['seconds'])]for e in plan]
     return plan
 
 
 def command(key,item):
     args=[sys.executable,'-B','-X','utf8']
-    if key in ('U','H','N'):
+    if key in ('U','H','N','S'):
         route='udp' if key=='U' else 'direct'
         job=args+['rtc_lab.py','year.pcm',route,'smooth','--duration',item['seconds'],
                   '--card','card.mp4','--gap',item['mode'],'--condition',item['arm']]
-        if key in ('H','N'):
+        if key in ('H','N','S'):
             job+=['--offset',item['offset_ms']]
         if key=='N':
             job+=['--settle']
+        if key=='S':
+            job+=['--playout-meter']
         return job
     return args+['rtc_pulse_lab.py','year.pcm',item['case'],item['arm'],'--card','card.mp4',
                  '--queue',item['queue']]
@@ -177,7 +189,7 @@ def execute(key,item):
     before=gpu()
     start=time.time()
     job=subprocess.run(command(key,item),cwd=HERE,stdin=subprocess.DEVNULL,capture_output=True,
-                       timeout=103 if key in ('U','H','N') else 145,
+                       timeout=103 if key in ('U','H','N','S') else 145,
                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     value=dict(slot=item['slot'],gpu=before,start=round(start,3),elapsed=round(time.time()-start,3),
                rc=job.returncode,stderr=len(job.stderr),data=json.loads(job.stdout))
@@ -266,11 +278,14 @@ def audit(key,records,dest):
             recorded=json.loads((folders[0]/'plan.json').read_bytes())['files']
             if recorded!=files:
                 digest=sha256(json.dumps(recorded,sort_keys=True).encode()).hexdigest()
-                check(digest in (LEGACY.get(key),PRIOR_H.get(key)),'unregistered inputs')
+                check(digest in (LEGACY.get(key),PRIOR_H.get(key),PRIOR_N.get(key)),'unregistered inputs')
                 files=recorded
         check(progress(key,plan,files,folders)>0,'no trials')
         lockfile=HERE/lock(key)
-        if key in ('U','H','N'):
+        if key=='S':
+            from rtc_meter_audit import audit as evaluate
+            runs,groups=evaluate(lockfile,folders,dest)
+        elif key in ('U','H','N'):
             from rtc_gap_audit import audit as evaluate
             runs,groups=evaluate(lockfile,folders,dest,direct=key!='U',settle=key=='N')
         else:

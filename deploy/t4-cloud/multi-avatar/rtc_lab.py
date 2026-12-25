@@ -211,6 +211,10 @@ async def run(args, debug):
     offset=getattr(args,'offset',None)
     direct=None
     settle=getattr(args,'settle',False)
+    meter=getattr(args,'playout_meter',False)
+    if meter and not (mode=='direct' and offset==0 and condition and gap in ('clean','cluster')
+                      and not settle and args.duration==18):
+        raise ValueError('Only the 18s receiver observation trial is permitted')
     if settle and not (mode=='direct' and offset==0 and gap and condition and args.duration==48):
         raise ValueError('Only the registered 48s direct recovery trial is permitted')
     if gap or condition or offset is not None:
@@ -248,7 +252,7 @@ async def run(args, debug):
         debug['stage'] = 'offer'
         await write(node,dict(server=server,duration=args.duration,
                               fixture=str(args.fixture.resolve()) if profile else None,
-                              gap=dict(schedule=gap,arm=condition) if gap else None))
+                              gap=dict(schedule=gap,arm=condition,**({'meter':True} if meter else {})) if gap else None))
         if profile:
             debug['stage'] = 'decoder'
             certification = await read(node,timeout=60)
@@ -391,6 +395,7 @@ def main():
     parser.add_argument('--condition',choices=('A','B'))
     parser.add_argument('--offset',type=int,choices=(0,650))
     parser.add_argument('--settle',action='store_true')
+    parser.add_argument('--playout-meter',action='store_true')
     args = parser.parse_args()
     debug = {}
     try:

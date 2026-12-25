@@ -27,7 +27,7 @@ const mockSdp=['m=application 9 UDP/DTLS/SCTP webrtc-datachannel','a=mid:0','a=i
   'a=ice-pwd:'+'y'.repeat(24),'a=fingerprint:sha-256 '+'AC:'.repeat(31)+'AC',
   'a=candidate:1 1 udp 123 127.0.0.1 30303 typ host'].join('\r\n')+'\r\n';
 
-function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,module=true,pinned=false}={}){
+function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,module=true,pinned=false,playoutMeter=false}={}){
   const empty=()=>{},elements=new Map(),timers=new Map(),visible=new Set();
   const signals=[],streams=[],preflights=[],offers=[];
   let now=0,counter=0,nextTicket=0;
@@ -58,6 +58,7 @@ function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,modul
   const config={smartRouting:true,relayRecovery:recovery,retryConnectedMedia:true,
     iceServers:[{urls:['stun:127.0.0.1:31200','turn:127.0.0.1:31201?transport=udp','turn:127.0.0.1:31202?transport=tcp']}]};
   if(proof)config.pathProof=true;
+  if(playoutMeter)config.playoutMeter=playoutMeter;
   class Wire {
     static OPEN=1;
     constructor(){signals.push(this);this.readyState=1;this.messages=[];this.closed=0;}
@@ -349,4 +350,20 @@ test('repeated waiting notices while already listening do not indefinitely postp
   await wire.event('wake_state',{state:'waiting',listening:true});
   await b.reply(round);
   assert.equal(live.closed,1);
+});
+
+test('the optional playout observation attaches only to an isolated stream and never passes into RTCConfiguration',async()=>{
+  for(const [flag,origin,expected] of [[true,undefined,1],[false,undefined,0],['1',undefined,0],
+      [true,'https://invalid.example',0],[true,'https://127.0.0.1:6444',0]]){
+    const b=browser({origin,playoutMeter:flag,proof:false,recovery:false});
+    const traced=[];
+    b.context.AvatarPerformance={tracePlayout:p=>traced.push(p)};
+    await b.ready();
+    assert.equal(traced.length,expected);
+    if(expected)assert.equal(traced[0],b.demo.pc);
+    assert.ok(!Object.hasOwn(b.demo.pc.policy,'playoutMeter'));
+  }
+  const older=browser({playoutMeter:true,proof:false,recovery:false});
+  await older.ready();
+  assert.equal(older.demo.pc.connectionState,'connected');
 });

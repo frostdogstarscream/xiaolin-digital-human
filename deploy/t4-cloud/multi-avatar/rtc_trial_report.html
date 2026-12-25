@@ -119,6 +119,12 @@ if(records.some(r=>r.row.wake_status)){
      tcp_small_spread:'TCP 小帧实际分批数',feedback_gap_ms:'距上次反馈 ms',
      initial_video_bytes:'前 50 帧累计 RTP 字节',relay_start_frames:'起步目标累计帧数',relay_target_bps:'编码目标 bps',
      playout_target_ms:'成对缓冲目标 ms',playout_held:'暂停升档',
+     playout_meter:'接收缓冲诊断',playout_epoch:'采样阶段',playout_sequence:'采样序号',
+     playout_idle:'采样末空闲',playout_playing:'媒体未暂停',playout_before_ms:'调整前回读 ms',playout_after_ms:'调整后回读 ms',
+     audio_emitted:'音频输出采样点',video_emitted:'视频输出帧',audio_clock_hz:'音频时钟 Hz',
+     audio_buffer_us:'音频实际均值 μs',audio_target_us:'音频目标均值 μs',audio_minimum_us:'音频最低目标均值 μs',
+     video_buffer_us:'视频实际均值 μs',video_target_us:'视频目标均值 μs',video_minimum_us:'视频最低目标均值 μs',
+     audio_concealed:'音频补偿采样点',audio_silent:'静音补偿采样点',audio_inserted:'减速插入采样点',audio_removed:'加速移除采样点',
      stats_timeouts:'统计超时累计',stats_skips:'统计跳读累计',repair_meter:'重传计数开启',repair_guard:'额外重试保护开启',repair_first:'首次命中',
      repair_repeats:'重复命中',repair_candidates:'符合额外保护',repair_payload:'候选净载荷 B',
      playout_align:'成对缓冲实验',playout_eligible:'符合升档条件',freeze_ms:'窗口冻结 ms',decode_peak_ms:'解码峰值 ms'}))

@@ -43,14 +43,20 @@ def matches_plan(attempt, slot):
     recovery = timed or confirmed or attempt['variant']=='b4upgrade'
     grace = attempt['variant']=='b4grace'
     rates = attempt['variant']=='b4rates'
+    playout = attempt['variant']=='b4playout'
     clock = attempt['variant']=='b4clock'
     main = attempt['variant'] in ('b4compat','b4main')
-    slice_tcp = clock or rates or main or recovery or meter or grace or attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
+    slice_tcp = playout or clock or rates or main or recovery or meter or grace or attempt['variant'] in ('b4diag','b4slice','b4fused','b4small','b4pause','b4margin','b4start','b4early','b4align')
     tcp_buffer = {'b4buffer':'hold','b4fused':'hold','b4fixed':'fixed','b4align':'align'}.get(attempt['variant'],'')
     if tcp_buffer=='align' or slot.get('tcp_buffer')=='align':
         if slot.get('tcp_buffer')!=tcp_buffer:
             return False
     observed = attempt.get('result',{}).get('transport',{}) or {}
+    if playout or 'playout_meter' in slot or 'playout_meter' in observed:
+        if slot.get('playout_meter')!=str(int(playout)):
+            return False
+        if attempt.get('result') and observed.get('playout_meter',False) is not playout:
+            return False
     if clock or 'media_clock' in slot or 'media_clock' in observed:
         if slot.get('media_clock')!=str(int(clock)):
             return False

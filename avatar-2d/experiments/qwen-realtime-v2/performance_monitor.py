@@ -82,6 +82,37 @@ class PerformanceMonitor:
         for field in ('received','lost','kbps','buffer_ms'):
             limits[kind+'_'+field]=1000000
 
+    # Opt-in, numeric receiver telemetry. Missing counter deltas stay absent.
+    playout_limits=dict(playout_epoch=1000000,playout_sequence=10000000,playout_idle=1,playout_playing=1,
+                        playout_before_ms=240,playout_after_ms=240,audio_clock_hz=192000,
+                        audio_concealed=1000000,audio_silent=1000000,audio_inserted=1000000,
+                        audio_removed=1000000,audio_emitted=1000000,video_emitted=10000)
+    for kind in ('audio','video'):
+        for field in ('buffer_us','minimum_us','target_us'):
+            playout_limits[kind+'_'+field]=60000000
+
+    @classmethod
+    def playout_metrics(cls,data):
+        if type(data.get('playout_meter')) is not int or data['playout_meter']!=1:
+            return {}
+        out={k:v for k,limit in cls.playout_limits.items()
+             if type(v:=data.get(k)) is int and 0<=v<=limit}
+        if (not out.get('playout_epoch') or not out.get('playout_sequence') or
+                'playout_idle' not in out or 'playout_playing' not in out):
+            return {}
+        for k in ('playout_before_ms','playout_after_ms'):
+            if out.get(k) not in (60,90,120,240):
+                out.pop(k,None)
+        for kind in ('audio','video'):
+            if not out.get(kind+'_emitted'):
+                for field in ('buffer_us','minimum_us','target_us'):
+                    out.pop(kind+'_'+field,None)
+        if not out.get('audio_clock_hz'):
+            out.pop('audio_clock_hz',None)
+        if out.get('audio_silent',0)>out.get('audio_concealed',-1):
+            out.pop('audio_silent',None)
+        return dict(out,playout_meter=1)
+
     def __init__(self,directory):
         self.directory = Path(directory)
         self.windows = deque(maxlen=60)
@@ -112,7 +143,7 @@ class PerformanceMonitor:
                 dict(tail,time_ms=round(time.time()*1000),validation=True,tx_final=1,
                      release_id=_id(os.getenv('MULTI_AVATAR_RELEASE_ID'))))
 
-    def observe(self, data, turn=None, validation=False, *, pc=None):
+    def observe(self, data, turn=None, validation=False, *, pc=None, playout_meter=False):
         now = time.monotonic()
         if not isinstance(data,dict) or (self.last is not None and now-self.last<.5):
             return
@@ -120,6 +151,8 @@ class PerformanceMonitor:
                 if type(v:=data.get(k)) is int and 0<=v<=limit}
         if safe.get('window_ms',0)<250 or 'framesDecoded' not in safe:
             return
+        if validation and playout_meter is True:
+            safe.update(self.playout_metrics(data))
         safe['state'] = ('no_packets' if safe.get('video_received')==0 else
                          'incomplete_frames' if safe.get('framesReceived')==0 and safe['framesDecoded']==0 else
                          'decoder_stalled' if safe['framesDecoded']==0 else

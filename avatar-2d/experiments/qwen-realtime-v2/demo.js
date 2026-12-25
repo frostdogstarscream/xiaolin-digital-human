@@ -958,7 +958,7 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,standbyRelease,pathProof,mainTrial,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,playoutMeter,standbyRelease,pathProof,mainTrial,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
@@ -972,6 +972,8 @@ async function connectRtc(prepareVideo=false){
     AvatarTransport.mediaRoute(config,attempt,route,navigator.userAgent.includes('Firefox/'),preferUdpRelay);
   const pc=demo.pc=new RTCPeerConnection(policy);
   if(smartRouting){
+    if(playoutMeter===true && location.origin==='https://127.0.0.1:6445')
+      window.AvatarPerformance?.tracePlayout?.(pc);
     if(relayRecovery===true && statsTimeout===true)window.AvatarPerformance.protectStats(pc);
     smartRoute.attach(pc,performance.now());
     const standby=()=>demo.pc===pc && demo.ws===owner && !leaving && !document.hidden &&
