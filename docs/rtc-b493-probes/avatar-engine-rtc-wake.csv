@@ -1,0 +1,6 @@
+run,sample,playMs,firstMs,secondMs,doneMs,checkedMs,countAtCheck
+3e58782b0d31-fallback,1,228,252,261,742,1286,17
+f6aff314e554-relay,1,219,244,263,753,1285,16
+579f219a1df0-relay_tcp,1,228,138,158,740,1271,17
+a85bb9507dce-relay_tcp,1,229,139,170,748,1292,17
+2774628795f4-relay_tcp,1,237,205,205,732,1268,16

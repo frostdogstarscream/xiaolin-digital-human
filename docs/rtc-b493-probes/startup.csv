@@ -1,0 +1,6 @@
+run,slot,arm,block,mode,status,tcp_ms,tcp_bytes,tcp_mbps,startup_frames,startup_rtp_bytes,feedback_frames,exit_reason,early_windows,early_audio_buffer_peak,early_video_buffer_peak,early_rtt_peak,early_freeze_ms,later_freeze_ms,first_ms,browser_ms
+3e58782b0d31-fallback,X00,B,X00,fallback,environment_review,,,,50,991195,,,6,60,67,28,0,1981,2421,288
+f6aff314e554-relay,X01,B,X00,relay,ok,,,,50,991733,,,6,131,52,22,0,0,2241,313
+579f219a1df0-relay_tcp,X02,A,X00,relay_tcp,ok,,,,50,982198,,,6,50,62,22,0,199,2220,217
+a85bb9507dce-relay_tcp,X03,B,X00,relay_tcp,ok,,,,50,993979,,,6,50,66,38,0,1010,2039,281
+2774628795f4-relay_tcp,X04,B,X00,relay_tcp,ok,,,,50,1000899,,,6,56,51,22,0,657,2601,320

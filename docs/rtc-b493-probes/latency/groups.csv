@@ -1,0 +1,7 @@
+kind,batch,mode,arm,position,count,over3s,flagged,slower,sound_median,sound_p95,stop_median,stop_p95,model_median,model_p95,render_median,render_p95,after_notice_median,after_notice_p95,create_median,create_p95,after_create_median,after_create_p95,residual_median,residual_p95
+position,rtc-b493-probes,relay,B,1,1,0,0,,2241,2241,699,699,939,939,290,290,313,313,200,200,739,739,0,0
+position,rtc-b493-probes,relay,B,2,2,0,0,,2010.5,2141,744.5,754,818.0,875,195.0,198,253.5,334,171.0,181,647.0,694,-0.5,0
+position,rtc-b493-probes,relay_tcp,A,1,1,0,0,,2220,2220,726,726,1066,1066,211,211,217,217,439,439,627,627,0,0
+position,rtc-b493-probes,relay_tcp,A,2,2,0,0,,1940.0,1960,733.0,734,738.0,864,211.0,236,258.0,338,175.0,179,563.5,693,0.0,0
+position,rtc-b493-probes,relay_tcp,B,1,2,0,0,,2320.0,2601,713.0,717,1042.0,1301,263.5,270,300.5,320,319.0,483,723.0,818,1.0,1
+position,rtc-b493-probes,relay_tcp,B,2,4,0,0,,2005.0,2260,743.5,782,752.5,810,258.5,293,325.0,421,160.0,181,595.0,651,1.0,3

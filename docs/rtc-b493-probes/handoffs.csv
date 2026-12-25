@@ -1,0 +1,6 @@
+slot,status_ok,transition_ok,evidence,players,same_peak_ms,same_ge120,old_last_ms,closed_ms,first_description_ms,final_description_ms,ready_ms,first_present_ms,callback_ms,before_close_ms,next_description_ms,retry_ms,connect_ms,to_frame_ms,callback_offset_ms,gap_ms,close_to_callback_ms
+X00,0,0,steady,1,375,9,,,,,,,,,,,,,,,
+X01,1,1,handoff,2,129,1,68727,68740,70575,70575,71938,71995,72011,13,1835,0,1363,57,16,3268,3271
+X02,1,1,handoff,2,199,2,67469,67505,69357,72574,73938,74007,74019,36,1852,3217,1364,69,12,6538,6514
+X03,1,1,steady,1,639,4,,,,,,,,,,,,,,,
+X04,1,0,steady,1,239,5,,,,,,,,,,,,,,,

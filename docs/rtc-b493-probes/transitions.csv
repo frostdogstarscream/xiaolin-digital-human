@@ -1,0 +1,6 @@
+slot,case,arm,media_attempts,direct_probes,relay_probes,votes,first_tcp_ms,decision_ms,recovery_ms,wait_ms,spacing_ms,max_probe_ms,final_route,issues,data_count,accepted,checked,held,path_max_ms,presentation_gap_ms,retained
+X00,direct,B,3,0,0,0,,,,,,,,route_sequence|media_timing|proof_count|incomplete_session,3,1,1,0,,,0
+X01,recover,B,4,2,2,2,7297,61443,3271,85015,30001,274,udp,,2,2,2,0,274,3283,0
+X02,held,A,5,2,2,2,7055,60450,6514,85015,30998,161,tcp,,0,0,0,0,,6534,0
+X03,held,B,3,2,0,0,7012,,,85016,29999,136,tcp,,2,0,0,2,2500,,1
+X04,rollback,B,3,0,0,0,,,,,,,,route_sequence|media_timing|proof_lifetime,2,1,1,0,320,,0

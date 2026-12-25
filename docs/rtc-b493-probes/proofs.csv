@@ -1,0 +1,10 @@
+slot,number,tier,ms,answerMs,checkedMs,proofMs,closedMs,liveStart,liveEnd,idleClose,twoWay,accepted,held,reason
+X00,1,1,38323,38395,38556,38556,38556,True,True,True,False,False,,unverified
+X00,2,2,38558,38612,38844,38845,38845,True,True,True,False,False,,unverified
+X00,3,1,68324,68381,68548,68549,68549,True,True,True,True,True,,confirmed
+X01,1,2,38463,38522,38736,38737,38736,True,True,True,True,True,,confirmed
+X01,2,2,68463,68540,68737,68737,68737,True,True,True,True,True,,confirmed
+X03,1,2,37419,37497,,39919,39919,True,True,True,,False,True,timeout
+X03,2,2,67434,67482,,69934,69934,True,True,True,,False,True,timeout
+X04,1,2,37436,37516,37755,37756,37756,True,True,True,True,True,,confirmed
+X04,2,2,67434,67485,67728,67729,67729,True,True,True,False,False,,unverified

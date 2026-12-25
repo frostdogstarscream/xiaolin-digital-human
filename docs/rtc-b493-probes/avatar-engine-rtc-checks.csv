@@ -1,0 +1,6 @@
+run,slot,scenario,min_observations,exit_code,complete_summary,summary_count,reason,trial_idle,site_idle,site,snapshot
+3e58782b0d31-fallback,X00,fallback,3,0,1,3,route_review,True,True,5e6518d2d099,aae7b59d6bf734b9
+f6aff314e554-relay,X01,relay,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9
+579f219a1df0-relay_tcp,X02,relay_tcp,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9
+a85bb9507dce-relay_tcp,X03,relay_tcp,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9
+2774628795f4-relay_tcp,X04,relay_tcp,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9

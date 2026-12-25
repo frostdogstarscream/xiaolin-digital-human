@@ -1,0 +1,6 @@
+slot,run,build,block,mode,config,status,evidence,windows,span_ms,mean_kbps,under_limit,low,initial_peak_bytes,peak_bytes,sent,received,decoded,video_lost,video_lost_windows,audio_lost,audio_lost_windows,freezeCount,freezeCount_windows,freeze_ms,freeze_ms_windows,rtt_ms,rtt_ms_windows,audio_buffer_ms,audio_buffer_ms_windows,video_buffer_ms,video_buffer_ms_windows
+X00,3e58782b0d31-fallback,25cf123792a6,X00,fallback,b4upgrade,environment_review,ok,4,4000,8207.92,0,0,39252,48342,216,200,198,0,4,0,4,0,4,0,4,28,4,60,4,52,4
+X01,f6aff314e554-relay,25cf123792a6,X00,relay,b4upgrade,ok,ok,4,4001,4490.4,2,0,39219,48155,205,200,200,0,4,0,4,0,4,0,4,21,4,105,4,52,4
+X02,579f219a1df0-relay_tcp,25cf123792a6,X00,relay_tcp,b4upgrade,ok,ok,4,4001,8129.04,0,0,34998,52129,216,200,199,0,4,0,4,0,4,0,4,22,4,50,4,53,4
+X03,a85bb9507dce-relay_tcp,25cf123792a6,X00,relay_tcp,b4upgrade,ok,ok,4,4001,8068.41,0,0,39215,48316,219,201,198,0,4,0,4,0,4,0,4,21,4,50,4,51,4
+X04,2774628795f4-relay_tcp,25cf123792a6,X00,relay_tcp,b4upgrade,ok,ok,4,4000,4432.52,2,0,39031,48087,217,200,200,0,4,0,4,0,4,0,4,22,4,56,4,51,4
