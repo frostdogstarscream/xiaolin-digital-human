@@ -63,6 +63,9 @@ def measure(trace, frames=None):
                 submissions=last[0]-first[0], total_delta=quality, dropped_delta=dropped,
                 callback_ms_max=0, present_ms_max=0, callback_over120=0, present_over120=0,
                 submitted_without_callback=0, multi_with_refresh_gap=0, multi=0,
+                drops_single=0, drops_multi=0, drops_rtp_equal=0, drops_rtp_excess=0,
+                drops_rtp_short=0, drops_rtp_unknown=0, multi_no_drops=0,
+                quality_ahead=0, quality_behind=0, gap_single=0, gap_multi=0,
                 rtp_valid=0, rtp_steps=0, rtp_excess=0, submission_excess=0,
                 raf_intervals=len(raf)-1, raf_over50=0, raf_max_ms=0)
     intervals_out=[]
@@ -77,6 +80,16 @@ def measure(trace, frames=None):
         values['callback_over120']+=int(c>120000)
         values['present_over120']+=int(p>120000)
         values['submitted_without_callback']+=step-1
+        # A quality counter update is observed between two reads, not linked
+        # to a particular submitted frame. Keep the different axes separate.
+        quality_step=b[5]-a[5]
+        drop_step=b[6]-a[6]
+        values['quality_ahead']+=max(0,quality_step-step)
+        values['quality_behind']+=max(0,step-quality_step)
+        values['drops_multi' if step>1 else 'drops_single']+=drop_step
+        values['multi_no_drops']+=int(step>1 and drop_step==0)
+        if p>120000:
+            values['gap_multi' if step>1 else 'gap_single']+=1
         # One interval may overlap two adjacent samples. Count each multi-step
         # interval once, never sum its duration as unique blocked time.
         start=bisect.bisect_right(raf,a[4])
@@ -94,6 +107,9 @@ def measure(trace, frames=None):
             values['rtp_steps']+=units
             values['rtp_excess']+=max(0,units-step)
             values['submission_excess']+=max(0,step-units)
+        direction=('unknown' if units is None else 'equal' if units==step
+                   else 'excess' if units>step else 'short')
+        values['drops_rtp_'+direction]+=drop_step
         if (step>1 or p>120000 or c>120000 or b[6]!=a[6] or
                 units is not None and units!=step or (nearby or 0)>50000):
             intervals_out.append(dict(frame=b[0],step=step,rtp_steps=units,

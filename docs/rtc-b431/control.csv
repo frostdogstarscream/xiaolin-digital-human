@@ -1,0 +1,5 @@
+stage,first,last,recorded,opened,closed,upstream,downstream,opening_failed,io_failed,active,pending,connected
+431,S00,S01,2,30,30,792995,661301,0,0,0,0,1
+431,S02,S09,8,118,118,3158652,2621974,0,0,0,0,1
+431,S10,S17,8,123,123,3169752,2652542,0,0,0,0,1
+431,S18,S25,8,119,119,2955889,2620720,0,0,0,0,1

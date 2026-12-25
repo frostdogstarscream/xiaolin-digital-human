@@ -29,6 +29,32 @@ def fixture():
 
 
 class Display(unittest.TestCase):
+    def test_quality_changes_and_callback_skips_are_separate(self):
+        trace,frames=fixture()
+        for n,r in enumerate(trace['frames']):
+            r[6]=int(n>=3)+int(n>=36)+int(n>=44)+int(n>=47)+int(n>=50)
+        trace['frames'][10][5]+=1
+        trace['frames'][44][8]=None
+        trace['frames'][47][8]=3600
+        trace['frames'][50][8]=0
+        stats,_=measure(trace,frames)
+        self.assertEqual(stats['drops_single'],4)
+        self.assertEqual(stats['drops_multi'],1)
+        self.assertEqual(stats['drops_rtp_equal'],2)
+        self.assertEqual(stats['drops_rtp_unknown'],1)
+        self.assertEqual(stats['drops_rtp_excess'],1)
+        self.assertEqual(stats['drops_rtp_short'],1)
+        self.assertEqual(stats['multi_no_drops'],0)
+        self.assertEqual((stats['quality_ahead'],stats['quality_behind']),(1,1))
+
+    def test_long_empty_intervals_distinguish_single_and_multi_submission(self):
+        trace,_=fixture()
+        for n,r in enumerate(trace['frames']):
+            r[1]+=121000*(int(n>=36)+int(n>=52))
+        stats,_=measure(trace)
+        self.assertEqual((stats['gap_single'],stats['gap_multi']),(1,1))
+        self.assertEqual(stats['multi_no_drops'],1)
+
     def test_missing_callbacks_are_not_dropped_frames(self):
         t,frames=fixture()
         m,events=measure(t,frames)
