@@ -41,6 +41,7 @@ class TransportPolicy:
     wake_delivery: bool = False
     rate_exposure: bool = False
     repair_budget: str = ''
+    initial_route: str = ''
     verified_release: bool = False
 
     @classmethod
@@ -90,6 +91,13 @@ class TransportPolicy:
         send_time = env.get('AVATAR_RTC_SEND_TIME','') if trial=='b3' else ''
         burst = env.get('AVATAR_RTC_REPAIR_BURST','') if trial=='b3' else ''
         budget = env.get('AVATAR_RTC_REPAIR_BUDGET','') if trial=='b3' else ''
+        initial = env.get('AVATAR_RTC_INITIAL_ROUTE','') if trial=='b3' else ''
+        if initial and (initial not in ('observe','early') or env.get('AVATAR_RTC_SLICE')!='1'
+                        or any((budget, burst, main, recovery, meter, playout, clock, rates, start, buffer,
+                                send_time, env.get('AVATAR_RTC_PATH_PROOF')))
+                        or any(env.get(k)=='1' for k in (
+                            'AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
+            raise ValueError('Isolate the initial TCP route trial')
         if budget and (budget not in ('observe','limit') or env.get('AVATAR_RTC_SLICE')!='1'
                        or burst or main or recovery or meter or playout or clock or rates or start or buffer
                        or any(env.get(k)=='1' for k in (
@@ -141,7 +149,7 @@ class TransportPolicy:
                    relay_recovery=bool(recovery), stats_timeout=bool(watch),
                    standby_release=bool(release), verified_release=verified, peer_deadline=bool(deadline),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
-                   rate_exposure=bool(exposure), repair_budget=budget,
+                   rate_exposure=bool(exposure), repair_budget=budget, initial_route=initial,
                    wake_delivery=bool(wake_delivery), playout_meter=bool(playout), frame_pairs=bool(pairs), send_time=send_time, repair_burst=burst,
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
@@ -159,6 +167,7 @@ class TransportPolicy:
                     **({'slice_tcp': True} if self.slice_tcp else {}),
                     **({'small_tcp': True} if self.small_tcp else {}),
                     **({'relay_start': '5m'} if self.relay_start else {}),
+                    **({'initial_route': self.initial_route} if self.initial_route else {}),
                     **({'repair_budget': self.repair_budget} if self.repair_budget else {}),
                     **({'repair_burst': self.repair_burst} if self.repair_burst else {}),
                     **({'repair_meter': True} if self.repair_meter else {}),
@@ -385,6 +394,7 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
                            repair_meter=policy.repair_meter, rate_meter=policy.rate_meter,
                            media_clock=policy.media_clock, send_time=policy.send_time,
                            repair_burst=policy.repair_burst, repair_budget=policy.repair_budget,
+                           initial_route=policy.initial_route,
                            extensions=getattr(video, '_headerExtensions', ()) if policy.send_time else (),
                            trace_sends=policy.trace_sends, yield_repeats=policy.yield_repeats)
     answer = await pc.createAnswer()
@@ -741,6 +751,48 @@ class RepairBurst:
         return row
 
 
+class InitialRoute:
+    """One provisional classification. Normal feedback always supersedes it."""
+    def __init__(self, mode):
+        if mode not in ("observe", "early"):
+            raise ValueError("Invalid initial route mode")
+        self.early = mode == "early"
+        self.closed = False
+        self.route = 0
+        self.frames = 0
+        self.deadline = 0.0
+
+    def accept(self, pacer, route):
+        # Before the first report, initial_frames counts distinct video access
+        # units. A hint arriving after the first 40 frames is already late.
+        if (self.closed or self.route or type(route) is not int or route not in (1, 2, 3)
+                or not pacer.slice_tcp or pacer.initial_frames >= 40):
+            return False
+        self.route = route
+        self.frames = pacer.initial_frames
+        if self.early and route == 3:
+            self.deadline = pacer.tcp_until = pacer.clock() + 1.2
+        return True
+
+    def snapshot(self):
+        return dict(initial_route=self.route, initial_early=int(self.early),
+                    initial_report_frames=self.frames, initial_applied=int(bool(self.deadline)))
+
+
+def accept_initial_route(session, remote, origin, message):
+    """An advisory only on the local validation socket for this one session."""
+    if (remote != "127.0.0.1" or origin != "https://127.0.0.1:6445"
+            or session.acceptance is not True or session.closed or session.gateway.owner is not session
+            or not isinstance(message, dict) or message.keys() != {"type", "session", "route"}
+            or message["type"] != "initial_route" or message["session"] != session.id):
+        return False
+    pc = session.pc
+    pacer = getattr(pc, "video_pacer", None)
+    return bool(isinstance(pacer, VideoPacer) and pacer.initial_route is not None
+                and pc.connectionState == "connected"
+                and pacer.initial_route.accept(pacer, message["route"]))
+
+
 class VideoPacer:
     """Pace only the original video SSRC, without queuing frames or touching PTS."""
 
@@ -755,7 +807,7 @@ class VideoPacer:
         self.yield_repeats = False
         self.repair_meter = False
         self.repair_burst = None
-        self.repair_budget = None
+        self.repair_budget = self.initial_route = None
         self.slice_tcp = self.slicing = False
         self.small_tcp = self.small_frame = False
         self.startup = None
@@ -780,7 +832,8 @@ class VideoPacer:
         self.startup = None
         self.rate_probe = self.media_clock = self.send_time = None
         self.repair_burst = None
-        self.repair_budget = None
+        self.repair_budget = self.initial_route = None
+        self.tcp_until = 0.
         for owner, name, existed, original, installed in reversed(self._hooks):
             if vars(owner).get(name) is installed:
                 if existed:
@@ -794,7 +847,8 @@ class VideoPacer:
     @classmethod
     def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False,
                 yield_repeats=False, slice_tcp=False, small_tcp=False, startup=False, repair_meter=False,
-                rate_meter=False, media_clock=False, send_time='', extensions=(), repair_burst='', repair_budget=''):
+                rate_meter=False, media_clock=False, send_time='', extensions=(), repair_burst='', repair_budget='',
+                initial_route=''):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -804,6 +858,8 @@ class VideoPacer:
         pacer.fine = fine
         pacer.slice_tcp = slice_tcp and pacer.smooth and fine
         pacer.small_tcp = small_tcp and pacer.slice_tcp
+        if initial_route and pacer.slice_tcp:
+            pacer.initial_route = InitialRoute(initial_route)
         if startup and pacer.slice_tcp:
             encoder = getattr(sender, '_RTCRtpSender__encoder', None)
             if isinstance(encoder, RelayEncoder):
@@ -923,6 +979,8 @@ class VideoPacer:
             encoder.begin()
 
     def observe_path(self, row):
+        if self.initial_route is not None:
+            self.initial_route.closed = True
         if (self.startup and row.get('route_id') in (1,2)
                 and (encoder := self.startup()) is not None):
             encoder.release(3)
@@ -965,6 +1023,8 @@ class VideoPacer:
             row['nack_rtt_skips'] = self.yielded
             row['nack_rtt_guard_ms'] = (round(self.repeat_delay * 1000)
                                         if self.clock() < self.feedback_until else 0)
+        if self.initial_route is not None:
+            row.update(self.initial_route.snapshot())
         if self.repair_budget:
             row.update(self.repair_budget.snapshot())
         if self.repair_burst:

@@ -1010,7 +1010,7 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,playoutMeter,framePairs,wakeDelivery,standbyRelease,pathProof,peerDeadline,mainTrial,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,playoutMeter,framePairs,wakeDelivery,standbyRelease,pathProof,peerDeadline,mainTrial,initialRoute,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
@@ -1072,11 +1072,14 @@ async function connectRtc(prepareVideo=false){
         ()=>!leaving && demo.pc===pc && demo.ws===owner,
         ()=>reconnectMedia('媒体连接已断开'),()=>{reconnectAttempts=0;}) : null;
   if(deadline)demo.peerDeadline=deadline;
+  const initial=smartRouting&&initialRoute===true&&location.origin==='https://127.0.0.1:6445'
+    ? AvatarTransport.initialReporter(pc,owner,demo.session,()=>demo.pc===pc&&demo.ws===owner&&!leaving)
+    : null;
   pc.onconnectionstatechange=()=>{
     if(demo.pc!==pc)return;
     const isConn=pc.connectionState==='connected';
     deadline?.observe();
-    if(!isConn)demo.pathProof?.interrupt();
+    if(!isConn){demo.pathProof?.interrupt();initial?.interrupt();}
     const fpsLabel=demo.settings?.lipsync_backend==='musetalk'?'25fps MuseTalk':'50fps DiT-v2';
     $('#rtc').textContent=isConn?('1080×1920 · '+fpsLabel+' 已连接'):'音视频：'+pc.connectionState;
     demo.ready=isConn;
@@ -1084,6 +1087,7 @@ async function connectRtc(prepareVideo=false){
     if(isConn){demo.connectionHint='';retryQuota=false;clearTimeout(handshakeTimer);}
     updateControls();
     if(isConn){
+      if(initial)void initial();
       clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
       // A WebSocket ready message does not mean ICE recovered. Bound rapid reconnect loops.
       if(!deadline&&reconnectAttempts)setTimeout(()=>{

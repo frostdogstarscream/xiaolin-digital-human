@@ -59,7 +59,7 @@ except ImportError:
     if os.environ.get('XIAOLIN_TURN_HOST'):raise
     cloud_runtime=None
 from server import rtc_manager
-from rtc_transport import TransportPolicy, negotiate_media, selected_video_codec
+from rtc_transport import TransportPolicy, negotiate_media, selected_video_codec, accept_initial_route
 sys.path.insert(0,str(engine.ROOT/'service'))
 from rtc_compat import prepare_local_offer
 from gesture_planner import ActionController
@@ -2183,6 +2183,8 @@ class Gateway:
             config['adaptivePlayout'] = True
         if self.transport.trial=='b3':
             config['smartRouting'] = True
+            if getattr(self.transport,'initial_route','') and request.remote=='127.0.0.1':
+                config['initialRoute'] = True
             if self.transport.playout_meter and request.remote=='127.0.0.1':
                 config['playoutMeter'] = True
                 if getattr(self.transport,'frame_pairs',False):config['framePairs'] = True
@@ -2282,6 +2284,8 @@ class Gateway:
                                                and getattr(self.transport,'rate_exposure',False)),
                                 playout_meter=self.transport.playout_meter and request.remote=='127.0.0.1',
                                 frame_pairs=getattr(self.transport,'frame_pairs',False) and request.remote=='127.0.0.1')
+                        elif kind=='initial_route' and getattr(self.transport,'initial_route',''):
+                            accept_initial_route(session,request.remote,request.headers.get('Origin'),data)
                         elif kind in ('route_check','route_done') and session.path_proof:
                             session.path_proof.accept(data)
                         elif kind=='release_standby' and self.transport.standby_release:

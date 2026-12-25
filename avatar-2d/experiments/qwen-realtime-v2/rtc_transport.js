@@ -410,7 +410,63 @@ function frameStats(){
     }
   };
 }
-const api={peerDeadline,mainApproval,requestStandbyRelease,routeController,probeUdp,probeUdpRelay,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,receiverHint,frameStats};
+// Trial only. Two fresh, identical selections on a connected bundled transport.
+// Never infer a relay protocol from a TURN URL, the request, or an old peer.
+function initialSelection(stats){
+  const list=[];
+  stats.forEach(r=>{if(r.type==='transport')list.push(r);});
+  if(list.length!==1)return null;
+  const tr=list[0];
+  if(tr.dtlsState!=='connected'||!tr.id||!tr.selectedCandidatePairId)return null;
+  const pair=stats.get(tr.selectedCandidatePairId);
+  if(pair?.type!=='candidate-pair'||pair.id!==tr.selectedCandidatePairId||
+     pair.state!=='succeeded'||pair.nominated!==true||!pair.localCandidateId||!pair.remoteCandidateId||
+     (pair.transportId&&pair.transportId!==tr.id))return null;
+  const local=stats.get(pair.localCandidateId),remote=stats.get(pair.remoteCandidateId);
+  if(local?.type!=='local-candidate'||remote?.type!=='remote-candidate'||
+     local.id!==pair.localCandidateId||remote.id!==pair.remoteCandidateId||
+     (local.transportId&&local.transportId!==tr.id)||(remote.transportId&&remote.transportId!==tr.id))return null;
+  let route=0;
+  if(local.candidateType==='relay'){
+    if(local.relayProtocol==='udp')route=2;
+    if(local.relayProtocol==='tcp'||local.relayProtocol==='tls')route=3;
+  }else if(['host','srflx','prflx'].includes(local.candidateType)&&local.protocol==='udp'&&
+           !local.relayProtocol&&['host','srflx','prflx'].includes(remote.candidateType))route=1;
+  return route?[route,tr.id,pair.id,local.id,remote.id,local.relayProtocol]:null;
+}
+
+function initialReporter(pc,channel,session,owned,{now=()=>performance.now(),set=setTimeout,clear=clearTimeout}={}){
+  let done=false,interrupted=false;
+  async function onConnected(){
+    const ready=()=>owned()&&pc.connectionState==='connected'&&channel.readyState===1&&
+      channel.bufferedAmount<16384;
+    if(done||!ready()||typeof session!=='string'||!session)return false;
+    done=true;
+    const start=now();
+    let timedOut=false,limit,gap;
+    const stop=new Promise(resolve=>{limit=set(()=>{timedOut=true;resolve(null);},500);});
+    const active=()=>!timedOut&&!interrupted&&ready()&&now()>=start&&now()-start<500;
+    const read=async()=>{
+      const data=await Promise.race([pc.getStats(),stop]);
+      return data&&active()?initialSelection(data):null;
+    };
+    try{
+      const first=await read();
+      if(!first)return false;
+      await Promise.race([new Promise(resolve=>{gap=set(resolve,40);}),stop]);
+      if(!active())return false;
+      const second=await read();
+      if(!second||first.some((v,i)=>v!==second[i])||!active())return false;
+      channel.send(JSON.stringify({type:'initial_route',session,route:first[0]}));
+      return true;
+    }catch{return false;}
+    finally{clear(limit);if(gap!=null)clear(gap);}
+  }
+  onConnected.interrupt=()=>{if(done)interrupted=true;};
+  return onConnected;
+}
+
+const api={initialReporter,peerDeadline,mainApproval,requestStandbyRelease,routeController,probeUdp,probeUdpRelay,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,receiverHint,frameStats};
 if(typeof module==='object' && module.exports)module.exports=api;
 else root.AvatarTransport=api;
 })(globalThis);
