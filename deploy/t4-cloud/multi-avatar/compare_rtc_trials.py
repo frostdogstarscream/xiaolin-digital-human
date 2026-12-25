@@ -53,6 +53,7 @@ SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'receiver': ('b4slice','b4slice'),
             'clock': ('b4slice','b4clock'),
             'main': ('b4slice','b4main'), 'rates': ('b4slice','b4rates'),
+            'repair-burst': ('b4slice','b4slice'),
             'send-time': ('b4rates','b4rates'),
             'relay-start': ('b4slice', 'b4start'), 'align': ('b4slice','b4align')}
 
@@ -67,6 +68,26 @@ def verify_switch(row, switch, enabled):
             or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
         raise ValueError('Unverified runtime switch '+row['run'])
+    if switch == 'repair-burst':
+        mode = 'yield' if enabled else 'observe'
+        fields = ('windows', 'calls', 'tcp', 'groups', 'yields', 'us', 'peak_us', 'triggered_windows')
+        if (row.get('repair_burst') != mode or row.get('burst_result') != 'measured'
+                or row.get('margin_enabled') != 'False' or row.get('early_enabled') == 'True'
+                or row.get('relay_start') or row.get('mode') not in ('ordinary', 'calibrated')
+                or any(not (row.get('burst_' + k) or '').isascii() or
+                       not row['burst_' + k].isdecimal() for k in fields)):
+            raise ValueError('Missing repair burst evidence ' + row['run'])
+        windows, calls, tcp, groups, yields, wait, peak, active = (
+            int(row['burst_' + k]) for k in fields)
+        base = [int(row.get(k) or -1) for k in ('nack_requests', 'missed', 'coalesced')]
+        if (str(windows) != row.get('windows') or not windows or min(base) < 0
+                or calls != base[0] - base[1] - base[2] or not 8*groups <= tcp <= calls
+                or (row['mode'] == 'ordinary' and tcp) or yields != groups * int(enabled)
+                or active > min(groups, windows) or bool(active) != bool(groups)
+                or peak > wait or wait > peak * windows or (not yields and wait)):
+            raise ValueError('Contradictory repair burst counters ' + row['run'])
+    elif row.get('repair_burst') or row.get('burst_result'):
+        raise ValueError('Unexpected repair burst trial ' + row['run'])
     if switch=='display':
         if (row.get('display_result')!=('measured' if enabled else 'off')
                 or row.get('mode') not in ('ordinary','calibrated')
@@ -295,6 +316,8 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
         seen.add(key)
         if strict:
             verify_strict(row)
+            if switch is None and (row.get('repair_burst') or row.get('burst_result')):
+                raise ValueError('Unlabelled repair trial ' + key)
             if switch is not None:
                 verify_switch(row, switch, row['arm']==candidate)
         if mode=='weak' and row.get('timer') not in ('legacy','',None):

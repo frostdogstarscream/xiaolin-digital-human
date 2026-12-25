@@ -62,6 +62,13 @@ def matches_plan(attempt, slot):
             return False
         if attempt.get('result') and observed.get('media_clock',False) is not clock:
             return False
+    if any("repair_burst" in obj for obj in (slot, attempt, observed, attempt.get("stats") or {})):
+        mode = {"A": "observe", "B": "yield"}.get(slot.get("arm"))
+        if (attempt["variant"] != "b4slice" or not mode or slot.get("repair_burst") != mode
+                or attempt.get("repair_burst") != mode
+                or (attempt.get("result") and observed.get("repair_burst") != mode)
+                or (attempt.get("stats") and attempt["stats"].get("repair_burst") != mode)):
+            return False
     if ('stamp_mode' in slot or 'stamp_mode' in attempt or 'send_time' in observed
             or 'send_time' in (attempt.get('stats') or {})):
         stamp = {'A': 'observe', 'B': 'pace'}.get(slot.get('arm'))
