@@ -1,4 +1,5 @@
 """Persistent capability gates, isolated multi-avatar knowledge stores, real MCP execution and paid semantic retrieval."""
+from log_writer import role_writer
 import asyncio,configparser,contextlib,hashlib,json,math,os,sqlite3,time,uuid
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
@@ -299,7 +300,9 @@ class Router:
     def _warn_log(self,stage,message,turn=None,error_code='',exc=None,**detail):
         if not self.dlog:return
         t=turn if isinstance(turn,dict) else {}
-        self.dlog.log_event(stage,message,level='warn',error_code=error_code,turn_id=t.get('id',''),
+        if t.get('validation_only'):return
+        role=t.get('avatar_id') if t else detail.pop('log_role',self.settings.value.get('avatar_id'))
+        role_writer(self.dlog,role).log_event(stage,message,level='warn',error_code=error_code,turn_id=t.get('id',''),
             mode=self.settings.value.get('dialogue_mode',''),model=self.settings.value.get('model',''),exc=exc,**detail)
     def current(self,turn):
         active = self.settings.value['avatar_id']
@@ -317,6 +320,7 @@ class Router:
             raise RuntimeError('Invalid embedding')
         return vector
     async def _embed_with_affinity(self,text,row_models=None):
+        role=self.settings.value.get('avatar_id')
         cfg=credentials()
         sf_model=cfg.get('embedding_api_model','');sf_base=cfg.get('embedding_base_url','').rstrip('/');sf_secret=cfg.get('embedding_api_key','')
         sf_ready=bool(sf_model.startswith('Pro/') and sf_base and sf_secret and time.monotonic()>=self._sf_embed_cooldown_until)
@@ -335,7 +339,7 @@ class Router:
                 if 'Provider HTTP 402' in str(err):
                     self._sf_embed_cooldown_until=time.monotonic()+600
                     if ds_ready:
-                        self._warn_log('embed_failover','SiliconFlow HTTP 402, falling back to DashScope '+ds_model,error_code='HTTP_402',exc=err)
+                        self._warn_log('embed_failover','SiliconFlow HTTP 402, falling back to DashScope '+ds_model,log_role=role,error_code='HTTP_402',exc=err)
                     else:
                         raise
                 else:

@@ -13,7 +13,7 @@ from capabilities import (
     Settings,Router,COORDINATOR,AVATARS,avatar_profile,coordinator_tool_for,
     public_avatar_catalog,instruction,credentials,beijing_date_str,
 )
-from log_writer import DialogueWriter
+from log_writer import DialogueWriter, RoleDialogueWriters, role_writer, turn_writer
 from performance_monitor import PerformanceMonitor
 from adaptive_endpoint import AdaptiveEndpoint, ContinuationGuard, classify, classify_short
 import turn_manager
@@ -266,14 +266,17 @@ class Session(VoiceInteraction):
             try:await self.provider.update_vad(cfg.get('vad_threshold',0.65),cfg.get('vad_silence_ms',DEFAULT_VAD_MS))
             except Exception as exc:await self.report_error('vad_update','同步语音断点参数失败：'+str(exc)[:180],exc=exc,level='warn')
     async def report_error(self,stage,message,exc=None,error_code='',level='error',**detail):
+        origin=detail.pop('origin_turn',None)
         turn_id=detail.pop('turn_id',None)
         if turn_id is None:
             turn_id=self.turn['id'] if (self.turn and not self.turn.get('completed') and not self.turn.get('welcome_only')) else ''
         mode=self.gateway.settings.value.get('dialogue_mode','qwen_realtime')
         model='fay-agent' if mode=='fay_agent' else self.gateway.settings.value.get('model','')
-        self.dlog.log_event(stage,message,level=level,error_code=error_code,session_id=self.id,
+        if origin is None and self.turn and self.turn['id']==turn_id:origin=self.turn
+        writer=turn_writer(self.dlog,origin) if origin else role_writer(self.dlog,self.current_avatar_id())
+        writer.log_event(stage,message,level=level,error_code=error_code,session_id=self.id,
             turn_id=turn_id,mode=mode,model=model,exc=exc,**detail)
-        if level=='error':
+        if level=='error' and (origin is None or origin.get('avatar_id')==self.current_avatar_id()):
             await self.emit('error',message=str(message)[:350],stage=stage,error_code=str(error_code or ''),turn_id=turn_id)
     async def refresh_lookups(self,aid):
         if self.validation or not self.gateway.settings.active():return
@@ -380,11 +383,12 @@ class Session(VoiceInteraction):
         model='fay-agent' if mode=='fay_agent' else self.gateway.settings.value.get('model','')
         self.turn=dict(id=uuid.uuid4().hex,avatar_id=aid,user=self.user,lookups=self.available_lookups(aid),model=model,revision=self.gateway.settings.value['revision'],text=text,
             epoch=self.epoch,cancelled=False,coordinated=False,gesture='idle',plan_id=uuid.uuid4().hex,loops=0,
+            validation_only=self.validation or getattr(self,'acceptance',False),
             skip_local_memory=self.validation or (self.is_fay_mode() and aid=='xiaolin'),source=source,welcome_only=bool(skip_log))
         bridge=getattr(getattr(self.gateway,'router',None),'knowledge_bridge',None)
         if bridge and not self.validation:bridge.bind(self,self.turn)
         if not skip_log:
-            self.dlog.start_turn(self.turn['id'],session_id=self.id,mode=mode,model=model,source=source,user_text=text,avatar_id=aid)
+            turn_writer(self.dlog,self.turn).start_turn(self.turn['id'],session_id=self.id,mode=mode,model=model,source=source,user_text=text,avatar_id=aid)
         turn_manager.register(self.inputs,item_id,self.turn)
         return self.turn
     def plan_gesture(self,gesture):
@@ -603,7 +607,7 @@ class Session(VoiceInteraction):
                     self.last_interrupted=None
                     if job['text']:self.last_assistant_reply=job['text']
                     pcm_ms=(job['first_play_at']-job['first_pcm_at'])*1000 if ('first_play_at' in job and 'first_pcm_at' in job) else None
-                    self.dlog.update_turn(turn['id'],status='completed',assistant_text=job['text'],
+                    turn_writer(self.dlog,turn).update_turn(turn['id'],status='completed',assistant_text=job['text'],
                         detail=dict(pcm_to_play_ms=round(pcm_ms,1) if pcm_ms is not None else None,
                             play_duration_s=round(job['ended_at']-job['first_play_at'],2) if 'first_play_at' in job else None))
                     if self.wake_listening and self.awake and is_farewell_utterance(turn.get('text',''),gesture=turn.get('gesture','idle')):
@@ -1048,7 +1052,7 @@ class Session(VoiceInteraction):
         if not job['started'] and turn['gesture']!='idle':turn['motion_enqueued']=True
         job['started']=True
     def report_audio_cap(self,job):
-        self.dlog.log_event('audio_cap','单轮语音超长已温和截断收尾',level='warn',
+        turn_writer(self.dlog,job['turn']).log_event('audio_cap','单轮语音超长已温和截断收尾',level='warn',
             session_id=self.id,turn_id=job['turn']['id'],mode='qwen_realtime',
             audio_bytes=job['audio_bytes'],queue_frames=self.p.asr.queue.qsize())
 
@@ -1094,7 +1098,7 @@ class Session(VoiceInteraction):
             self.idle.clear();await provider.send('response.create',response=dict(modalities=['audio','text'],tool_choice='none'))
         except Exception as error:
             if self.turn is turn:
-                await self.report_error('coordinator','能力协调未完成：'+type(error).__name__,exc=error,turn_id=turn['id'])
+                await self.report_error('coordinator','能力协调未完成：'+type(error).__name__,exc=error,turn_id=turn['id'],origin_turn=turn)
                 self.idle.set()
     async def coordinate_call(self,turn,args):
         if turn.get('welcome_only'):
@@ -1126,7 +1130,7 @@ class Session(VoiceInteraction):
                 if self.provider is not provider:return
                 if kind=='provider_warning':
                     err=event.get('error',{})
-                    self.dlog.log_event('provider_warning',str(err.get('message',''))[:220],level='warn',
+                    role_writer(self.dlog,self.current_avatar_id()).log_event('provider_warning',str(err.get('message',''))[:220],level='warn',
                         error_code=str(err.get('code','')),session_id=self.id,mode='qwen_realtime',
                         model=self.gateway.settings.value.get('model',''),raw_error=err)
                     continue
@@ -1138,7 +1142,7 @@ class Session(VoiceInteraction):
                     self.clear_local()
                     self.idle.set()
                     self.wake_activity=time.monotonic()
-                    self.dlog.update_turn(turn['id'],status='asr_failed',level='warn')
+                    turn_writer(self.dlog,turn).update_turn(turn['id'],status='asr_failed',level='warn')
                     await self.emit('transcription_failed',item_id=event.get('item_id'))
                     continue
                 if kind=='input_audio_buffer.speech_started':
@@ -1169,7 +1173,7 @@ class Session(VoiceInteraction):
                         if played_ms>0:detail['played_ms']=played_ms
                         kw=dict(status='interrupted_voice',detail=detail)
                         if spoken:kw['assistant_text']=spoken+f' [播至{played_ms/1000:.1f}s打断]'
-                        self.dlog.update_turn(previous['id'],**kw)
+                        turn_writer(self.dlog,previous).update_turn(previous['id'],**kw)
                     if previous:self.background_task(self.close_voice_cancelled_calls(previous,provider,item_id=item_id,played_ms=played_ms))
                     self.begin_turn(item_id=event.get('item_id'),source='voice')
                     self.turn['vad_ms']=None if self.turn['model']==SEED_MODEL else getattr(provider,'vad_silence_ms',self.gateway.settings.value.get('vad_silence_ms',DEFAULT_VAD_MS))
@@ -1213,14 +1217,14 @@ class Session(VoiceInteraction):
                     if turn is None:continue
                     if turn is not self.turn or turn.get('cancelled') or turn.get('completed'):
                         if not turn.get('welcome_only'):
-                            self.dlog.update_turn(turn['id'],user_text=transcript)
+                            turn_writer(self.dlog,turn).update_turn(turn['id'],user_text=transcript)
                         continue
                     if turn.get('trace'):
                         turn['trace'].arrival('input_asr',event)
                     if turn:
                         turn['text']=transcript
                         if not turn.get('welcome_only'):
-                            self.dlog.update_turn(turn['id'],user_text=transcript)
+                            turn_writer(self.dlog,turn).update_turn(turn['id'],user_text=transcript)
                     parsed=parse_stop_command(transcript,self.current_wake_spec())
                     if getattr(provider,'duplex',False) and transcript.strip(' ，。！!？?')=='等等':
                         parsed=('stop_only','')
@@ -1279,7 +1283,7 @@ class Session(VoiceInteraction):
                         elif rstatus=='completed' and not job['calls'] and (job.get('tool_tag_leaked') or has_leaked_tool_tag(job.get('raw_text',''))) and not job['text'].strip() and job['turn'].get('leak_retries',0)<1:
                             job['turn']['leak_retries']=1
                             if self.p:self.p.flush_talk()
-                            self.dlog.log_event('tool_tag_leak_recovered','拦截模型伪工具标签并自动重答',level='warn',
+                            turn_writer(self.dlog,job['turn']).log_event('tool_tag_leak_recovered','拦截模型伪工具标签并自动重答',level='warn',
                                 session_id=self.id,turn_id=job['turn']['id'],mode='qwen_realtime',
                                 model=self.gateway.settings.value.get('model',''),raw_text=job.get('raw_text','')[:120])
                             self.idle.clear()
@@ -1295,7 +1299,7 @@ class Session(VoiceInteraction):
                             audio_seconds=job['audio_bytes']/48000
                             turn=job['turn']
                             if not turn.get('welcome_only'):
-                                self.dlog.update_turn(turn['id'],assistant_text=job['text'],
+                                turn_writer(self.dlog,turn).update_turn(turn['id'],assistant_text=job['text'],
                                     detail=dict(input_to_pcm_ms=round(input_to_pcm_ms,1),audio_seconds=round(audio_seconds,2),audio_bytes=job['audio_bytes']))
                         elif rstatus in ('failed','incomplete'):
                             status_details=response.get('status_details') or {}
@@ -1315,7 +1319,7 @@ class Session(VoiceInteraction):
                                     self.lifetime.counts['provider_failed_before_audio']+=1
                                 self.clear_local(phase='failed')
                                 human_msg=f'模型回复失败（{code}）'+(f'：{detail_msg[:120]}' if detail_msg else '，请重新提问。')
-                                await self.report_error('provider_response',human_msg,error_code=code,turn_id=job['turn']['id'],
+                                await self.report_error('provider_response',human_msg,error_code=code,turn_id=job['turn']['id'],origin_turn=job['turn'],
                                     status=rstatus,status_details=status_details)
                         if rstatus not in ('failed','incomplete'):
                             self.end_trace('completed' if rstatus=='completed' else 'failed',job['turn'])
@@ -1386,7 +1390,7 @@ class Session(VoiceInteraction):
                             if self.p:self.p.flush_talk()
                             continue
                         if job['turn'] and not job['turn'].get('welcome_only'):
-                            self.dlog.update_turn(job['turn']['id'],assistant_text=job['text'])
+                            turn_writer(self.dlog,job['turn']).update_turn(job['turn']['id'],assistant_text=job['text'])
                         await self.emit('assistant_text',response_id=rid,text=job['text'])
         except asyncio.CancelledError:pass
         except Exception as error:
@@ -1399,8 +1403,8 @@ class Session(VoiceInteraction):
             err_code=str(raw_err.get('code','')) if isinstance(raw_err,dict) else ''
             if err_code=='user_idle_timeout':
                 if self.turn and not self.turn.get('completed') and not self.turn.get('welcome_only'):
-                    self.dlog.update_turn(self.turn['id'],status='idle_sleep')
-                self.dlog.log_event('provider_idle','实时语音空闲满180秒已静默释放',level='info',
+                    turn_writer(self.dlog,self.turn).update_turn(self.turn['id'],status='idle_sleep')
+                role_writer(self.dlog,self.current_avatar_id()).log_event('provider_idle','实时语音空闲满180秒已静默释放',level='info',
                     error_code=err_code,session_id=self.id,mode='qwen_realtime')
             else:
                 await self.report_error('provider_stream',str(error)[:350],exc=error,error_code=err_code,raw_error=raw_err)
@@ -1422,7 +1426,7 @@ class Session(VoiceInteraction):
         self.idle.set()
         self.wake_activity=time.monotonic()
         if not turn.get('welcome_only'):
-            self.dlog.update_turn(turn['id'],status=status,level='warn',detail=dict(audio_bytes=job['audio_bytes']))
+            turn_writer(self.dlog,turn).update_turn(turn['id'],status=status,level='warn',detail=dict(audio_bytes=job['audio_bytes']))
         await self.emit('response_done',response_id=job['id'],status=status,audio_seconds=job['audio_bytes']/48000)
     async def stop_provider(self,reason='stopped'):
         if getattr(self,'endpoint',None):
@@ -1430,9 +1434,10 @@ class Session(VoiceInteraction):
             self.endpoint=None
         was_running=bool(self.turn and not self.turn.get('completed') and not self.turn.get('cancelled') and not self.turn.get('welcome_only'))
         turn_id=self.turn['id'] if was_running else ''
+        previous=self.turn
         self.clear_local();self.idle.set()
         if was_running and turn_id:
-            self.dlog.update_turn(turn_id,status=reason,detail=dict(interrupted_reason='会话停止或休眠'))
+            turn_writer(self.dlog,previous).update_turn(turn_id,status=reason,detail=dict(interrupted_reason='会话停止或休眠'))
         if self.fay_task and not self.fay_task.done():
             self.fay_task.cancel();await asyncio.gather(self.fay_task,return_exceptions=True);self.fay_task=None
         if self.gateway.fay_runner:
@@ -1484,7 +1489,7 @@ class Gateway:
             if rtc_path_proof.enabled(self.transport,proof_flag):
                 self.path_proof=rtc_path_proof
         self.render_loader=RenderLoader();self.renderer=None;self.settings_lock=asyncio.Lock();self.assets=None;self.owner=None;self.loop=None
-        self.settings=Settings(default_vad_ms=DEFAULT_VAD_MS);self.dlog=DialogueWriter(self.settings.directory);self.validation_log=None;self.http=None;self.router=None;self.monitor=None;self.owner_lock=asyncio.Lock()
+        self.settings=Settings(default_vad_ms=DEFAULT_VAD_MS);self.dlog=RoleDialogueWriters(self.settings.directory,AVATARS);self.validation_log=None;self.http=None;self.router=None;self.monitor=None;self.owner_lock=asyncio.Lock()
         self.fay_runner=None;self.fay_sync_lock=asyncio.Lock();self.fay_refresh_task=None
         self.persona={'name':'小霖'};self.persona_prompt=format_persona_prompt(None);self.mcp_catalog=[]
         self.peizong_persona=self._load_peizong_persona();self.peizong_prompt=format_persona_prompt(self.peizong_persona)
@@ -2027,20 +2032,28 @@ class Gateway:
             try:return web.json_response(await self._apply_settings_locked(data))
             except ValueError as error:raise web.HTTPBadRequest(text=str(error))
         return web.json_response(self.settings.public())
-    async def logs_api(self,request):
+    def _log_admin(self,request):
         if not kiosk.ENABLED:self.authorize(request)
+        aid=self.settings.value['avatar_id']
+        # The client may assert its view but cannot select another role's data.
+        if (request.headers.get('X-Demo-Avatar',aid)!=aid or
+                request.query.get('avatar',aid)!=aid):
+            raise web.HTTPConflict(text='数字人已切换，请重新打开日志')
+        return role_writer(self.dlog,aid)
+    async def logs_api(self,request):
+        log=self._log_admin(request)
         if request.method=='DELETE':
-            counts=await self.dlog.admin('clear')
+            counts=await log.admin('clear')
             return web.json_response(dict(cleared=True,counts=counts))
         filter_type=request.query.get('level','all')
         limit=request.query.get('limit','80')
-        return web.json_response(await self.dlog.admin('query', filter_type=filter_type,limit=limit))
+        return web.json_response(await log.admin('query', filter_type=filter_type,limit=limit))
     async def logs_export_api(self,request):
-        if not kiosk.ENABLED:self.authorize(request)
-        body=await self.dlog.admin('export_jsonl',limit=request.query.get('limit','500'))
+        log=self._log_admin(request)
+        body=await log.admin('export_jsonl',limit=request.query.get('limit','500'))
         return web.Response(body=body.encode('utf-8'),
             headers={'Content-Type':'application/x-ndjson; charset=utf-8',
-                     'Content-Disposition':'attachment; filename="xiaolin-dialogue-logs.jsonl"'})
+                     'Content-Disposition':'attachment; filename="dialogue-logs.jsonl"'})
     async def fay_sync_api(self,request):
         if request.method=='POST':
             summary=await self.refresh_fay_state(max_age=0)

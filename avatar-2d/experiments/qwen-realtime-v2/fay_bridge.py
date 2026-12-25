@@ -2,6 +2,7 @@
 plus isolated Peizong cognitive Mode-B fallback using Peizong's dedicated knowledge base & Bellona TTS.
 """
 import asyncio
+from log_writer import turn_writer
 import turn_manager
 from collections import Counter
 from fay_audio import FayAudioInbox
@@ -808,7 +809,7 @@ class FayTurnRunner:
                 session.playback_active = False
                 await session.emit('playback_done', response_id=response_id, total_ms=0)
             await session.emit('response_done', response_id=response_id, status='completed', audio_seconds=job['audio_bytes'] / 32000.0, input_to_pcm_ms=0)
-            session.gateway.dlog.update_turn(
+            turn_writer(getattr(session, 'dlog', session.gateway.dlog), turn).update_turn(
                 turn['id'],
                 assistant_text=reply,
                 status='completed' if job['audio_bytes'] == 0 else None,
@@ -1020,7 +1021,7 @@ class FayTurnRunner:
                 input_to_pcm_ms=0,
             )
             if reply_text:
-                session.gateway.dlog.update_turn(
+                turn_writer(getattr(session, 'dlog', session.gateway.dlog), turn).update_turn(
                     turn_id,
                     assistant_text=reply_text,
                     status='completed' if job['audio_bytes'] == 0 else None,

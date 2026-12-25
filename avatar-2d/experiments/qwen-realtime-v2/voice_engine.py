@@ -7,6 +7,7 @@ Keep calls on the owning event loop. Every await can retire an input owner.
 """
 
 import asyncio
+from log_writer import turn_writer
 import audioop
 import base64
 import time
@@ -226,7 +227,7 @@ class VoiceInteraction:
             kw = dict(status=status, detail=detail)
             if spoken:
                 kw['assistant_text'] = spoken + f' [播至{played_ms/1000:.1f}s打断]'
-            self.dlog.update_turn(previous['id'], **kw)
+            turn_writer(self.dlog, previous).update_turn(previous['id'], **kw)
         await self.cancel_auxiliary()
         if (
             epoch != self.wake_epoch

@@ -1544,7 +1544,7 @@ function clearWorkbench(){
 
 async function api(path,options={}){
   if(!demo.session||demo.ws?.readyState!==WebSocket.OPEN)throw Error('控制会话未就绪');
-  const response=await fetch(path,{...options,headers:{'Content-Type':'application/json',...options.headers,'X-Demo-Session':demo.session}});
+  const response=await fetch(path,{...options,headers:{'Content-Type':'application/json',...options.headers,'X-Demo-Session':demo.session,'X-Demo-Avatar':demo.avatarId}});
   if(!response.ok)throw Error(await response.text());
   return response.json();
 }
@@ -1726,12 +1726,12 @@ $('#export-logs').onclick=async()=>{
   const active=conversationOwner(false);
   try{
     if(!demo.session)throw Error('控制会话未就绪');
-    const resp=await fetch('/api/logs/export',{headers:{'X-Demo-Session':demo.session}});
+    const resp=await fetch('/api/logs/export',{headers:{'X-Demo-Session':demo.session,'X-Demo-Avatar':demo.avatarId}});
     if(!resp.ok)throw Error(await resp.text());
     const blob=await resp.blob();
     if(!active())return;
     const url=URL.createObjectURL(blob);
-    const a=document.createElement('a');a.href=url;a.download='xiaolin-dialogue-logs.jsonl';a.click();
+    const a=document.createElement('a');a.href=url;a.download='dialogue-logs.jsonl';a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(reason){if(active())$('#logs-summary').textContent='导出失败：'+reason.message;}
 };
