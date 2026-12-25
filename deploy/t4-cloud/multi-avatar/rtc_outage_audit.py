@@ -9,6 +9,7 @@ import re
 from rtc_voice_experiment import audit
 
 PLAN = "36df27af9f2764a483ab1709849b8b86bd3c52a9dc5b042e0faf6b1eeda5ccfa"
+RECHECK = "36cf27d68d5d84029f52df2806f52ab3c9bf2ab6100695fe164684016a408b16"
 CASES = ("linger", "blink", "second", "blink", "second", "linger", "second", "linger", "blink")
 TIER = {1: "prflx", 2: "udp", 3: "tcp"}
 
@@ -18,7 +19,9 @@ def fingerprint(path):
 
 
 def schedule(path):
-    if fingerprint(path) != PLAN:
+    sha = fingerprint(path)
+    prefix = "N" if sha == RECHECK else "F"
+    if sha not in (PLAN, RECHECK):
         raise ValueError("Outage schedule changed")
     with path.open(encoding="utf-8-sig", newline="") as handle:
         slots = list(csv.DictReader(handle))
@@ -26,7 +29,7 @@ def schedule(path):
     order.extend((case, arm) for case in CASES for arm in "ABBA")
     for i, ((case, arm), p) in enumerate(zip(order, slots, strict=True)):
         if (
-            p["slot"] != f"F{i:02d}"
+            p["slot"] != f"{prefix}{i:02d}"
             or p["arm"] != arm
             or p["case"] != case
             or p["peer_deadline"] != str(int(arm == "B"))
@@ -108,6 +111,70 @@ def trace(events, case, arm):
     return dict(state, proof=",".join(dict.fromkeys(problems)) or "observed")
 
 
+def observed_route(event):
+    """Require a complete snapshot before injecting any state, on the same peer."""
+    checks = event.get("routeReads")
+    if not isinstance(checks, list) or not 1 <= len(checks) <= 8:
+        raise ValueError("Invalid observation count")
+    start = moment(event, "readyMs")
+    last = None
+    bound = False
+    initial = []
+    for i, item in enumerate(checks):
+        if (not isinstance(item, dict) or set(item) != {
+                "at", "count", "state", "dtls", "same", "bound", "candidate", "nominated"}
+                or any(type(item[k]) is not bool for k in ("same", "bound", "nominated"))
+                or type(item["count"]) is not int or item["count"] not in (0, 1)
+                or item["candidate"] not in ("pending", "match")
+                or item["state"] not in ("missing", "frozen", "waiting", "in-progress", "succeeded")
+                or item["dtls"] not in ("connecting", "new", "missing", "connected")):
+            raise ValueError("Invalid candidate snapshot")
+        now = moment(item, "at")
+        if not start <= now <= start + 1600 or (last is not None and now - last < 115):
+            raise ValueError("Outside bounded read window")
+        last = now
+        bound = bound or item["bound"]
+        if bound != item["same"] or bound != item["bound"] or (bound and item["count"] != 1):
+            raise ValueError("Changed candidate")
+        missing = []
+        if not item["count"]:
+            missing.append("transport")
+        if not bound:
+            missing.append("binding")
+        if item["state"] != "succeeded":
+            missing.append("state_" + item["state"])
+        if item["dtls"] != "connected":
+            missing.append("dtls_" + item["dtls"])
+        if not item["nominated"]:
+            missing.append("nomination")
+        if item["candidate"] != "match":
+            missing.append("candidate")
+        if i == 0:
+            initial = missing
+        if bool(missing) != (i + 1 < len(checks)):
+            raise ValueError("Did not stop at first complete observation")
+    if any(moment(event, k) < last for k in ("outageMs", "questionsMs") if k in event):
+        raise ValueError("Used peer before validation")
+    return len(checks), last - start, "|".join(initial) or "complete"
+
+
+def observation_summary(events, case):
+    if not isinstance(events, list) or any(not isinstance(e, dict) for e in events):
+        raise ValueError("Missing trace")
+    summary = {}
+    for i, e in enumerate(events):
+        if case == "second" and i == 0:
+            if "routeReads" in e:
+                raise ValueError("A failed initial offer cannot provide a sample")
+            continue
+        name = "first" if not summary else "next"
+        reads, delay, missing = observed_route(e)
+        summary.update({name + "_reads": reads, name + "_wait_ms": delay, name + "_initial": missing})
+    if not summary:
+        raise ValueError("Missing route")
+    return summary
+
+
 def analyze(source, plan, *, complete=True):
     slots = schedule(plan)
     if (source / "plan.csv").read_bytes() != plan.read_bytes():
@@ -148,6 +215,11 @@ def analyze(source, plan, *, complete=True):
         policy = reply.get("transport") or {}
         steps = trace(reply.get("eventTrace"), p["case"], p["arm"])
         issues = []
+        if p["slot"].startswith("N"):
+            try:
+                steps.update(observation_summary(reply.get("eventTrace"), p["case"]))
+            except (TypeError, KeyError, ValueError):
+                issues.append("candidate_observation")
         if steps["proof"] != "observed":
             issues.append("trace")
         if (

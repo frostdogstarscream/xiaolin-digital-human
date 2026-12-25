@@ -35,8 +35,8 @@ function fixture(arm,scenario,pick,origin='https://127.0.0.1:6445'){
     }
     close(){this.closed=true;}
     async getStats(){
-      return new Map([['transport',{type:'transport',selectedCandidatePairId:'pair'}],
-        ['pair',{state:'succeeded',nominated:true,localCandidateId:'m'}],
+      return new Map([['transport',{type:'transport',id:'t',dtlsState:'connected',selectedCandidatePairId:'pair'}],
+        ['pair',{state:'succeeded',nominated:true,localCandidateId:'m',remoteCandidateId:'n'}],
         ['m',{protocol:'udp',candidateType:pick||(this.tier===1?'prflx':'relay'),relayProtocol:this.tier===2?'udp':'tcp'}]]);
     }
   }
@@ -102,4 +102,59 @@ test('a real candidate mismatch refuses the intervention',async()=>{
   assert.equal(b.context.outageRefused,true);
   assert.equal(pc.connectionState,'connected');
   assert.equal(b.context.trialEvents[0].outageMs,undefined);
+});
+
+test('a real state transition must be followed by one complete, matching snapshot',async()=>{
+  for(const kind of ['missing','in-progress','dtls','nominated']){
+    const b=fixture(true,'blink'),native=b.Native.prototype.getStats;
+    let reads=0;
+    b.Native.prototype.getStats=async function(){
+      const stats=await native.call(this);
+      if(++reads===1){
+        if(kind==='missing')return new Map();
+        if(kind==='in-progress')stats.get('pair').state=kind;
+        if(kind==='dtls')stats.get('transport').dtlsState='connecting';
+        if(kind==='nominated')stats.get('pair').nominated=false;
+      }
+      return stats;
+    };
+    await b.start();
+    await b.advance(50);
+    const e=b.context.trialEvents[0];
+    assert.equal(e.outageMs,undefined);
+    await b.advance(5100);
+    assert.equal(e.routeReads.length,2);
+    assert.equal(e.outageMs,120);
+    assert.equal(e.selected,'prflx');
+    assert.equal(e.restoredMs,4120);
+    assert.equal(b.context.outageRefused,undefined);
+  }
+});
+test('permanent, ambiguous, changed and hung candidate reports refuse the intervention',async()=>{
+  for(const mode of ['ambiguous','changed','closed','hung','busy','failed','detached']){
+    const b=fixture(true,'linger'),native=b.Native.prototype.getStats;
+    let tries=0,resolve;
+    b.Native.prototype.getStats=async function(){
+      const s=await native.call(this);
+      tries++;
+      if(mode==='ambiguous')s.set('other',s.get('transport'));
+      if(mode==='changed'&&tries>1)s.get('pair').remoteCandidateId='other';
+      else if(mode==='closed')s.get('transport').dtlsState='closed';
+      else if(mode==='failed')s.get('pair').state='failed';
+      else if(mode==='hung')return new Promise(done=>{resolve=()=>done(s);});
+      else s.get('pair').state='in-progress';
+      return s;
+    };
+    const pc=await b.start();
+    await b.advance(15);
+    if(mode==='detached')pc.close();
+    await b.advance(1800);
+    resolve?.();
+    await b.advance(2500);
+    const e=b.context.trialEvents[0];
+    assert.equal(e.outageMs,undefined);
+    assert.equal(e.selected,undefined);
+    assert.equal(tries,mode==='changed'?2:mode==='busy'?8:1);
+    assert.equal(b.context.outageRefused,true);
+  }
 });

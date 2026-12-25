@@ -1,7 +1,7 @@
 from pathlib import Path
 import tempfile
 import unittest
-from rtc_outage_audit import schedule, trace
+from rtc_outage_audit import schedule, trace, observed_route, observation_summary
 
 
 def attempt(case, arm):
@@ -38,6 +38,49 @@ def attempt(case, arm):
         )
     events[-1]["questionsMs"] = 21250
     return events
+
+
+class ObservationTests(unittest.TestCase):
+    @staticmethod
+    def snapshot(at, **fields):
+        item = dict(at=at, count=1, state="succeeded", dtls="connected", same=True,
+                    bound=True, candidate="match", nominated=True)
+        item.update(fields)
+        return item
+
+    def test_frozen_recheck(self):
+        p = Path(__file__).resolve().parents[3] / "docs/avatar-engine-rtc-b4108-locked.csv"
+        new = schedule(p)
+        old = schedule(p.with_name("avatar-engine-rtc-b480-locked.csv"))
+        for a, b in zip(new, old, strict=True):
+            self.assertEqual({k for k in a if a[k] != b[k]}, {"slot", "runner", "relay_probe"})
+            self.assertEqual(a["slot"], "N" + b["slot"][1:])
+
+    def test_recovered_first_read(self):
+        for case in ("linger", "blink", "second"):
+            events = attempt(case, "B")
+            initial = events[int(case == "second")]
+            initial["routeReads"] = [self.snapshot(2751, state="in-progress"), self.snapshot(2872)]
+            if case != "blink":
+                events[-1]["routeReads"] = [self.snapshot(14002)]
+            result = observation_summary(events, case)
+            self.assertEqual(result["first_reads"], 2)
+            self.assertEqual(result["first_wait_ms"], 123)
+            self.assertEqual(result["first_initial"], "state_in-progress")
+
+    def test_no_cross_report_combination(self):
+        event = attempt("linger", "B")[0]
+        first = self.snapshot(2750, state="in-progress")
+        for readings in ([], [first], [first, self.snapshot(2870, nominated=False)],
+                         [self.snapshot(2750), self.snapshot(2870)],
+                         [first, self.snapshot(2870, same=False)],
+                         [first, self.snapshot(2870, candidate="wrong")],
+                         [first, self.snapshot(2870, id="private")],
+                         [first, self.snapshot(2870, count=2)],
+                         [first, self.snapshot(2754)], [first, self.snapshot(3201)],
+                         [first, self.snapshot(4350)]):
+            with self.assertRaises(ValueError):
+                observed_route(dict(event, routeReads=readings))
 
 
 class OutageChecks(unittest.TestCase):

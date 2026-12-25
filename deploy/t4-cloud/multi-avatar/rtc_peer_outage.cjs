@@ -71,16 +71,47 @@ function install(scenario){
           if(window.qwenDemo?.pc===this)e.frameMs??=now();
         });
         try{
-          const stats=await this.getStats();
-          const tr=[...stats.values()].find(r=>r.type==='transport' && r.selectedCandidatePairId);
-          const pair=stats.get(tr?.selectedCandidatePairId);
-          const local=stats.get(pair?.localCandidateId);
-          if(!pair || pair.state!=='succeeded'||!pair.nominated||local?.protocol!=='udp')return reject();
-          const picked=local.candidateType==='relay'?local.relayProtocol:local.candidateType;
-          if(picked!==['','prflx','udp','tcp'][tier])return reject();
-          e.selected=picked;
-          if(ordinal!==target)return;
+          // Connection notification and the native stats collector have
+          // independent clocks. No intervention until a single report proves
+          // this exact connected peer and the requested route.
           const delay=ms=>new Promise(r=>setTimeout(r,ms));
+          const limit=e.readyMs+1600;
+          e.routeReads=[];
+          let identity;
+          for(let pass=0;pass<8;pass++){
+            if(this.connectionState!=='connected'||e.closedMs!=null||now()>=limit)return reject();
+            let timer;
+            const timed=new Promise(r=>{timer=setTimeout(()=>r(null),limit-now());});
+            let stats;
+            try{stats=await Promise.race([this.getStats(),timed]);}
+            finally{clearTimeout(timer);}
+            if(!stats||now()>=limit||this.connectionState!=='connected'||e.closedMs!=null)return reject();
+            const tx=[...stats.values()].filter(r=>r.type==='transport'&&r.selectedCandidatePairId);
+            const tr=tx[0],pair=stats.get(tr?.selectedCandidatePairId);
+            const local=stats.get(pair?.localCandidateId);
+            const picked=local?.candidateType==='relay'?local.relayProtocol:local?.candidateType;
+            const want=['','prflx','udp','tcp'][tier];
+            const state=['succeeded','in-progress','waiting','frozen','failed'].includes(pair?.state)?
+                pair.state:'missing';
+            const dtls=['connected','connecting','new','failed','closed'].includes(tr?.dtlsState)?
+                tr.dtlsState:'missing';
+            const key=[tr?.id,tr?.selectedCandidatePairId,pair?.localCandidateId,pair?.remoteCandidateId];
+            const bound=key.every(k=>typeof k==='string'&&k.length>0);
+            if(bound)identity??=key;
+            const same=!!identity&&bound&&identity.every((v,i)=>v===key[i]);
+            const candidate=local==null?'pending':local.protocol==='udp'&&picked===want?'match':'wrong';
+            const ready=tx.length===1&&dtls==='connected'&&candidate==='match'&&same&&
+              state==='succeeded'&&pair.nominated===true;
+            e.routeReads.push({at:now(),count:Math.min(tx.length,2),state,dtls,same,bound,candidate,
+              nominated:pair?.nominated===true});
+            if(tx.length>1||state==='failed'||['failed','closed'].includes(dtls)||candidate==='wrong'||
+               identity&&!same)return reject();
+            if(ready){e.selected=picked;break;}
+            if(pass===7||now()+120>=limit)return reject();
+            await delay(120);
+          }
+          if(!e.selected)return reject();
+          if(ordinal!==target)return;
           const q=window.qwenDemo;
           while(q?.pc===this && now()-e.readyMs<10000 && !(standby(q)&&e.frameMs))await delay(50);
           if(!standby(q)||q.pc!==this||e.frameMs==null||this.connectionState!=='connected'||
