@@ -139,12 +139,18 @@ def stage(vad_ms=None, xiaolin_only=False, spare=False, kiosk=False):
         prev_settings["avatar_id"] = "xiaolin"
         prev_settings["dialogue_mode"] = "qwen_realtime"
         record["previous_revision"] = prev_settings.get("revision",1)
-        for relative in ("welcome-cache/xiaolin", "logs"):
+        # Scoped logs move only during the idle, drained transfer. Never stage
+        # a legacy shared database as the contents of a new role.
+        gateway = root / "experiments/qwen-realtime-v2/gateway50.py"
+        scoped = ((source_release / "state/role-logs").exists() or
+                  gateway.is_file() and b"RoleDialogueWriters(" in gateway.read_bytes())
+        folders = ("welcome-cache/xiaolin",) if scoped else ("welcome-cache/xiaolin", "logs")
+        for relative in folders:
             old_dir = source_release / "state" / relative
             if old_dir.is_dir():
                 shutil.copytree(old_dir, state_dir / relative)
         old_db = source_release / "state/dialogue_logs.sqlite3"
-        if old_db.is_file():
+        if not scoped and old_db.is_file():
             import contextlib
             with contextlib.closing(sqlite3.connect(old_db.as_uri()+"?mode=ro",uri=True)) as src, \
                  contextlib.closing(sqlite3.connect(state_dir / old_db.name)) as dst:

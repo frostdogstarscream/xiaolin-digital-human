@@ -72,11 +72,53 @@ def prior_idle(h, record):
     idle(h)
 
 
-def sync_logs(source, target):
-    name = "state/dialogue_logs.sqlite3"
-    src, dst = source / name, target / name
+def log_root(release, role):
+    state = release / "state"
+    guard.require(state.is_dir() and not state.is_symlink(), "Unsafe log state")
+    if role is None:
+        return state
+    guard.require(isinstance(role, str) and re.fullmatch("[a-z][a-z0-9_-]{0,63}", role),
+                  "Invalid log role")
+    return state / "role-logs" / ("role-" + role)
+
+
+def validate_log_paths(release, root):
+    base = (release / "state").resolve()
+    guard.require(root.resolve() == base / root.relative_to(release / "state"),
+                  "Unexpected log directory alias")
+    for path in (root / "logs", root / "dialogue_logs.sqlite3",
+                 root / "dialogue_logs.sqlite3-wal", root / "dialogue_logs.sqlite3-shm"):
+        guard.require(not path.is_symlink() and path.resolve() == root.resolve() / path.name
+                      and (not path.is_file() or path.stat().st_nlink == 1), "Unexpected log alias")
+    for path in (root / "logs").glob("dialogue-????-??-??.jsonl"):
+        guard.require(path.is_file() and not path.is_symlink() and path.stat().st_nlink == 1,
+                      "Unexpected daily log alias")
+
+
+def sync_logs(source, target, role=None):
+    # The selected role comes from the sealed candidate, in both directions.
+    # Unclassified historical data never becomes that role's working database.
+    def scoped(release):
+        path = release / "state/role-logs"
+        guard.require(not path.is_symlink() and (not path.exists() or path.is_dir()),
+                      "Unexpected role log root")
+        return path.is_dir()
+    source_scoped, target_scoped = scoped(source), scoped(target)
+    if source_scoped or target_scoped:
+        guard.require(role is not None, "Missing role for log transfer")
+    src_root = log_root(source, role if source_scoped else None)
+    dst_root = log_root(target, role if source_scoped or target_scoped else None)
+    validate_log_paths(source, src_root)
+    validate_log_paths(target, dst_root)
+    src = src_root / "dialogue_logs.sqlite3"
+    dst = dst_root / "dialogue_logs.sqlite3"
     guard.require(src.is_file() and not dst.is_symlink() and src.resolve() != dst.resolve(),
                   "Unsafe dialogue database path")
+    if target_scoped and not source_scoped:
+        # Legacy first cutover. The prior release is retained intact.
+        guard.require(dst.is_file(), "Missing role database on candidate")
+        return
+    dst_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with closing(sqlite3.connect(src.as_uri()+"?mode=ro", uri=True)) as a, \
          closing(sqlite3.connect(dst)) as b:
         if dst.stat().st_size:
@@ -92,14 +134,14 @@ def sync_logs(source, target):
             return h.digest()
         guard.require(signature(a) == signature(b), "Dialogue data changed during sync")
 
-    logs = target / "state/logs"
+    logs = dst_root / "logs"
     daily = "dialogue-????-??-??.jsonl"
     saved = target / ("before-logs-" + str(time.time_ns()))
     logs.mkdir(exist_ok=True)
     saved.mkdir(mode=0o700)
     for path in logs.glob(daily):
         path.rename(saved / path.name)
-    for path in (source / "state/logs").glob(daily):
+    for path in (src_root / "logs").glob(daily):
         guard.require(not path.is_symlink(), "Unexpected log symlink")
         shutil.copy2(path, logs / path.name)
         guard.require(digest(path) == digest(logs / path.name), "Log archive drift")
@@ -150,5 +192,6 @@ def drain(original, record, reload_nginx, reverse=False):
     check()
     time.sleep(1)
     check()
-    sync_logs(new, old) if reverse else sync_logs(old, new)
+    role = guard.read(new / "state/settings.json")["avatar_id"]
+    sync_logs(new, old, role) if reverse else sync_logs(old, new, role)
     check()

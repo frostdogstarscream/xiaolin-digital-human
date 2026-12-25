@@ -89,6 +89,26 @@ class ReleaseSafety(unittest.TestCase):
         self.assertEqual(self.original,guard.NGINX.read_text())
         self.assertEqual(guard.active()[0]["formal_container"],self.fixture.old)
 
+    def test_scoped_switch_and_restore_skip_legacy_and_other_role(self):
+        from test_role_log_sync import create, content
+        old, new = self.fixture.initial, self.release
+        role = guard.read(new / "state/settings.json")["avatar_id"]
+        primary = create(old, role, "primary")
+        other = create(old, "other", "untouched")
+        live = create(new, role, "initial")
+        self.append(old, "unclassified")
+        activate.activate(self.record)
+        self.assertEqual(content(live), ("primary", "primary"))
+        self.assertFalse(safety.log_root(new, "other").exists())
+        with contextlib.closing(sqlite3.connect(live / "dialogue_logs.sqlite3")) as db:
+            db.execute("UPDATE events SET v='after'")
+            db.commit()
+        rollback_xiaolin.rollback(self.record["release_id"])
+        self.assertEqual(content(primary), ("after", "primary"))
+        self.assertEqual(content(other), ("untouched", "untouched"))
+        self.assertEqual(self.rows(old), ["first", "unclassified"])
+        self.assertEqual(self.original, guard.NGINX.read_text())
+
     def test_source_changed(self):
         (self.release/"avatar-2d/experiments/qwen-realtime-v2/demo.js").write_bytes(b"changed")
         with self.assertRaisesRegex(RuntimeError,"Changed installed"):
