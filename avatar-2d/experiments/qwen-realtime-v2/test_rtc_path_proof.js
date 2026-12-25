@@ -52,7 +52,7 @@ test('actual selected, nominated, bidirectional pair of the requested kind',()=>
   }
 });
 
-function mock(t,receipt=false){
+function mock(t,receipt=false,refresh=false){
   const peers=[],sent=[],results=[];
   const original=global.RTCPeerConnection;
   global.RTCPeerConnection=class{
@@ -68,7 +68,7 @@ function mock(t,receipt=false){
     close(){this.closed=(this.closed||0)+1;}
   };
   t.after(()=>{global.RTCPeerConnection=original;});
-  const client=proof.client(m=>sent.push(m),r=>results.push(r),receipt);
+  const client=proof.client(m=>sent.push(m),r=>results.push(r),receipt,refresh);
   const answer=ticket=>client.answer({type:'route_answer',sdp:description,ticket});
   return {client,peers,sent,results,answer};
 }
@@ -165,4 +165,100 @@ test('a transient loss of eligibility during the check aborts the whole round',a
   }
   assert.deepEqual(events,[]);
   assert.deepEqual(attempts,[0,0,0]);
+});
+
+// The observer is separate from the live media peer. Never resend the probe.
+async function sequence(t,read,{refresh=true,receipt=false,eligible=()=>true}={}){
+  const {client,sent,peers,results,answer}=mock(t,receipt,refresh);
+  const pending=client.confirm(0,direct,eligible);
+  await tick();
+  const pc=peers[0],{ticket}=sent[0];
+  let reads=0;
+  pc.getStats=()=>read(++reads);
+  answer(ticket);
+  await tick();
+  const echo=()=>pc.channel.onmessage({data:'ok:'+ticket});
+  await echo();
+  return {client,pc,get reads(){return reads;},sent,pending,results,echo};
+}
+function changed(...options){
+  const s=stats(0);
+  for(const [key,values]of options)Object.assign(s.get(key),values);
+  return s;
+}
+test('only opt-in checks can settle and early release never overlaps',async t=>{
+  for(const opts of [{refresh:false},{refresh:'1'},{receipt:true}]){
+    const r=await sequence(t,i=>i>1?stats(0):changed(['p',{state:'in-progress'}]),opts);
+    assert.equal(await r.pending,false);
+    assert.equal(r.reads,1);
+    assert.equal(r.sent.length,2);
+    assert.equal(r.sent[1].verified,undefined);
+  }
+});
+test('the first complete snapshot is sufficient, even after a transient ICE state or zero bytes',async t=>{
+  for(const patch of [null,{state:'in-progress'},{bytesSent:0},{bytesReceived:0}]){
+    const r=await sequence(t,i=>i===1&&patch?changed(['p',patch]):stats(0));
+    assert.equal(await r.pending,true);
+    assert.equal(r.reads,patch?2:1);
+    assert.deepEqual(r.sent.map(p=>p.type),['route_check','route_done']);
+    assert.deepEqual(r.sent[1],{type:'route_done',ticket:r.sent[0].ticket});
+    assert.equal(r.pc.closed,1);
+    assert.equal(r.results.length,1);
+  }
+});
+test('zero counters cannot be combined across samples, even after exhausting every retry',async t=>{
+  const r=await sequence(t,i=>changed(['p',i%2?{bytesReceived:0}:{bytesSent:0}]));
+  assert.equal(await r.pending,false);
+  assert.equal(r.reads,4);
+  assert.equal(r.pc.closed,1);
+  assert.equal(r.results[0].reason,'unverified');
+});
+test('terminal, incomplete and wrong path reports never qualify for a retry',async t=>{
+  for(const change of [['p',{state:'failed'}],['p',{bytesSent:undefined}],
+      ['p',{nominated:false}],['l',{protocol:'tcp'}],['t',{dtlsState:'failed'}],
+      ['r',{port:31111}],['l',{candidateType:'relay',relayProtocol:'udp'}]]){
+    const r=await sequence(t,i=>i===1?changed(change,['p',{bytesReceived:0}]):stats(0));
+    assert.equal(await r.pending,false);
+    assert.equal(r.reads,1);
+  }
+});
+test('a different transport, pair or endpoint cannot replace a pending path',async t=>{
+  for(const [id,field]of [['t','id'],['t','selectedCandidatePairId'],['p','localCandidateId'],['p','remoteCandidateId']]){
+    const r=await sequence(t,i=>{
+      if(i===1)return changed(['p',{bytesSent:0}]);
+      const s=stats(0),item=s.get(id);
+      s.set('new',s.get(item[field]));
+      item[field]='new';
+      return s;
+    });
+    assert.equal(await r.pending,false);
+    assert.equal(r.reads,2);
+  }
+});
+test('cancellation, repeated echo, loss of eligibility and disposal stop queued reads',async t=>{
+  for(const stop of ['cancel','close','echo','interrupt']){
+    let awake=false;
+    const r=await sequence(t,i=>i===1?changed(['p',{bytesSent:0}]):stats(0),{eligible:()=>!awake});
+    if(stop==='interrupt')awake=true;
+    else if(stop==='echo')r.echo();
+    else r.client[stop]();
+    assert.equal(await r.pending,false);
+    await new Promise(done=>setTimeout(done,80));
+    assert.equal(r.reads,1);
+    assert.equal(r.pc.closed,1);
+    assert.equal(r.results.length,1);
+    assert.equal(r.sent.length,2);
+  }
+});
+test('a hung refresh shares the original full deadline, late success cannot vote',async t=>{
+  let resolve;
+  const r=await sequence(t,i=>i===1?changed(['p',{bytesReceived:0}]):new Promise(done=>{resolve=done;}));
+  assert.equal(await r.pending,false);
+  assert.equal(r.reads,2);
+  resolve(stats(0));
+  await tick();
+  assert.equal(r.pc.closed,1);
+  assert.equal(r.results.length,1);
+  assert.equal(r.sent.length,2);
+  assert.ok(['timeout','ineligible'].includes(r.results[0].reason));
 });

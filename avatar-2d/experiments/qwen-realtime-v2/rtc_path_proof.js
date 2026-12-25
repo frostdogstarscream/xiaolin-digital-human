@@ -27,16 +27,29 @@ function endpoint(sdp){
   return {address,port};
 }
 
-function selected(stats,tier,peer){
+// A read never borrows bytes, nomination or a candidate from another read.
+// Only the same connected transport and the same two endpoints can settle.
+function candidate(stats,tier,peer){
   const transports=[...stats.values()].filter(t=>t.type==='transport'&&t.selectedCandidatePairId);
-  if(transports.length!==1||transports[0].dtlsState!=='connected')return false;
-  const pair=stats.get(transports[0].selectedCandidatePairId);
-  if(pair?.state!=='succeeded'||pair.nominated!==true||!(pair.bytesSent>0&&pair.bytesReceived>0))return false;
+  if(transports.length!==1||transports[0].dtlsState!=='connected')return;
+  const id=transports[0].selectedCandidatePairId;
+  const pair=stats.get(id);
+  if(!pair||pair.nominated!==true)return;
   const local=stats.get(pair.localCandidateId),remote=stats.get(pair.remoteCandidateId);
   if(local?.protocol!=='udp'||remote?.protocol!=='udp'||remote.address!==peer.address||
-      remote.port!==peer.port||remote.candidateType!=='host')return false;
-  if(tier===1)return local.candidateType==='relay'&&local.relayProtocol==='udp';
-  return tier===0&&!local.relayProtocol&&['host','srflx','prflx'].includes(local.candidateType);
+      remote.port!==peer.port||remote.candidateType!=='host')return;
+  const matches=tier===1?local.candidateType==='relay'&&local.relayProtocol==='udp':
+      tier===0&&!local.relayProtocol&&['host','srflx','prflx'].includes(local.candidateType);
+  if(matches)return {id,pair,transport:transports[0].id};
+}
+
+function complete(pair){
+  return pair.state==='succeeded'&&pair.bytesSent>0&&pair.bytesReceived>0;
+}
+
+function selected(stats,tier,peer){
+  const path=candidate(stats,tier,peer);
+  return !!path&&complete(path.pair);
 }
 
 function policyFor(policy,tier){
@@ -51,7 +64,9 @@ function policyFor(policy,tier){
   return {iceServers,iceTransportPolicy:policy.iceTransportPolicy,iceCandidatePoolSize:0,bundlePolicy:'max-bundle'};
 }
 
-function client(send,observe=()=>{},receipt=false){
+function client(send,observe=()=>{},receipt=false,refresh=false){
+  // Independent experiment. Never change the verified early-release path.
+  const settle=refresh===true&&receipt===false;
   let active=null,disposed=false;
   function answer(event){
     if(!active||event?.type!=='route_answer'||active.ticket!==event.ticket)return;
@@ -67,11 +82,12 @@ function client(send,observe=()=>{},receipt=false){
     const started=performance.now(),deadline=started+2500;
     return new Promise(resolve=>{
       let pc,ch,timer,watch,ticket,addressed=false,received=false,ended=false,peer;
+      let echoed=false,recheck,previous;
       const fresh=()=>!ended&&!disposed&&performance.now()<deadline&&ready();
       function finish(ok,reason){
         if(ended)return;
         ended=true;active=null;
-        clearTimeout(timer);clearInterval(watch);
+        clearTimeout(timer);clearInterval(watch);clearTimeout(recheck);
         if(addressed)try{
           const verified=receipt===true && ok && !disposed && performance.now()<deadline && ready();
           send({type:'route_done',ticket,...(verified?{verified:true}:{})});
@@ -106,15 +122,34 @@ function client(send,observe=()=>{},receipt=false){
           if(!fresh()||!received)return fail();
           try{ch.send('check:'+ticket);}catch{fail();}
         };
-        ch.onmessage=async({data})=>{
-          if(!fresh()||data!=='ok:'+ticket)return fail();
+        async function verify(attempt){
+          if(!fresh())return finish(false,'ineligible');
           try{
             const stats=await pc.getStats();
             if(ended)return;
-            const ok=fresh()&&pc.connectionState==='connected'&&ch.readyState==='open'&&
-              selected(stats,tier,peer);
-            finish(ok,'unverified');
+            if(!fresh()||pc.connectionState!=='connected'||ch.readyState!=='open')
+              return finish(false,'unverified');
+            if(!settle)return finish(selected(stats,tier,peer),'unverified');
+            const path=candidate(stats,tier,peer);
+            if(!path||previous&&(path.id!==previous.id||path.transport!==previous.transport||
+              path.pair.localCandidateId!==previous.pair.localCandidateId||
+              path.pair.remoteCandidateId!==previous.pair.remoteCandidateId))
+              return finish(false,'unverified');
+            const {pair}=path;
+            if(complete(pair))return finish(true,'confirmed');
+            const delay=[60,80,120][attempt];
+            if(!delay||performance.now()+delay>=deadline||
+                !['succeeded','in-progress'].includes(pair.state)||
+                ![pair.bytesSent,pair.bytesReceived].every(n=>Number.isFinite(n)&&n>=0))
+              return finish(false,'unverified');
+            previous=path;
+            recheck=setTimeout(()=>verify(attempt+1),delay);
           }catch{fail();}
+        }
+        ch.onmessage=({data})=>{
+          if(echoed||!fresh()||data!=='ok:'+ticket)return fail();
+          echoed=true;
+          return verify(0);
         };
         const offer=await pc.createOffer();
         if(!fresh())return fail();
@@ -157,8 +192,8 @@ function check(controller,pc,now,eligible,transport,config,upgrade,proof){
 
 // A polling interval cannot detect a complete wake/standby cycle between two
 // samples. A signal ends both the in-flight round and any previous vote.
-function watch({controller,pc,eligible,transport,config,upgrade,send,observe,receipt=false}){
-  const proof=client(send,observe,receipt);
+function watch({controller,pc,eligible,transport,config,upgrade,send,observe,receipt=false,refresh=false}){
+  const proof=client(send,observe,receipt,refresh);
   let generation=0,disposed=false;
   function interrupt(){
     if(disposed)return;
