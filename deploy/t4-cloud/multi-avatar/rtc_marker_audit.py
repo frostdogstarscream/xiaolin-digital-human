@@ -13,6 +13,7 @@ from rtc_voice_experiment import audit
 
 
 PLAN = "72ccb3e2559f2fea1b91a6bd6528b2d244bc8483a122baeb541fd362739e1962"
+WRITE_PLAN = "a736f5b33182e492e5e0a34c2726ae70435e39ba76ed80a4489637cb46d14fa6"
 FILES = dict(
     marker_meter="sealed/receiver.py",
     runner="run_flash.py",
@@ -27,12 +28,21 @@ FILES = dict(
 
 
 def schedule(path):
-    if sha256(path.read_bytes()).hexdigest() != PLAN:
+    digest = sha256(path.read_bytes()).hexdigest()
+    if digest not in (PLAN, WRITE_PLAN):
         raise ValueError("Changed marker trial schedule")
     with path.open(encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
     if len(rows) != 26 or "".join(p["arm"] for p in rows) != "AB" + "ABBA" * 6:
         raise ValueError("Unexpected marker trial order")
+    if digest == WRITE_PLAN:
+        original = path.with_name("avatar-engine-rtc-b477-locked.csv")
+        if sha256(original.read_bytes()).hexdigest() != PLAN:
+            raise ValueError("Invalid original plan")
+        first = schedule(original)
+        if any(r != dict(o, slot="H" + o["slot"][1:], block="H" + o["block"][1:])
+               for r, o in zip(rows, first, strict=True)):
+            raise ValueError("Unexpected repeat trial")
     return rows
 
 
@@ -49,7 +59,7 @@ def artifacts(source, plans):
             raise ValueError("Unregistered marker source " + v)
 
 
-def summary(attempt, plan):
+def summary(attempt, plan, *, check_written=False):
     flag = attempt.get("marker_flag")
     active = int(plan["arm"] == "B")
     if (
@@ -60,7 +70,7 @@ def summary(attempt, plan):
     ):
         raise ValueError("Unverified marker setting")
     try:
-        report, timeline = marker.observe(attempt, bool(active))
+        report, timeline = marker.observe(attempt, bool(active), check_written=check_written)
     except (KeyError, IndexError, ValueError, TypeError, AttributeError):
         return dict(marker_flag=active, marker_status="incomplete", reader_verified=0), []
     status = report.pop("status")
@@ -115,6 +125,7 @@ def usable(row):
 
 def analyze(source, plan, *, complete=True):
     slots = schedule(plan)
+    check_written = sha256(plan.read_bytes()).hexdigest() == WRITE_PLAN
     if (source / "plan.csv").read_bytes() != plan.read_bytes():
         raise ValueError("Changed local schedule")
     artifacts(source, slots)
@@ -132,7 +143,7 @@ def analyze(source, plan, *, complete=True):
     tables = audit(source, slots, "WLAN")
     pairs = []
     for slot, w, r, c in zip(slots, attempts, tables["runs"], tables["checks"], strict=True):
-        stats, rows = summary(w, slot)
+        stats, rows = summary(w, slot, check_written=check_written)
         r.update(stats)
         if r["status"] == "ok" and not usable(r):
             c["reason"] = "marker_review"

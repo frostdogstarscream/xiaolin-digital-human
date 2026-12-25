@@ -18,7 +18,21 @@ def natural(v, maximum=10**10):
     return type(v) is int and 0 <= v <= maximum
 
 
-def parse(reader):
+def submission_boundary(reader, wire):
+    """Require a closed proxy and at most its last 16 KiB between drain and read."""
+    read, written, drained = (wire.get(k) for k in ("read", "written", "drained"))
+    if (wire.get("closed") is not True or not all(natural(x) for x in (read, written, drained))
+            or not 0 < drained <= written <= read == reader["readout"] <= reader["inbound"]
+            or read - drained > 16384):
+        raise ValueError("Unverified submission boundary")
+    return written
+
+
+def parse(reader, *, wire=None):
+    # Historical trials used the read head. A separate schedule records the
+    # write head, which may lag the read head at cancellation. Neither can
+    # fabricate a submission timestamp for a pending marker.
+    boundary = reader["readout"] if wire is None else submission_boundary(reader, wire)
     meter = reader.get("markers") or {}
     if (
         set(meter) != {"version", "overflow", "pending", "rows"}
@@ -54,7 +68,7 @@ def parse(reader):
         offset, last_time, last_pause = edge, arrival, pauses
         if read is None and write is None:
             pending += 1
-            if edge <= reader["readout"]:
+            if edge <= boundary:
                 raise ValueError("Unsubmitted marker in observed body")
             continue
         if (
@@ -64,7 +78,7 @@ def parse(reader):
             or not last_write <= write <= 180000000
             or not last_read <= read
             or not arrival <= read <= write
-            or edge > reader["readout"]
+            or edge > boundary
         ):
             raise ValueError("Invalid marker time or boundary")
         last_read, last_write = read, write
@@ -141,7 +155,7 @@ def intervals(frames, ticks, stream, *, minimum=100):
     return matched, rows
 
 
-def observe(attempt, active):
+def observe(attempt, active, *, check_written=False):
     result = attempt.get("result") or {}
     reports = attempt.get("marker_reader")
     if (
@@ -153,6 +167,9 @@ def observe(attempt, active):
         raise ValueError("Missing or multiple flows")
     report = reports[0]
     totals, _ = validate(report, attempt["wires"][0], attempt["streams"][0], 65536)
+    wire = attempt["wires"][0] if check_written else None
+    if check_written:
+        totals["read_not_written"] = report["readout"] - submission_boundary(report, wire)
     if not active:
         if "markers" in report or result.get("markerTicks") is not None:
             raise ValueError("Unexpected marker probe")
@@ -161,7 +178,11 @@ def observe(attempt, active):
     ticks = result.get("markerTicks")
     if not isinstance(ticks, list) or not isinstance(frames, list) or result.get("frameOverflow") != 0:
         raise ValueError("Invalid callback evidence")
-    stream = match(ticks, parse(report))
+    stream = match(ticks, parse(report, wire=wire))
+    if check_written:
+        totals["waiting_in_chunk"] = sum(
+            r[4] is None and r[8] <= report["readout"] for r in report["markers"]["rows"]
+        )
     n, rows = intervals(frames, ticks, stream)
     coverage = n / len(ticks)
     status = "measured" if n >= 100 and coverage >= 0.95 else "low_coverage"
