@@ -769,7 +769,9 @@ function connectionNotice(label,detail,manual=false){
   $('#rtc').textContent=detail;
   updateHoloPromptText(false);
 }
-function releaseMedia(){
+let cancelStandbyRelease=null;
+function releaseMedia(released=null){
+  cancelStandbyRelease?.();cancelStandbyRelease=null;
   const {ws,pc}=demo;
   demo.ws=null;demo.pc=null;demo.ready=false;demo.checkRoute=null;
   demo.provider=false;demo.wakeState='off';demo.voiceRows=[];
@@ -777,18 +779,31 @@ function releaseMedia(){
   clearTimeout(demo.postPlayTimer);
   stopCaption(true);
   stopMic(true);
-  if(ws){ws.onmessage=ws.onclose=ws.onerror=null;ws.close();}
+  if(ws){
+    ws.onmessage=ws.onclose=ws.onerror=null;
+    if(released)cancelStandbyRelease=AvatarTransport.requestStandbyRelease(ws,released);
+    else ws.close();
+  }
   if(pc){pc.onconnectionstatechange=pc.ontrack=null;pc.close();}
   $('#avatar').srcObject=null;
   stage.classList.remove('media-live');
 }
-function reconnectMedia(reason,controlLost=false,recoveredRelay=false){
+function reconnectMedia(reason,controlLost=false,recoveredRelay=false,planned=false){
   if(leaving||reconnectTimer)return;
   controlOnlyRetry=controlLost && !retryQuota && demo.ready && demo.pc?.connectionState==='connected';
   relayRetry=controlOnlyRetry && recoveredRelay===true;
   clearTimeout(handshakeTimer);
   clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
-  releaseMedia();
+  const confirmedRetry=planned && controlOnlyRetry && !reconnectAttempts &&
+    demo.wakeState==='waiting' && !demo.provider && !document.hidden && AvatarTransport.idle(demo);
+  let timer=null;
+  const retry=()=>{
+    if(!timer||timer!==reconnectTimer)return;
+    clearTimeout(timer);reconnectTimer=null;
+    cancelStandbyRelease?.();cancelStandbyRelease=null;
+    if(!leaving&&!demo.ws&&!demo.pc)controlConnect();
+  };
+  releaseMedia(confirmedRetry?retry:null);
   $('#poster-fallback')?.classList.remove('hidden-frame');
   $('#connect-banner')?.classList.remove('hidden');
   $('#rtc-dot')?.classList.remove('connected','waiting','awake','speaking');
@@ -799,7 +814,8 @@ function reconnectMedia(reason,controlLost=false,recoveredRelay=false){
   reconnectAttempts++;$('#rtc').textContent='重连中（'+reconnectAttempts+'/3）';error('');
   const delay=retryQuota?4000*reconnectAttempts:1500*reconnectAttempts;
   connectionNotice('正在重连 '+reconnectAttempts+'/3',reason+'，稍后自动重试');
-  reconnectTimer=setTimeout(()=>{reconnectTimer=null;controlConnect();},delay);
+  if(confirmedRetry)timer=reconnectTimer=setTimeout(retry,delay);
+  else reconnectTimer=setTimeout(()=>{reconnectTimer=null;controlConnect();},delay);
 }
 function state(value){$('#state').textContent=value;}
 function error(value){
@@ -941,7 +957,7 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,mainTrial,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,standbyRelease,mainTrial,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
@@ -962,7 +978,8 @@ async function connectRtc(prepareVideo=false){
       !retryQuota && pc.connectionState==='connected' && AvatarTransport.idle(demo);
     demo.checkRoute=()=>smartRoute.check(pc,performance.now(),standby,
       ()=>AvatarTransport.probeUdp(config),
-      tier=>reconnectMedia(tier===1?'尝试 UDP 中继':'UDP 已恢复，重新选择线路',true,tier===1),
+      tier=>reconnectMedia(tier===1?'尝试 UDP 中继':'UDP 已恢复，重新选择线路',true,tier===1,
+          relayRecovery===true&&standbyRelease===true&&location.origin==='https://127.0.0.1:6445'),
       relayRecovery===true?()=>AvatarTransport.probeUdpRelay(config):null);
   }
   // Let the dedicated gateway open its encoder while the browser gathers ICE.

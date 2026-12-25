@@ -33,6 +33,24 @@ async function mainApproval(trial,attempt,location,platform=globalThis){
   finally{clearTimeout(timer);}
 }
 
+// Only an acknowledged, planned switch may bypass the existing backoff.
+// No health polling, no parallel offer, no user or session identifier in the frame.
+function requestStandbyRelease(ws,ready){
+  let settled=false;
+  function finish(ack){
+    if(settled)return;
+    settled=true;
+    ws.onclose=null;
+    if(!ack){try{ws.close();}catch{}}
+    else ready();
+  }
+  if(ws.readyState===1){
+    ws.onclose=e=>finish(e?.wasClean===true&&e.code===4012);
+    try{ws.send(JSON.stringify({type:'release_standby'}));}
+    catch{finish(false);}
+  }else finish(false);
+  return ()=>finish(false);
+}
 function routeController(){
   let tier=0, peer=null, pinned=false, lastProbe=-Infinity, lastSwitch=-Infinity;
   let successes=0, probing=false, lastTarget=null;
@@ -342,7 +360,7 @@ function frameStats(){
     }
   };
 }
-const api={mainApproval,routeController,probeUdp,probeUdpRelay,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,frameStats};
+const api={mainApproval,requestStandbyRelease,routeController,probeUdp,probeUdpRelay,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,frameStats};
 if(typeof module==='object' && module.exports)module.exports=api;
 else root.AvatarTransport=api;
 })(globalThis);

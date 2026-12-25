@@ -29,6 +29,7 @@ class TransportPolicy:
     repair_meter: bool = False
     relay_recovery: bool = False
     stats_timeout: bool = False
+    standby_release: bool = False
     main_trial: bool = False
     rate_meter: bool = False
     media_clock: bool = False
@@ -54,6 +55,9 @@ class TransportPolicy:
         watch = env.get('AVATAR_RTC_STATS_TIMEOUT','') if trial=='b3' else ''
         if watch and (watch!='1' or recovery!='1'):
             raise ValueError('Stats timeout requires the isolated relay recovery trial')
+        release = env.get('AVATAR_RTC_STANDBY_RELEASE','') if trial=='b3' else ''
+        if release and (release!='1' or recovery!='1' or watch):
+            raise ValueError('Isolate confirmed release on relay recovery')
         main = env.get('AVATAR_RTC_MAIN','') if trial=='b3' else ''
         rates = env.get('AVATAR_RTC_RATE_METER','') if trial=='b3' else ''
         clock = env.get('AVATAR_RTC_MEDIA_CLOCK','') if trial=='b3' else ''
@@ -90,6 +94,7 @@ class TransportPolicy:
                    relay_start=bool(start),
                    repair_meter=bool(meter),
                    relay_recovery=bool(recovery), stats_timeout=bool(watch),
+                   standby_release=bool(release),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
@@ -113,6 +118,7 @@ class TransportPolicy:
                     **({'main_kbps': 6800} if self.main_trial else {}),
                     **({'relay_recovery': True} if self.relay_recovery else {}),
                     **({'stats_timeout': True} if self.stats_timeout else {}),
+                    **({'standby_release': True} if self.standby_release else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
                     **({'yield_repeats': True} if self.yield_repeats else {}),
                     **({'trace_sends': True} if self.trace_sends else {}))

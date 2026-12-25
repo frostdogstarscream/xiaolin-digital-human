@@ -43,6 +43,11 @@ class MediaWatch:
         return None
 
 
+# A server-only close code, scoped to the isolated standby handoff.
+# The client cannot elect this code by closing its end of the socket.
+STANDBY_RELEASED = 4012
+
+
 class SessionLifetime:
     """Ensure that disconnects, failed negotiation and shutdown share one cleanup."""
 
@@ -54,6 +59,7 @@ class SessionLifetime:
         self.closing = self.negotiating = None
         self.retiring = set()
         self.late = set()
+        self.media_released = False
         self.counts = getattr(session.gateway, "lifecycle_counts", Counter())
 
     @property
@@ -177,10 +183,11 @@ class SessionLifetime:
             await self._step("negotiation_close", lambda: handshake, 1)
         # A timed-out sleep may have already detached its connection. Wait for
         # that owner as well, without closing a different socket twice.
-        await self._step("stop_listening", s.stop_listening, 5)
+        listened = await self._step("stop_listening", s.stop_listening, 5)
         await self.retire_provider()
         if self.retiring:
             await asyncio.wait(tuple(self.retiring), timeout=7.5)
+        pending = ()
         tasks = [t for t in s.background if not t.done()]
         if tasks:
             for task in tasks:
@@ -200,14 +207,19 @@ class SessionLifetime:
         closed = not s.pc or await self._step("peer_close", s.pc.close, 5)
         # Once the sender has stopped and the render thread has exited, no
         # producer can refill the queues or touch the per-session caches.
+        released = False
         if stopped and closed and (not s.pc or getattr(s.pc, "connectionState", None) == "closed"):
-            await self._step("media_release", lambda: self._release_media(s, clear_queue), 1)
+            released = await self._step("media_release", lambda: self._release_media(s, clear_queue), 1)
+        if code == STANDBY_RELEASED:
+            worker = getattr(s.player, "_HumanPlayer__thread", None)
+            if (not released or not self.media_released or not listened or pending or self.retiring or self.late
+                    or not s.pc or not s.player or (worker and worker.is_alive())):
+                code = 1000
         if not s.ws.closed:
             await self._step("socket_close", lambda: s.ws.close(code=code), 3)
         self.counts["closed"] += 1
 
-    @staticmethod
-    async def _release_media(s, clear_queue):
+    async def _release_media(self, s, clear_queue):
         if s.pc:
             pacer = getattr(s.pc, "video_pacer", None)
             if pacer:
@@ -236,6 +248,7 @@ class SessionLifetime:
             release()
         if callable(release_render := getattr(s, "release_render", None)):
             release_render()
+        self.media_released = True
 
     async def _stop_player(self, clear_queue):
         player = self.session.player

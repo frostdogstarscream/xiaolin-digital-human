@@ -11,6 +11,23 @@ from peizong_search import instructions
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    def test_confirmed_retirement_only_with_independent_relay_recovery_probe(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            env={'AVATAR_RTC_TRIAL':'b3','AVATAR_RTC_RELAY_RECOVERY':'1',
+                 'AVATAR_RTC_SLICE':'1','AVATAR_RTC_STANDBY_RELEASE':'1'}
+            def policy(**extra):
+                return TransportPolicy.resolve(bundle_host=None,studio=True,env={**env,**extra},root=root)
+            self.assertFalse(policy().standby_release)
+            (root/'.validating').touch()
+            self.assertTrue(policy().summary()['standby_release'])
+            for key,v in [('STATS_TIMEOUT','1'),('RELAY_RECOVERY',''),('SLICE','0'),
+                          ('STANDBY_RELEASE','yes'),('RATE_METER','1'),('MAIN','6800')]:
+                with self.assertRaises(ValueError):
+                    policy(**{'AVATAR_RTC_'+key:v})
+            (root/'activated.json').touch()
+            self.assertNotIn('standby_release',policy().summary())
+
     def test_only_isolated_slice_may_probe_udp_relay(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)

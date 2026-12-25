@@ -293,3 +293,78 @@ test('B3 steps to 90ms only in silence, rebind and reconnect respect active spee
   assert.equal(tick(6,true).reconnect_idle,undefined);
   assert.equal(tick(7,true).reconnect_idle,1);
 });
+
+test('standby release requires the old socket to confirm a clean, specific teardown',()=>{
+  const {requestStandbyRelease}=require('./rtc_transport.js');
+  for(const [code,wasClean,allowed] of [[4012,true,true],[4012,false,false],[1000,true,false],[4001,true,false]]) {
+    const sent=[];
+    let count=0;
+    const ws={readyState:1,send(s){sent.push(JSON.parse(s));},close(){}};
+    const cancel=requestStandbyRelease(ws,()=>count++);
+    assert.deepEqual(sent,[{type:'release_standby'}]);
+    const close=ws.onclose;
+    close({code,wasClean});close({code:4012,wasClean:true});cancel();
+    assert.equal(count,Number(allowed));
+    assert.equal(ws.onclose,null);
+  }
+});
+
+test('manual, late and failed standby retirement cannot trigger an accelerated retry',()=>{
+  const {requestStandbyRelease}=require('./rtc_transport.js');
+  for(const fault of ['cancel','throw','not open']){
+    let closed=0;
+    const ws={readyState:fault==='not open'?3:1,send(){if(fault==='throw')throw Error();},close(){closed++;}};
+    const cancel=requestStandbyRelease(ws,()=>assert.fail('Unverified cleanup'));
+    const delayed=ws.onclose;
+    cancel();cancel();
+    if(delayed)delayed({code:4012,wasClean:true});
+    assert.equal(closed,1);
+  }
+});
+
+test('confirmed teardown bypasses only planned idle reconnects and never crosses attempts',()=>{
+  const fs=require('node:fs'),vm=require('node:vm');
+  const demoSource=fs.readFileSync(require('node:path').join(__dirname,'demo.js'),'utf8');
+  const handler=demoSource.slice(demoSource.indexOf('let cancelStandbyRelease='),demoSource.indexOf('function state(value)'));
+  const transport=require('./rtc_transport.js');
+  function setup(overrides={}, quota=false){
+    const timers=new Map();
+    let count=0,requests=0,key=0;
+    const ws={readyState:1,close(){},send(){requests++;}};
+    const demo={ws,pc:{connectionState:'connected',close(){}},wakeState:'waiting',
+      ready:true,provider:false,...overrides};
+    const ctx={demo,retryQuota:quota,AvatarTransport:transport,leaving:false,reconnectTimer:null,
+      reconnectAttempts:0,connectDeadline:0,disconnectTimer:0,handshakeTimer:0,document:{hidden:false},
+      stopCaption(){},stopMic(){},controlConnect(){count++;},connectionNotice(){},error(){},
+      stage:{classList:{remove(){}}},$(){return {classList:{remove(){},add(){}}};},
+      clearTimeout(id){timers.delete(id);},setTimeout(fn,ms){timers.set(++key,{fn,ms});return key;}};
+    vm.runInNewContext(handler,ctx);
+    ctx.reconnectMedia('planned',true,true,true);
+    return {ws,ctx,state:()=>[count,requests,timers.size],timer:()=>[...timers.values()][0]};
+  }
+  const a=setup(),ack=a.ws.onclose,timeout=a.timer();
+  assert.equal(timeout.ms,1500);
+  assert.deepEqual(a.state(),[0,1,1]);
+  ack({code:4012,wasClean:true});
+  timeout.fn();
+  assert.deepEqual(a.state(),[1,1,0]);
+  const b=setup(),late=b.ws.onclose;
+  b.timer().fn();late({code:4012,wasClean:true});
+  assert.deepEqual(b.state(),[1,1,0]);
+  const c=setup(),stale=c.ws.onclose;
+  c.ctx.leaving=true;c.ctx.releaseMedia();
+  stale({code:4012,wasClean:true});
+  assert.equal(c.state()[0],0);
+  const d=setup();
+  d.ws.onclose({code:1000,wasClean:true});
+  assert.deepEqual(d.state(),[0,1,1]);
+  d.timer().fn();
+  assert.deepEqual(d.state(),[1,1,0]);
+  const e=setup({},true);
+  assert.equal(e.timer().ms,4000);
+  assert.deepEqual(e.state(),[0,0,1]);
+  for(const active of [{userSpeaking:true},{speaking:true},{thinking:true},{provider:true},
+       {wakeState:'checking'},{mic:{},micDb:-25}]){
+    assert.deepEqual(setup(active).state(),[0,0,1]);
+  }
+});

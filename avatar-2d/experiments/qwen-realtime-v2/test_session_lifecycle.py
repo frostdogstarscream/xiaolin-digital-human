@@ -20,6 +20,68 @@ def session():
 
 
 class LifetimeTests(unittest.IsolatedAsyncioTestCase):
+    def standby(self):
+        s = session()
+        s.gateway.transport = NS(standby_release=True)
+        s.stop_listening = AsyncMock()
+        s.user_speaking = s.playback_active = s.awake = s.fay_active = False
+        s.wake_listening = True
+        s.player = gw.XiaolinPlayer(NS())
+        s.p = NS(release_session_buffers=Mock())
+        async def closed():
+            s.pc.connectionState = "closed"
+        s.pc = NS(getSenders=lambda: [], connectionState="connected", close=AsyncMock(side_effect=closed))
+        return s
+
+    async def test_standby_retires_only_after_media_cleanup(self):
+        s = self.standby()
+        async def verify(code):
+            self.assertEqual(s.pc.connectionState,"closed")
+            self.assertTrue(s.lifetime.media_released)
+            s.p.release_session_buffers.assert_called_once_with()
+            self.assertEqual(code,4012)
+        s.ws.close.side_effect = verify
+        self.assertTrue(await s.release_standby())
+        self.assertFalse(await s.release_standby())
+        await s.close()
+        s.ws.close.assert_awaited_once_with(code=4012)
+
+    async def test_active_or_stale_owner_cannot_request_standby_release(self):
+        for attr,value in (("user_speaking",True), ("playback_active",True),
+                           ("awake",True),("wake_listening",False),("fay_active",True),
+                           ("pc",None),("player",None),("provider",NS())):
+            s=self.standby()
+            setattr(s,attr,value)
+            self.assertFalse(await s.release_standby())
+            self.assertFalse(s.closed)
+        s=self.standby()
+        s.idle.clear()
+        self.assertFalse(await s.release_standby())
+        s.idle.set()
+        s.gateway.owner=object()
+        self.assertFalse(await s.release_standby())
+        s.gateway.owner=s
+        s.gateway.transport.standby_release=False
+        self.assertFalse(await s.release_standby())
+        s.ws.close.assert_not_awaited()
+
+    async def test_incomplete_retirement_falls_back_to_normal_close(self):
+        for fault in ("peer","open","worker","listening","buffer"):
+            with self.subTest(fault=fault):
+                s=self.standby()
+                if fault=="peer":
+                    s.pc.close=AsyncMock(side_effect=RuntimeError())
+                if fault=="open":
+                    s.pc.close=AsyncMock()
+                if fault=="worker":
+                    s.player._HumanPlayer__thread=Mock(is_alive=Mock(return_value=True))
+                if fault=="listening":
+                    s.stop_listening=AsyncMock(side_effect=RuntimeError())
+                if fault=="buffer":
+                    s.p.release_session_buffers=Mock(side_effect=RuntimeError())
+                await s.release_standby()
+                s.ws.close.assert_awaited_once_with(code=1000)
+
     async def test_close_releases_every_resource_even_if_provider_close_fails(self):
         s = session()
         s.stop_listening = AsyncMock(side_effect=RuntimeError("provider down"))

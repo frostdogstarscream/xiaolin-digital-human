@@ -20,7 +20,7 @@ import turn_manager
 from video_policy import (VideoPreparation, MainPreparation, adaptive_nvenc, cloud_bundle_host,
                           reuse_nvenc)
 from collections import Counter
-from session_lifecycle import SessionLifetime
+from session_lifecycle import SessionLifetime, STANDBY_RELEASED
 # Keep the legacy PCM and echo timing helpers importable by gateway integrations.
 from voice_engine import VoiceInteraction, DEFAULT_VAD_MS, ECHO_TAIL_SECONDS
 from voice_input import initial_pcm, pcm_packets
@@ -1445,6 +1445,17 @@ class Session(VoiceInteraction):
         await self.lifetime.retire_provider()
         if self.provider is None:
             await self.emit('provider_stopped',listening=self.wake_listening)
+    async def release_standby(self):
+        # A receipt belongs only to this trial's current, silent owner.
+        # The ordinary WebSocket shutdown path stays in charge on disagreement.
+        if (not self.gateway.transport.standby_release or self.gateway.owner is not self
+                or self.closed or self.awake or not self.wake_listening or self.provider
+                or self.fay_active or self.user_speaking or self.playback_active or not self.idle.is_set()
+                or not self.pc or not self.player or self.lifetime.negotiating is not None):
+            return False
+        await self.close(code=STANDBY_RELEASED)
+        return True
+
     async def close(self,code=1000):
         await self.lifetime.close(code,engine.base.clear_queue)
 
@@ -2092,6 +2103,8 @@ class Gateway:
                 config['mainTrial'] = 6800
             if self.transport.relay_recovery:
                 config['relayRecovery'] = True
+                if self.transport.standby_release:
+                    config['standbyRelease'] = True
                 if self.transport.stats_timeout:
                     config['statsTimeout'] = True
             if self.transport.tcp_buffer:
@@ -2170,6 +2183,9 @@ class Gateway:
                         data=json.loads(message.data);kind=data.get('type')
                         if kind=='media_metrics':
                             session.performance.observe(data.get('metrics'),session.turn,session.validation or session.acceptance,pc=session.pc)
+                        elif kind=='release_standby' and self.transport.standby_release:
+                            if await session.release_standby():
+                                break
                         elif kind=='prepare_video' and kiosk.PEIZONG:
                             if (session.video_preparation and not session.closed and not session.pc
                                     and session is self.owner):
