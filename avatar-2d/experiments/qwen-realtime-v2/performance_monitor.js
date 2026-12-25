@@ -208,22 +208,26 @@
     });
   }
   function watch(demo,video,label,onStall){
-    let last=null,active=null,busy=null,shown,cb,frames,epoch=0;
+    // A browser stats promise may never settle. Suppress overlapping polls
+    // on that peer only. Visibility changes must not multiply stuck reads.
+    const polls=new WeakMap();
+    let last=null,active=null,channel=null,shown,cb,frames,epoch=0;
     let paired=null,recovery=recoveryPlan(),meter=false,meterSequence=0,freezeCheckpoint=null;
     function bind(pc){
-      if(busy && (busy.cancel||protectedPeers.has(pc))){
-        busy.cancel?.();
-        busy=null;
+      const request=polls.get(active);
+      if(request?.cancel){
+        request.cancel();
+        polls.delete(active);
       }
       if(cb!=null)video.cancelVideoFrameCallback?.(cb);
       const current=++epoch;
-      last=null;active=pc;shown=undefined;
+      last=null;active=pc;channel=pc?demo.ws:null;shown=undefined;
       paired=pairPeers.has(pc)?framePairs():null;
       meter=playoutPeers.has(pc);meterSequence=0;freezeCheckpoint=null;
       frames=(typeof module==='object' && module.exports ? require('./rtc_transport.js') : root.AvatarTransport).frameStats();
       recovery=recoveryPlan(!!demo.checkRoute);
       function frame(_,meta){
-        if(current!==epoch||active!==pc||demo.pc!==pc)return;
+        if(current!==epoch||active!==pc||demo.pc!==pc||demo.ws!==channel)return;
         frames.observe(meta);
         if(paired){
           try{paired.observe(meta);}catch{paired.reset();}
@@ -242,15 +246,18 @@
         label.textContent='';
         return;
       }
-      if(pc!==active)bind(pc);
-      if(busy)return;
-      const request=busy={};
+      if(pc!==active||demo.ws!==channel)bind(pc);
+      if(polls.has(pc))return;
+      const request={};
+      polls.set(pc,request);
       if(meter)meterSequence++;
       const guard=protectedPeers.get(pc);
       const current=epoch;
+      const owned=()=>current===epoch&&demo.pc===pc&&pc===active&&demo.ws===channel&&
+        !document.hidden&&pc.connectionState==='connected';
       try{
         const data=guard?await readStats(pc,guard,request):await pc.getStats();
-        if(current!==epoch||demo.pc!==pc||pc!==active||document.hidden||pc.connectionState!=='connected')return;
+        if(!owned())return;
         if(!data){
           // Discard the incomplete window, including frame-gap samples.
           // Missing telemetry is not a decode stall. After two stuck reads,
@@ -294,6 +301,7 @@
         }
         if(demo.checkRoute && row){
           demo.checkRoute();
+          if(!owned())return;
         }
         if(!row)return;
         const videoStatus=row.framesDecoded===0?(row.video_received?'收到包但未解码':'未收到视频'):'';
@@ -316,13 +324,13 @@
           // together to restart presentation without changing playout delay.
           video.srcObject=new MediaStream(video.srcObject.getTracks());
           video.play().catch(()=>{
-            if(demo.pc===pc&&pc===active)document.querySelector('#sound-prompt')?.classList.remove('hidden');
+            if(owned())document.querySelector('#sound-prompt')?.classList.remove('hidden');
           });
         }else if(row.reconnect_idle)onStall?.();
       }catch{
-        if(current===epoch && demo.pc===pc){last=null;paired?.reset();recovery.reset();}
+        if(owned()){last=null;paired?.reset();recovery.reset();}
       }finally{
-        if(busy===request)busy=null;
+        if(polls.get(pc)===request)polls.delete(pc);
       }
     },1000);
     return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',suspend);bind(null);};

@@ -33,7 +33,7 @@ function setup(t,{protect=true}={}){
   }
   const pc=attach(protect);
   const stop=watch(demo,{},{},()=>reconnects++);
-  return {timers,rows,stat,pc,tick,stop,attach,change,
+  return {demo,timers,rows,stat,pc,tick,stop,attach,change,
     expire(){assert.equal(timers.size,1);[...timers.values()][0]();},
     advance(ms){now+=ms;},checks:()=>checks,reconnects:()=>reconnects};
 }
@@ -133,5 +133,79 @@ test('off remains uninstrumented; opting in a later peer bypasses an old blocked
   stuck.reject(Error('old'));await before;await p.tick();
   assert.equal(pc.calls,2);
   assert.deepEqual(p.rows.map(x=>x.stats_timeouts),[undefined,0]);
+  p.stop();
+});
+
+test('an unguarded stalled peer cannot block a different unguarded connection',async t=>{
+  const p=setup(t,{protect:false}),old=deferred();
+  p.pc.queue.push(()=>old.promise);
+  const first=p.tick(),fresh=p.attach(false);
+  await p.tick();await p.tick();
+  assert.equal(fresh.calls,2);
+  assert.equal(p.checks(),1);
+  assert.deepEqual(p.rows.map(x=>x.framesDecoded),[50]);
+  assert.equal(p.timers.size,0);
+  old.resolve(p.stat(1000));await first;await p.tick();
+  assert.deepEqual(p.rows.map(x=>x.framesDecoded),[50,50]);
+  assert.equal(p.reconnects(),0);
+  p.stop();
+});
+
+test('an old unguarded rejection cannot unlock a read on the new peer',async t=>{
+  const p=setup(t,{protect:false}),old=deferred(),next=deferred();
+  p.pc.queue.push(()=>old.promise);
+  const first=p.tick(),fresh=p.attach(false);
+  fresh.queue.push(()=>next.promise);
+  const second=p.tick();
+  assert.equal(fresh.calls,1);
+  old.reject(Error('stale'));await first;
+  for(let i=0;i<12;i++)await p.tick();
+  assert.equal(fresh.calls,1);
+  next.resolve(p.stat(0));await second;await p.tick();
+  assert.deepEqual(p.rows.map(x=>x.framesDecoded),[50]);
+  p.stop();
+});
+
+test('suspending a peer does not multiply unguarded requests on that same peer',async t=>{
+  const p=setup(t,{protect:false}),read=deferred();
+  p.pc.queue.push(()=>read.promise);
+  const first=p.tick();
+  for(let i=0;i<10;i++){
+    document.hidden=true;p.change();
+    document.hidden=false;p.change();await p.tick();
+  }
+  assert.equal(p.pc.calls,1);
+  read.resolve(p.stat(4000));await first;
+  await p.tick();await p.tick();
+  assert.deepEqual(p.rows.map(x=>x.framesDecoded),[50]);
+  p.stop();
+});
+
+test('a control socket replacement invalidates the active sample and previous baseline',async t=>{
+  const p=setup(t),read=deferred();
+  await p.tick();
+  p.pc.queue.push(()=>read.promise);
+  const first=p.tick(),received=[];
+  p.demo.ws={readyState:1,bufferedAmount:0,send:s=>received.push(JSON.parse(s).metrics)};
+  read.resolve(p.stat(2));await first;
+  assert.equal(received.length,0);
+  await p.tick();
+  assert.equal(received.length,0);
+  await p.tick();
+  assert.deepEqual(received.map(x=>x.framesDecoded),[50]);
+  p.stop();
+});
+
+test('a synchronous route check replacing the owner cannot publish to the next channel',async t=>{
+  const p=setup(t),rows=[];
+  p.demo.checkRoute=()=>{
+    p.demo.ws={readyState:1,bufferedAmount:0,send:s=>rows.push(JSON.parse(s).metrics)};
+    p.attach();
+  };
+  await p.tick();await p.tick();
+  assert.equal(rows.length+p.rows.length,0);
+  p.demo.checkRoute=()=>{};
+  await p.tick();await p.tick();
+  assert.equal(rows.length,1);
   p.stop();
 });
