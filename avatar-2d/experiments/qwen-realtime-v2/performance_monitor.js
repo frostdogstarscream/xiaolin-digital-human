@@ -56,8 +56,62 @@
 
   // An isolated validation peer can record receiver queues from the stats
   // already read by the monitor. Never modify the receiver from this path.
-  const playoutPeers=new WeakSet();
-  function tracePlayout(pc){playoutPeers.add(pc);}
+  // Gaps between consecutive video callbacks, measured on the *same*
+  // pair of submitted frames. Independent window maxima may refer to two
+  // different pairs. Never transmit absolute times or media identifiers.
+  function framePairs(){
+    let number,submitted,received,callbacks=0,intervals=0,invalid=0,gaps=0,events=[];
+    function reset(){
+      number=submitted=received=undefined;
+      callbacks=intervals=invalid=gaps=0;
+      events=[];
+    }
+    function observe(meta){
+      ++callbacks;
+      const n=meta.presentedFrames, p=meta.presentationTime, r=meta.receiveTime;
+      if(!Number.isSafeInteger(n)||n<1||!Number.isFinite(p)||p<0){
+        ++invalid;
+        number=submitted=received=undefined;
+        return;
+      }
+      const rx=Number.isFinite(r)&&r>=0&&r<=p?r:undefined;
+      if(number!==undefined){
+        const step=n-number, delta=Math.round((p-submitted)*1000);
+        if(step<=0||step>100000||delta<=0||delta>60000000){
+          ++invalid;
+        }else{
+          ++intervals;
+          if(delta>=120000){
+            ++gaps;
+            if(events.length<8){
+              const inbound=Math.round((rx-received)*1000);
+              const processing=meta.processingDuration;
+              const decode=Number.isFinite(processing)&&processing>=0&&processing<=60?
+                Math.round(processing*1000000):null;
+              // A skipped callback is not evidence of network loss. No
+              // comparison across a skip or a missing/reversed receive time.
+              const same=step===1&&Number.isFinite(inbound)&&inbound>=0&&inbound<=60000000;
+              events.push([callbacks,step,delta,same?inbound:null,decode]);
+            }
+          }
+        }
+      }
+      number=n;submitted=p;received=rx;
+    }
+    function read(){
+      const data={callbacks,intervals,invalid,gaps,overflow:gaps-events.length,events};
+      // Retain one predecessor across a healthy one-second boundary.
+      callbacks=intervals=invalid=gaps=0;
+      events=[];
+      return data;
+    }
+    return {observe,read,reset};
+  }
+  const playoutPeers=new WeakSet(),pairPeers=new WeakSet();
+  function tracePlayout(pc,enablePairs=false){
+    playoutPeers.add(pc);
+    if(enablePairs===true)pairPeers.add(pc);
+  }
   // Sum the same rounded deltas as the individual rows, including those we
   // cannot send. Never join different streams or bridge an unobserved interval.
   // This checkpoint is local to a single watch() binding. Only the four
@@ -155,7 +209,7 @@
   }
   function watch(demo,video,label,onStall){
     let last=null,active=null,busy=null,shown,cb,frames,epoch=0;
-    let recovery=recoveryPlan(),meter=false,meterSequence=0,freezeCheckpoint=null;
+    let paired=null,recovery=recoveryPlan(),meter=false,meterSequence=0,freezeCheckpoint=null;
     function bind(pc){
       if(busy && (busy.cancel||protectedPeers.has(pc))){
         busy.cancel?.();
@@ -164,12 +218,16 @@
       if(cb!=null)video.cancelVideoFrameCallback?.(cb);
       const current=++epoch;
       last=null;active=pc;shown=undefined;
+      paired=pairPeers.has(pc)?framePairs():null;
       meter=playoutPeers.has(pc);meterSequence=0;freezeCheckpoint=null;
       frames=(typeof module==='object' && module.exports ? require('./rtc_transport.js') : root.AvatarTransport).frameStats();
       recovery=recoveryPlan(!!demo.checkRoute);
       function frame(_,meta){
         if(current!==epoch||active!==pc||demo.pc!==pc)return;
         frames.observe(meta);
+        if(paired){
+          try{paired.observe(meta);}catch{paired.reset();}
+        }
         shown=meta.presentedFrames;
         cb=video.requestVideoFrameCallback(frame);
       }
@@ -197,7 +255,7 @@
           // Discard the incomplete window, including frame-gap samples.
           // Missing telemetry is not a decode stall. After two stuck reads,
           // keep the independent standby route check alive without a new read.
-          frames.read();last=null;recovery.reset();
+          frames.read();paired?.reset();last=null;recovery.reset();
           if(guard && guard.pending>=2)demo.checkRoute?.();
           return;
         }
@@ -212,6 +270,12 @@
         const prior=last;
         last=snap;
         const playing=video.paused||video.ended?null:row;
+        if(paired){
+          if(!playing||!prior?.video?.id||prior.video.id!==snap.video?.id||
+             !Number.isSafeInteger(prior.video.ssrc)||prior.video.ssrc!==snap.video?.ssrc||
+             prior.route_id!==snap.route_id)paired.reset();
+          else row.frame_pairs=paired.read();
+        }
         const quiet=idle(demo);
         recovery.observe(playing,performance.now(),quiet);
         if(demo.checkRoute&&row&&snap.route_id)row.route_id=snap.route_id;
@@ -256,7 +320,7 @@
           });
         }else if(row.reconnect_idle)onStall?.();
       }catch{
-        if(current===epoch && demo.pc===pc){last=null;recovery.reset();}
+        if(current===epoch && demo.pc===pc){last=null;paired?.reset();recovery.reset();}
       }finally{
         if(busy===request)busy=null;
       }
@@ -289,6 +353,6 @@
       if(bad>=2)restore();
     }};
   }
-  if(typeof module==='object'&&module.exports)module.exports={measure,snapshot,trialBuffer,recoveryPlan,idle,watch,protectStats,tracePlayout,playoutWindow};
+  if(typeof module==='object'&&module.exports)module.exports={framePairs,measure,snapshot,trialBuffer,recoveryPlan,idle,watch,protectStats,tracePlayout,playoutWindow};
   else root.AvatarPerformance={watch,trialBuffer,measure,snapshot,protectStats,tracePlayout};
 })(globalThis);

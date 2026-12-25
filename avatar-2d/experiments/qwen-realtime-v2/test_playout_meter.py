@@ -51,9 +51,71 @@ class MeterTests(unittest.IsolatedAsyncioTestCase):
         exec(compile(ast.Module(body=[method],type_ignores=[]),'<isolated rtc_config>','exec'),scope)
         for trial,on,remote,active in [('b3',True,'127.0.0.1',True),('b3',True,'192.0.2.1',False),
                                       ('b3',False,'127.0.0.1',False),('',True,'127.0.0.1',False)]:
-            policy=TransportPolicy(trial=trial,playout_meter=on)
+            policy=TransportPolicy(trial=trial,playout_meter=on,frame_pairs=True)
             data=await scope['rtc_config'](SimpleNamespace(transport=policy),SimpleNamespace(remote=remote))
             self.assertIs(data.get('playoutMeter'),True if active else None)
+            self.assertIs(data.get('framePairs'),True if active else None)
+
+    def test_pair_trial_needs_all_switches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def resolve(**settings):
+                env = dict(AVATAR_RTC_TRIAL='b3', AVATAR_RTC_SLICE='1',
+                           AVATAR_RTC_PLAYOUT_METER='1', AVATAR_RTC_FRAME_PAIRS='1')
+                env.update(settings)
+                return TransportPolicy.resolve(bundle_host=None, studio=True, env=env, root=root)
+            self.assertNotIn('frame_pairs', resolve().summary())
+            (root/'.validating').touch()
+            self.assertIs(resolve().summary()['frame_pairs'], True)
+            self.assertNotIn('frame_pairs', resolve(AVATAR_RTC_FRAME_PAIRS='').summary())
+            for patch_value in (dict(AVATAR_RTC_PLAYOUT_METER=''), dict(AVATAR_RTC_FRAME_PAIRS='true'),
+                                dict(AVATAR_RTC_SLICE=''), dict(AVATAR_RTC_RELAY_RECOVERY='1')):
+                with self.assertRaises(ValueError):
+                    resolve(**patch_value)
+            (root/'activated.json').touch()
+            self.assertNotIn('frame_pairs', resolve().summary())
+
+    def test_pair_trace_only_in_armed_validation_with_valid_meter(self):
+        trace = dict(callbacks=2, intervals=1, invalid=0, gaps=1, overflow=0,
+                     events=[[2, 1, 190000, 240000, 3000]])
+        for server, meter, valid, sequence, expected in (
+                (True, True, True, 4, True), (False, True, True, 4, False),
+                (True, False, True, 4, False), (True, True, False, 4, False),
+                (True, True, True, None, False), (1, True, True, 4, False)):
+            p = PerformanceMonitor('unused')
+            with patch('performance_monitor.enqueue') as sink:
+                p.observe(dict(base(), frame_pairs=trace, playout_sequence=sequence),
+                          validation=valid, pc=None, playout_meter=meter, frame_pairs=server)
+            row = sink.call_args.args[1]
+            self.assertEqual(row.get('frame_pairs'), trace if expected else None)
+            if expected:
+                self.assertIsNot(row['frame_pairs']['events'][0], trace['events'][0])
+
+    def test_pair_trace_is_strictly_bounded_and_numeric(self):
+        parse = PerformanceMonitor.frame_pairs
+        first = dict(callbacks=2, intervals=1, invalid=0, gaps=1, overflow=0,
+                     events=[[1, 2, 200000, None, None]])
+        self.assertEqual(parse({'frame_pairs': first}), {'frame_pairs': first})
+        self.assertEqual(parse({}), {})
+        for patch_value in (dict(callbacks=True), dict(callbacks=4097), dict(overflow=2),
+                            dict(invalid=2), dict(intervals=0), dict(peer='forbidden'),
+                            dict(events=[[1, 2, 230000, 100000, 100]]),
+                            dict(events=[[0, 1, 190000, None, None]]),
+                            dict(events=[[1, 1, 119999, None, None]]),
+                            dict(events=[[1, 1, 180000, 'secret', False]]),
+                            dict(events=[[1, 1, 180000, 60000001, 4]]),
+                            dict(events=[[1, 1, 190000, 3, None]] * 9)):
+            value = dict(first, **patch_value)
+            self.assertEqual(parse({'frame_pairs': value}), {'frame_pairs_invalid': 1})
+
+    def test_bad_pairs_do_not_suppress_safe_media_feedback(self):
+        p = PerformanceMonitor('unused')
+        with patch('performance_monitor.enqueue') as sink:
+            p.observe(dict(base(), frame_pairs={'id': 'forbidden'}), validation=True,
+                      pc=None, playout_meter=True, frame_pairs=True)
+        row = sink.call_args.args[1]
+        self.assertEqual((row['frame_pairs_invalid'], row['framesDecoded']), (1, 50))
+        self.assertNotIn('forbidden', str(row))
 
     def test_validation_flag_and_server_option_both_required(self):
         for server,validation,expect in [(False,False,False),(True,False,False),(False,True,False),

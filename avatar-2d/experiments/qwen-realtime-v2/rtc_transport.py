@@ -34,6 +34,7 @@ class TransportPolicy:
     rate_meter: bool = False
     media_clock: bool = False
     playout_meter: bool = False
+    frame_pairs: bool = False
     send_time: str = ''
     repair_burst: str = ''
     peer_deadline: bool = False
@@ -70,6 +71,9 @@ class TransportPolicy:
         rates = env.get('AVATAR_RTC_RATE_METER','') if trial=='b3' else ''
         clock = env.get('AVATAR_RTC_MEDIA_CLOCK','') if trial=='b3' else ''
         playout = env.get('AVATAR_RTC_PLAYOUT_METER','') if trial=='b3' else ''
+        pairs = env.get('AVATAR_RTC_FRAME_PAIRS','') if trial=='b3' else ''
+        if pairs and (pairs!='1' or playout!='1'):
+            raise ValueError('Frame-pair diagnostics require the isolated playout meter')
         send_time = env.get('AVATAR_RTC_SEND_TIME','') if trial=='b3' else ''
         burst = env.get('AVATAR_RTC_REPAIR_BURST','') if trial=='b3' else ''
         if burst and (burst not in ('observe','yield') or env.get('AVATAR_RTC_SLICE')!='1'
@@ -118,7 +122,7 @@ class TransportPolicy:
                    relay_recovery=bool(recovery), stats_timeout=bool(watch),
                    standby_release=bool(release), peer_deadline=bool(deadline),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
-                   playout_meter=bool(playout), send_time=send_time, repair_burst=burst,
+                   playout_meter=bool(playout), frame_pairs=bool(pairs), send_time=send_time, repair_burst=burst,
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -140,6 +144,7 @@ class TransportPolicy:
                     **({'rate_meter': True} if self.rate_meter else {}),
                     **({'send_time': self.send_time} if self.send_time else {}),
                     **({'playout_meter': True} if self.playout_meter else {}),
+                    **({'frame_pairs': True} if self.frame_pairs else {}),
                     **({'media_clock': True} if self.media_clock else {}),
                     **({'main_kbps': 6800} if self.main_trial else {}),
                     **({'relay_recovery': True} if self.relay_recovery else {}),

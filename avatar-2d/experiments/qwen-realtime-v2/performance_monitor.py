@@ -135,6 +135,40 @@ class PerformanceMonitor:
         out.update(cls.freeze_totals(data, out['playout_sequence']))
         return dict(out,playout_meter=1)
 
+    @staticmethod
+    def frame_pairs(data):
+        """All-or-nothing bounded diagnostic. Preserve ordinary feedback on failure."""
+        raw = data.get('frame_pairs')
+        if raw is None:
+            return {}
+        fields = ('callbacks', 'intervals', 'invalid', 'gaps', 'overflow')
+        bad = {'frame_pairs_invalid': 1}
+        if type(raw) is not dict or set(raw) != {*fields, 'events'}:
+            return bad
+        if not all(type(raw[k]) is int and 0 <= raw[k] <= 4096 for k in fields):
+            return bad
+        count, intervals, invalid, gaps, overflow = (raw[k] for k in fields)
+        events = raw['events']
+        if (intervals + invalid > count or gaps > intervals or type(events) is not list or
+                len(events) != min(gaps, 8) or overflow != gaps - len(events)):
+            return bad
+        copy = []
+        previous = 0
+        for event in events:
+            if type(event) is not list or len(event) != 5:
+                return bad
+            at, step, present_us, receive_us, decode_us = event
+            if (not all(type(v) is int for v in event[:3]) or
+                    not previous < at <= count or not 1 <= step <= 100000 or
+                    not 120000 <= present_us <= 60000000 or
+                    (step != 1 and receive_us is not None) or
+                    any(v is not None and (type(v) is not int or not 0 <= v <= 60000000)
+                        for v in event[3:])):
+                return bad
+            previous = at
+            copy.append([at, step, present_us, receive_us, decode_us])
+        return {'frame_pairs': {**{k: raw[k] for k in fields}, 'events': copy}}
+
     def __init__(self,directory):
         self.directory = Path(directory)
         self.windows = deque(maxlen=60)
@@ -165,7 +199,7 @@ class PerformanceMonitor:
                 dict(tail,time_ms=round(time.time()*1000),validation=True,tx_final=1,
                      release_id=_id(os.getenv('MULTI_AVATAR_RELEASE_ID'))))
 
-    def observe(self, data, turn=None, validation=False, *, pc=None, playout_meter=False):
+    def observe(self, data, turn=None, validation=False, *, pc=None, playout_meter=False, frame_pairs=False):
         now = time.monotonic()
         if not isinstance(data,dict) or (self.last is not None and now-self.last<.5):
             return
@@ -175,6 +209,8 @@ class PerformanceMonitor:
             return
         if validation and playout_meter is True:
             safe.update(self.playout_metrics(data))
+            if frame_pairs is True and safe.get('playout_meter') == 1:
+                safe.update(self.frame_pairs(data))
         safe['state'] = ('no_packets' if safe.get('video_received')==0 else
                          'incomplete_frames' if safe.get('framesReceived')==0 and safe['framesDecoded']==0 else
                          'decoder_stalled' if safe['framesDecoded']==0 else

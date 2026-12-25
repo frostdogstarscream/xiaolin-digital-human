@@ -2108,6 +2108,7 @@ class Gateway:
             config['smartRouting'] = True
             if self.transport.playout_meter and request.remote=='127.0.0.1':
                 config['playoutMeter'] = True
+                if getattr(self.transport,'frame_pairs',False):config['framePairs'] = True
             if self.transport.main_trial:
                 config['mainTrial'] = 6800
             if self.transport.relay_recovery:
@@ -2199,7 +2200,8 @@ class Gateway:
                         if kind=='media_metrics':
                             session.performance.observe(data.get('metrics'),session.turn,
                                 session.validation or session.acceptance,pc=session.pc,
-                                playout_meter=self.transport.playout_meter and request.remote=='127.0.0.1')
+                                playout_meter=self.transport.playout_meter and request.remote=='127.0.0.1',
+                                frame_pairs=getattr(self.transport,'frame_pairs',False) and request.remote=='127.0.0.1')
                         elif kind in ('route_check','route_done') and session.path_proof:
                             session.path_proof.accept(data)
                         elif kind=='release_standby' and self.transport.standby_release:

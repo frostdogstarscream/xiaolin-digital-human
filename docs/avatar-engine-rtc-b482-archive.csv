@@ -1,0 +1,12 @@
+source,status,attempts,with_frames,callbacks,windows,gaps,paired,receive_120,shorter_receive,skipped,unavailable,overflow,differing_maxima,crossed_boundary
+rtc-b410,measured,33,33,43365,982,69,35,35,0,34,0,0,4,34
+rtc-b411,measured,35,33,61830,1330,24,8,8,0,16,0,0,4,3
+rtc-b411-resume,rejected_counter,,,,,,,,,,,,,
+rtc-b412,measured,25,25,30943,755,130,64,61,3,66,0,0,26,59
+rtc-b414,measured,13,13,33176,712,21,12,12,0,9,0,0,0,8
+rtc-b418,measured,25,25,48124,1067,83,45,43,2,38,0,0,14,37
+rtc-b425,measured,1,1,73870,1560,15,9,7,2,6,0,0,4,1
+rtc-b426,measured,1,1,4990,108,4,2,2,0,2,0,0,0,0
+rtc-b457,rejected_counter,,,,,,,,,,,,,
+rtc-b460,measured,4,4,81560,1724,32,19,17,2,13,0,0,6,8
+rtc-b471,measured,26,26,49165,1081,49,34,34,0,15,0,0,5,26

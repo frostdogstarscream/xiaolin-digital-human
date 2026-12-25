@@ -266,3 +266,87 @@ test('missing counters, failed reads and invalid timestamps never look like meas
   await tick();
   assert.deepEqual(continuity(rows.at(-1)),[10,0,0,0]);
 });
+
+function frame(n,p,r=undefined,d=.002){
+  return {presentedFrames:n,presentationTime:p,receiveTime:r,processingDuration:d,
+    rtpTimestamp:123456789,mediaTime:98765};
+}
+
+test('pair trace uses one pair even when the two window maxima disagree',()=>{
+  const m=monitor.framePairs();
+  for(const v of [frame(100,2000,1700),frame(101,2020,1950),frame(102,2190,1970)])m.observe(v);
+  const row=m.read();
+  assert.deepEqual(row,{callbacks:3,intervals:2,invalid:0,gaps:1,overflow:0,
+    events:[[3,1,170000,20000,2000]]});
+  assert.equal(JSON.stringify(row).includes('123456789'),false);
+  m.observe(frame(103,2310,2110));
+  assert.deepEqual(m.read().events,[[1,1,120000,140000,2000]]);
+  m.reset();
+  m.observe(frame(106,2600,2560));
+  assert.equal(m.read().gaps,0);
+});
+
+test('pair trace distinguishes callback skips, empty samples and clock resets',()=>{
+  const m=monitor.framePairs();
+  [frame(10,100,30),frame(12,250,140),frame(13,450,135),frame(14,600,650),
+   frame(15,720,700,NaN),frame(14,820),frame(15,810),frame(16,NaN),
+   frame(17,1300,1200)].forEach(v=>m.observe(v));
+  const r=m.read();
+  assert.equal(r.invalid,3);
+  assert.equal(r.gaps,4);
+  assert.deepEqual(r.events.map(v=>v[3]),[null,null,null,null]);
+  assert.equal(r.events.at(-1)[4],null);
+  assert.deepEqual(m.read(),{callbacks:0,intervals:0,invalid:0,gaps:0,overflow:0,events:[]});
+});
+
+test('pair trace has a hard event budget and explicit overflow',()=>{
+  const m=monitor.framePairs();
+  for(let j=1;j<14;j++)m.observe(frame(j,j*130,j*130-10));
+  const a=m.read();
+  assert.equal(a.gaps,12);
+  assert.equal(a.events.length,8);
+  assert.equal(a.overflow,4);
+  assert.ok(JSON.stringify(a).length<512);
+  assert.equal(m.read().overflow,0);
+});
+
+test('paired diagnostics do not add stats requests or change the receiver policy',async t=>{
+  const p=run(t,false);
+  let cb;
+  monitor.tracePlayout(p.pc,true);
+  p.video.requestVideoFrameCallback=f=>{cb=f;return 1;};
+  p.video.cancelVideoFrameCallback=()=>{};
+  await p.tick();
+  cb(0,frame(1,200,120));
+  cb(0,frame(2,400,355));
+  await p.tick();
+  assert.deepEqual(p.rows[0].frame_pairs.events,[[2,1,200000,235000,2000]]);
+  const baseline=peer(),control={...p.rows[0]};
+  delete control.frame_pairs;
+  delete control.playout_target_ms;
+  transport.observeBuffer(baseline,control,true,true);
+  assert.equal(p.rows[0].playout_target_ms,control.playout_target_ms);
+  assert.equal(p.pc.calls,2);
+  p.video.paused=true;
+  cb(0,frame(3,650,640));
+  await p.tick();
+  assert.equal(p.rows.at(-1).frame_pairs,undefined);
+  p.video.paused=false;
+  cb(0,frame(4,1100,1080));
+  await p.tick();
+  assert.equal(p.rows.at(-1).frame_pairs.gaps,0);
+  const stale=cb;
+  p.visibility();await p.tick();
+  stale(0,frame(5,1550,1520));
+  cb(0,frame(6,1900,1880));
+  await p.tick();
+  assert.equal(p.rows.at(-1).frame_pairs.callbacks,1);
+  assert.equal(p.rows.at(-1).frame_pairs.gaps,0);
+});
+
+test('the original playout meter does not enable pairing',async t=>{
+  const p=run(t,true);
+  await p.tick();await p.tick();
+  assert.equal(p.rows[0].playout_meter,1);
+  assert.equal(p.rows[0].frame_pairs,undefined);
+});
