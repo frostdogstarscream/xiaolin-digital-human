@@ -211,13 +211,54 @@
       catch{complete(null);}
     });
   }
+  // Compositor submissions and JS callbacks share the page's clock, not
+  // the (possibly delayed) inbound-rtp timestamp. Neither counts panel scans.
+  // Only the label reads these counters. Leave feedback and recovery untouched.
+  function displayWindow(){
+    let prior,latest,count=0,bad=false;
+    function reset(){prior=latest=undefined;count=0;bad=false;}
+    function observe(n){
+      if(!Number.isSafeInteger(n)||n<1){
+        bad=true;
+        latest=undefined;
+        return;
+      }
+      if(latest!==undefined&&n<=latest)bad=true;
+      latest=n;
+      count++;
+    }
+    function read(snap,now,playing,source){
+      const v=snap?.video;
+      if(!playing||!Number.isFinite(now)||now<0||!v?.id||
+          !Number.isSafeInteger(v.ssrc)||v.ssrc<0||latest===undefined){
+        reset();
+        return null;
+      }
+      const prev=prior,callbacks=count,invalid=bad;
+      prior={at:now,submitted:latest,id:v.id,ssrc:v.ssrc,route:snap.route_id,source};
+      count=0;bad=false;
+      if(!prev||invalid||prev.id!==v.id||prev.ssrc!==v.ssrc||
+          prev.route!==snap.route_id||prev.source!==source)return null;
+      const ms=now-prev.at,submitted=latest-prev.submitted;
+      if(ms<250||ms>4000||submitted<callbacks||submitted*1000>500*ms||
+          (!callbacks&&submitted))return null;
+      return {ms,submitted,callbacks};
+    }
+    return {observe,read,reset};
+  }
+
+  function displayLabel(sample){
+    const rate=n=>sample?(1000*n/sample.ms).toFixed(1):'—';
+    return '提交 '+rate(sample?.submitted)+' fps · 回调 '+rate(sample?.callbacks)+' fps';
+  }
+
   function watch(demo,video,label,onStall){
     // A browser stats promise may never settle. Suppress overlapping polls
     // on that peer only. Visibility changes must not multiply stuck reads.
     const polls=new WeakMap();
     let guarded=false,boundRole,priorRole,retryAfter=-Infinity;
     const sameRole=()=>!guarded||demo.avatarId===boundRole;
-    let last=null,active=null,channel=null,shown,cb,frames,epoch=0;
+    let last=null,active=null,channel=null,shown,cb,frames,display,epoch=0;
     let paired=null,recovery=recoveryPlan(),meter=false,meterSequence=0,freezeCheckpoint=null;
     function bind(pc){
       const request=polls.get(active);
@@ -241,6 +282,8 @@
         if(!named||boundRole!==priorRole)retryAfter=-Infinity;
         priorRole=named?boundRole:undefined;
       }
+      display=displayWindow();
+      label.textContent='';
       function frame(_,meta){
         if(current!==epoch||active!==pc||demo.pc!==pc||demo.ws!==channel||!sameRole())return;
         frames.observe(meta);
@@ -248,6 +291,7 @@
           try{paired.observe(meta);}catch{paired.reset();}
         }
         shown=meta.presentedFrames;
+        display.observe(shown);
         cb=video.requestVideoFrameCallback(frame);
       }
       if(pc)cb=video.requestVideoFrameCallback?.(frame);
@@ -277,11 +321,12 @@
           // Discard the incomplete window, including frame-gap samples.
           // Missing telemetry is not a decode stall. After two stuck reads,
           // keep the independent standby route check alive without a new read.
-          frames.read();paired?.reset();last=null;recovery.reset();
+          frames.read();display.reset();paired?.reset();last=null;recovery.reset();label.textContent='';
           if(guard && guard.pending>=2)demo.checkRoute?.();
           return;
         }
         const snap=snapshot(data,shown);
+        const rates=display.read(snap,performance.now(),!(video.paused||video.ended),video.srcObject);
         const row=measure(last,snap);
         if(guard && row){
           row.stats_timeouts=guard.timeouts;
@@ -318,9 +363,9 @@
           demo.checkRoute();
           if(!owned())return;
         }
-        if(!row)return;
+        if(!row){label.textContent='';return;}
         const videoStatus=row.framesDecoded===0?(row.video_received?'收到包但未解码':'未收到视频'):'';
-        label.textContent=['解码 '+(row.decoded_fps??'—')+' fps','呈现 '+(row.presented_fps??'—')+' fps',
+        label.textContent=['解码 '+(row.decoded_fps??'—')+' fps',displayLabel(rates),
           '往返 '+(row.rtt_ms??'—')+' ms','丢包 '+(row.video_lost??'—'),videoStatus].filter(Boolean).join(' · ');
         if(demo.checkRoute){
           const path=['探测中','UDP 直连','TURN/UDP','TURN/TCP'][row.route_id||0];
@@ -346,7 +391,7 @@
           onStall();
         }
       }catch{
-        if(owned()){last=null;paired?.reset();recovery.reset();}
+        if(owned()){last=null;display.reset();paired?.reset();recovery.reset();label.textContent='';}
       }finally{
         if(polls.get(pc)===request)polls.delete(pc);
       }
@@ -379,6 +424,6 @@
       if(bad>=2)restore();
     }};
   }
-  if(typeof module==='object'&&module.exports)module.exports={framePairs,measure,snapshot,trialBuffer,recoveryPlan,idle,watch,protectStats,protectStall,tracePlayout,playoutWindow};
+  if(typeof module==='object'&&module.exports)module.exports={displayWindow,displayLabel,framePairs,measure,snapshot,trialBuffer,recoveryPlan,idle,watch,protectStats,protectStall,tracePlayout,playoutWindow};
   else root.AvatarPerformance={watch,trialBuffer,measure,snapshot,protectStats,protectStall,tracePlayout};
 })(globalThis);
