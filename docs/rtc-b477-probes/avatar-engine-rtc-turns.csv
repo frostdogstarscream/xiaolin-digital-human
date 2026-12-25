@@ -1,0 +1,4 @@
+run,turn,firstMs,asrMs,modelMs,renderMs,browserMs,vad_ms,endpoint_asr_ms,endpoint_input_ms,endpoint_release_ms,pcm_pack_ms,input_wait_ms,lookahead_ms,infer_batch_ms,compose_push_ms,rtc_queue_ms,trim_ms,initial_frames,first_chunk_ms,track_callback_ms,created_to_pcm_ms,stop_to_created_ms,stop_to_pcm_ms
+3266b28fcec9-calibrated,1,2710,749,956,249,756,600,331,2400,520,0.559,66.544,74.542,42.385,17.766,46.839,0,4,400,0.175,534,422,956
+3266b28fcec9-calibrated,2,2270,795,617,222,636,600,330,2020,520,1.734,21.076,85.317,44.793,17.274,51.482,0,4,400,0.237,510,108,617
+3266b28fcec9-calibrated,3,2191,690,756,189,555,600,323,2040,520,0.402,8.892,76.713,48.381,18.01,36.177,0,4,400,0.193,551,205,756

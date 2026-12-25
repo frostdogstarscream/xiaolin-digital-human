@@ -1,0 +1,15 @@
+run,window,time_ms,reasons
+acd8e9f4ba51-calibrated_rate,1,1798209687606,freezeCount|video_lost|audio_lost|presentation|reception
+acd8e9f4ba51-calibrated_rate,2,1798209688595,freezeCount|video_lost|presentation|reception
+acd8e9f4ba51-calibrated_rate,3,1798209689584,freezeCount|video_lost|presentation|reception
+acd8e9f4ba51-calibrated_rate,4,1798209690609,freezeCount|video_lost|audio_lost|presentation|reception
+acd8e9f4ba51-calibrated_rate,5,1798209691610,freezeCount|video_lost|audio_lost|presentation|reception
+acd8e9f4ba51-calibrated_rate,6,1798209692584,freezeCount|video_lost|audio_lost|presentation|reception
+acd8e9f4ba51-calibrated_rate,7,1798209693591,video_lost|audio_lost|decode_stall
+acd8e9f4ba51-calibrated_rate,8,1798209694607,video_lost|audio_lost|refresh_requested|decode_stall
+acd8e9f4ba51-calibrated_rate,9,1798209695623,video_lost|audio_lost|recover_stream|decode_stall
+3266b28fcec9-calibrated,5,1798209722144,freezeCount|presentation|reception
+3266b28fcec9-calibrated,12,1798209729177,reception
+3266b28fcec9-calibrated,17,1798209734176,reception
+3266b28fcec9-calibrated,23,1798209740159,reception
+3266b28fcec9-calibrated,29,1798209746147,reception

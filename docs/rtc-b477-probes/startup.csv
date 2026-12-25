@@ -1,0 +1,3 @@
+run,slot,arm,block,mode,status,tcp_ms,tcp_bytes,tcp_mbps,startup_frames,startup_rtp_bytes,feedback_frames,exit_reason,early_windows,early_audio_buffer_peak,early_video_buffer_peak,early_rtt_peak,early_freeze_ms,later_freeze_ms,first_ms,browser_ms
+acd8e9f4ba51-calibrated_rate,P00,A,P0-1,calibrated_rate,late,804,504712,5.022,,,,,6,471,1682,1000,4282,0,,
+3266b28fcec9-calibrated,P01,B,P0-2,calibrated,marker_review,804,934096,9.294,,,,,6,637,233,339,329,0,2710,756

@@ -1,0 +1,4 @@
+batch,slot,mode,arm,status,complete,turn,sound,stop,model,render,after_notice,create,after_create,residual,residual_over30,over3s,wire_create,wire_pcm,wire_gap,queue,loop,clock,trace
+rtc-b477-probes,P01,calibrated,B,marker_review,0,1,2710,749,956,249,756,422,534,0,0,0,422.38,956.138,533.758,0.37,1.868,18.0,ok
+rtc-b477-probes,P01,calibrated,B,marker_review,0,2,2270,795,617,222,636,108,510,0,0,0,107.968,617.25,509.282,0.364,1.121,18.0,ok
+rtc-b477-probes,P01,calibrated,B,marker_review,0,3,2191,690,756,189,555,205,551,1,0,0,204.428,755.451,551.023,0.325,2.086,19.0,ok

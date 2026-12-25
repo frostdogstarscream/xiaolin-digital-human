@@ -1,0 +1,3 @@
+run,slot,scenario,min_observations,exit_code,complete_summary,summary_count,reason,trial_idle,site_idle,site,snapshot
+acd8e9f4ba51-calibrated_rate,P00,calibrated_rate,3,1,0,,incomplete,True,True,5e6518d2d099,aae7b59d6bf734b9
+3266b28fcec9-calibrated,P01,calibrated,3,0,1,3,marker_review,True,True,5e6518d2d099,aae7b59d6bf734b9

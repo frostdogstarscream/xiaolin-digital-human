@@ -1,0 +1,6 @@
+run,flow,stream,packets,size,missing,late
+acd8e9f4ba51-calibrated_rate,1,1,2019,2186997,2231,0
+acd8e9f4ba51-calibrated_rate,1,2,306,15358,132,0
+acd8e9f4ba51-calibrated_rate,1,3,3957,4625674,14941,0
+3266b28fcec9-calibrated,1,1,11357,12577239,0,0
+3266b28fcec9-calibrated,1,2,1457,147216,0,0

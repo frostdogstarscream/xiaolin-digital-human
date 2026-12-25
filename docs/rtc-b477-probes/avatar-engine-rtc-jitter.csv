@@ -1,0 +1,14 @@
+run,sample,audio_ms,video_ms,audio_jitter_ms,video_jitter_ms,concealed,accelerated
+3266b28fcec9-calibrated,1,498,227,8,11,0,0
+3266b28fcec9-calibrated,2,474,58,12,19,0,0
+3266b28fcec9-calibrated,3,477,285,2,9,0,0
+3266b28fcec9-calibrated,4,650,512,5,10,0,1920
+3266b28fcec9-calibrated,5,519,516,3,6,0,1080
+3266b28fcec9-calibrated,6,586,579,4,6,0,1458
+3266b28fcec9-calibrated,7,555,504,2,5,0,1320
+3266b28fcec9-calibrated,8,466,415,4,6,0,120
+3266b28fcec9-calibrated,9,515,473,5,7,0,3846
+3266b28fcec9-calibrated,10,405,463,4,7,0,2805
+3266b28fcec9-calibrated,11,307,359,8,13,0,0
+3266b28fcec9-calibrated,12,395,418,1,5,0,600
+3266b28fcec9-calibrated,13,367,402,1,6,0,840
