@@ -1,0 +1,13 @@
+block,mode,A_freeze_ms,A_freezes,A_audio_lost,A_video_lost,A_first_median,A_callback_median,B_freeze_ms,B_freezes,B_audio_lost,B_video_lost,B_first_median,B_callback_median
+M01-ordinary,ordinary,777,3,0,0,2100.0,47.1,204,1,0,38,2000.0,47.65
+M04-ordinary,ordinary,0,0,0,0,1990.0,47.3,0,0,0,0,1935.0,47.7
+M07-ordinary,ordinary,254,1,7,175,2024.5,47.05,0,0,0,0,2016.0,47.5
+M02-relay,relay,0,0,0,0,2054.5,47.5,216,1,52,1448,1935.5,46.55
+M08-relay,relay,243,1,0,0,1955.0,47.3,192,1,0,0,2014.5,47.35
+M12-relay,relay,180,1,5,111,2120.0,47.6,203,1,0,0,2175.0,47.5
+M03-calibrated,calibrated,2625,8,28,668,2455.5,44.15,1507,3,3,63,2535.5,45.45
+M06-calibrated,calibrated,1219,4,2,103,2390.5,45.400000000000006,3702,11,4,389,2339.5,43.400000000000006
+M10-calibrated,calibrated,462,2,0,1,2415.0,46.55,554,2,0,0,2529.5,45.95
+M05-relay_tcp,relay_tcp,0,0,0,0,2115.5,47.349999999999994,0,0,0,294,1995.5,47.5
+M09-relay_tcp,relay_tcp,2691,6,41,1656,2215.0,44.25,1592,5,23,1759,2124.5,45.8
+M11-relay_tcp,relay_tcp,0,0,0,14,2045.0,47.55,1451,4,17,956,2050.0,45.6

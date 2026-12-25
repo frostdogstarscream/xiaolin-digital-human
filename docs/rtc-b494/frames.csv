@@ -1,0 +1,11 @@
+mode,arm,callbacks,windows,gaps,paired,receive_120,shorter_receive,skipped,unavailable,overflow,differing_maxima,crossed_boundary
+calibrated,A,7991,181,20,15,14,1,5,0,0,5,10
+calibrated,B,7927,182,19,14,12,2,5,0,0,4,10
+ordinary,A,15241,328,7,2,2,0,5,0,0,1,1
+ordinary,B,15255,325,1,0,0,0,1,0,0,0,1
+probe,A,4997,108,7,1,1,0,6,0,0,1,1
+probe,B,5042,107,1,0,0,0,1,0,0,0,0
+relay,A,8445,184,2,1,1,0,1,0,0,0,1
+relay,B,8399,183,8,2,2,0,6,0,0,1,1
+relay_tcp,A,8282,183,10,6,5,1,4,0,0,2,2
+relay_tcp,B,8245,183,13,7,6,1,6,0,0,2,3

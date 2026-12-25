@@ -1,0 +1,7 @@
+phase,protocol,frozen,observed,outside,scheduler,low_activity,both,nic_only,udp_only,neither,errors,tx_gap_available,tx_gap_120,rx_gap_available,rx_gap_120,present_gap_available,present_gap_120
+probe,udp,0,200,7,0,0,10,0,12,178,0,200,0,101,2,101,1
+probe,udp,1,4,0,0,0,3,0,1,0,0,4,0,0,0,0,0
+primary,udp,0,918,59,0,0,21,0,9,888,0,918,0,441,5,441,3
+primary,udp,1,8,0,0,0,2,0,3,3,0,8,0,4,4,4,4
+primary,tcp,0,639,19,0,0,,23,,616,0,639,0,319,29,319,3
+primary,tcp,1,38,1,0,0,,6,,32,0,38,0,21,21,21,21
