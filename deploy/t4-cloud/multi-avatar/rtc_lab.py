@@ -21,9 +21,14 @@ import aiortc
 from aiortc import codecs, rtcrtpsender, RTCPeerConnection, RTCConfiguration, RTCSessionDescription, RTCRtpSender
 import av
 
+HERE = Path(__file__).resolve().parent
+# A copied lab can be nested under a different checkout. Pin its adjacent
+# sender dependencies before rtc_clock_sender resolves its own source tree.
+GATEWAY = HERE if (HERE/'rtc_transport.py').is_file() else HERE.parents[2]/'avatar-2d/experiments/qwen-realtime-v2'
+sys.path.insert(0,str(GATEWAY))
+from rtc_transport import PlayoutClock
 from rtc_clock_sender import Card, Pace, Speech, material, VideoPacer
 from rtc_display_audit import measure
-from rtc_transport import PlayoutClock
 from rtc_lab_turn import LOOP, LabTurn, finish_writes, only_loopback
 from rtc_media_clock import join, metrics
 from rtc_trial_link import serve_link
@@ -31,7 +36,6 @@ from rtc_trial_pressure import PressureConnector
 
 
 CARD = 'a307863b3e361d1cfcdfbe5ef378806c682cd3db922fb8b295a20c084a027c05'
-HERE = Path(__file__).resolve().parent
 SHAPED = ('rate_only','stall_only','weak')
 MODES = ('direct','udp','tcp') + SHAPED
 CASE = ('smooth','slice')
@@ -113,8 +117,8 @@ async def write(node, value):
     await node.stdin.drain()
 
 
-async def read(node):
-    raw = await asyncio.wait_for(node.stdout.readline(),25)
+async def read(node,timeout=25):
+    raw = await asyncio.wait_for(node.stdout.readline(),timeout)
     if not raw:
         raise RuntimeError('receiver_closed')
     message = json.loads(raw)
@@ -159,15 +163,20 @@ def observe_sender(pc, video, arm):
         raise RuntimeError('missing_observer')
 
 
-def prepare_encoder():
-    sys.path.append(str(HERE.parents[2]/'avatar-2d/experiments/presenter-50fps'))
+def lab_encoder_base():
+    directory = HERE if (HERE/'encoder50.py').is_file() else HERE.parents[2]/'avatar-2d/experiments/presenter-50fps'
+    sys.path.insert(0,str(directory))
     import encoder50
     from video_policy import adaptive_nvenc
     if (os.getenv('XIAOLIN_VIDEO_RATE') or os.getenv('XIAOLIN_VIDEO_ENCODER') or
             encoder50.configure()!='h264_nvenc'):
         raise ValueError("Fresh NVENC worker required")
     rtcrtpsender.RTP_HISTORY_SIZE = 512
-    encoder = adaptive_nvenc(codecs.H264Encoder,allow_network_trials=False)()
+    return adaptive_nvenc(codecs.H264Encoder,allow_network_trials=False)
+
+
+def prepare_encoder():
+    encoder = lab_encoder_base()()
     encoder.open_display()
     if encoder.target_bitrate != 8000000:
         raise RuntimeError("unexpected_rate")
@@ -202,7 +211,16 @@ async def run(args, debug):
     debug['stage'] = 'material'
     sound = material(args.clip)
     grid = Grid(args.card) if args.card else Card(0)
-    encoder = prepare_encoder() if args.card else None
+    profile = None
+    if args.profile:
+        from rtc_lab_codec import Profile,verify_fixture,video_format
+        if not args.card or not args.fixture or arm!='slice':
+            raise ValueError('Profile comparisons require the registered sliced card')
+        verify_fixture(args.fixture)
+        profile = Profile(lab_encoder_base(),args.profile,args.variant)
+    elif args.fixture or args.variant:
+        raise ValueError('Missing profile')
+    encoder = prepare_encoder() if args.card and profile is None else None
     flows, snapshots = [], []
     async with AsyncExitStack() as stack:
         relay = server = None
@@ -215,7 +233,18 @@ async def run(args, debug):
             server = relay.settings(port)
         node = await stack.enter_async_context(receiver())
         debug['stage'] = 'offer'
-        await write(node,dict(server=server,duration=args.duration))
+        await write(node,dict(server=server,duration=args.duration,
+                              fixture=str(args.fixture.resolve()) if profile else None))
+        if profile:
+            debug['stage'] = 'decoder'
+            certification = await read(node,timeout=60)
+            debug['proof'] = certification.get('proof')
+            if certification.get('verified') is not True:
+                raise ValueError('Decoder precheck')
+            stack.callback(profile.close)
+            profile.start()
+            await write(node,dict(ready=True))
+            debug['stage'] = 'offer'
         offer = await read(node)
         if offer.get('allocated') is not (relay is not None):
             raise RuntimeError('allocation_mismatch')
@@ -231,7 +260,9 @@ async def run(args, debug):
             await pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'],type='offer'))
             if audio.transport is not video.transport:
                 raise RuntimeError('bundle')
-            if encoder:
+            if profile:
+                encoder = await profile.bind(trx,offer['sdp'])
+            elif encoder:
                 if getattr(video,'_RTCRtpSender__encoder') is not None:
                     raise RuntimeError('busy_sender')
                 setattr(video,'_RTCRtpSender__encoder',encoder)
@@ -240,6 +271,8 @@ async def run(args, debug):
                 await pc.setLocalDescription(await pc.createAnswer())
             sdp = pc.localDescription.sdp
             only_loopback(sdp)
+            if profile:
+                video_answer = video_format(sdp)
             if relay:
                 relay.allow(sdp)
             debug['stage'] = 'ice'
@@ -276,6 +309,9 @@ async def run(args, debug):
                 snapshots.append(snapshot)
                 debug['stage'] = 'media'
             result = msg['result']
+            if profile:
+                result.update(proof=certification['proof'],video_answer=video_answer,
+                              encoding=profile.evidence())
             debug['stage'] = 'clock'
             state = pacer.media_clock
             phase = {**state.snapshot(),**{'clock_'+k+'_phase':v for k,v in state.origins.items()}}
@@ -320,6 +356,9 @@ def main():
     parser.add_argument('arm',choices=CASE)
     parser.add_argument('--duration',type=int,default=4)
     parser.add_argument('--card',type=Path)
+    parser.add_argument('--profile',choices=('baseline','fallback','main'))
+    parser.add_argument('--fixture',type=Path)
+    parser.add_argument('--variant')
     args = parser.parse_args()
     debug = {}
     try:

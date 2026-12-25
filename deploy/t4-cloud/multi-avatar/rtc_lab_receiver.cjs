@@ -24,14 +24,18 @@ async function sampleStats(){
   const local=pair && all.get(pair.localCandidateId), remote=pair&&all.get(pair.remoteCandidateId);
   if(pair && !window.firstPair)window.firstPair=pair.id;
   const counters=(kind)=>{
-    const r=[...all.values()].find(x=>x.type==='inbound-rtp'&&x.kind===kind);
+    const tracks=[...all.values()].filter(x=>x.type==='inbound-rtp'&&x.kind===kind);
+    const r=tracks[0];
     if(!r)return null;
-    const row={codec:all.get(r.codecId)?.mimeType||null};
+    const codec=all.get(r.codecId);
+    const row={codec:codec?.mimeType||null};
+    if(window.cardStreamGuard)Object.assign(row,window.cardStreamGuard(r,codec,tracks.length===1));
     for(const key of ['bytesReceived','packetsReceived','packetsLost','nackCount','pliCount',
         'jitter','jitterBufferDelay','jitterBufferEmittedCount','framesReceived','framesDecoded',
         'framesDropped','framesPerSecond','freezeCount','totalFreezesDuration','totalDecodeTime',
         'frameWidth','frameHeight','concealedSamples','totalSamplesReceived','silentConcealedSamples',
-        'totalAudioEnergy','keyFramesDecoded','totalProcessingDelay','totalInterFrameDelay',
+        'concealmentEvents','removedSamplesForAcceleration','insertedSamplesForDeceleration',
+        'jitterBufferMinimumDelay','jitterBufferTargetDelay','totalAudioEnergy','keyFramesDecoded','totalProcessingDelay','totalInterFrameDelay',
         'retransmittedPacketsReceived','retransmittedBytesReceived','totalPausesDuration']){
       if(Number.isFinite(r[key]))row[key]=r[key];
     }
@@ -48,12 +52,20 @@ async function sampleStats(){
 
 async function trial(browser,settings,input) {
   check(settings);
+  const diagnostic=settings.fixture?require('./rtc_lab_decode.cjs'):null;
+  if(diagnostic){
+    const certification=await diagnostic.qualify(browser,settings.fixture);
+    emit(certification);
+    const confirmation=await input.next();
+    if(!certification.verified||confirmation.done||JSON.parse(confirmation.value).ready!==true)return;
+  }
   const page=await browser.newPage({viewport:{width:1080,height:1920}});
   let scriptErrors=0, external=0;
   page.on('pageerror',()=>scriptErrors++);
   await page.route('**/*',route=>{external++;return route.abort();});
   try{
     await page.setContent('<!doctype html><style>body{margin:0}</style><video id="avatar" muted autoplay playsinline></video>');
+    if(diagnostic)await page.addScriptTag({content:'window.cardStreamGuard='+diagnostic.streamGuard.toString()});
     await page.evaluate(observeDisplay);
     await page.addScriptTag({content:sampleClock.toString()});
     const offer=await page.evaluate(async s=>{
@@ -115,6 +127,7 @@ async function trial(browser,settings,input) {
          errors:obs.errors,hidden:document.hidden};
       return data;
     });
+    if(diagnostic)result.codecSample=await diagnostic.readCodec(page);
     emit({result:{...result,scriptErrors,external,samples,browser:browser.version()}});
     await input.next();
     await page.evaluate(()=>window.pc.close());

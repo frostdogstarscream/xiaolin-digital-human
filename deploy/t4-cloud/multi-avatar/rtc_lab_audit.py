@@ -86,7 +86,7 @@ def link_check(r, mode):
                 before_shaper_gaps=p['missing'],max_hold_ms=w['longest_hold_ms'])
 
 
-def summarize(r, plan):
+def summarize(r, plan, *, initial_bps=8000000):
     mode,duration,arm = plan['mode'],int(plan['seconds']),plan['config']
     expected = mode if mode in ('direct','udp') else 'tcp'
     require((r['mode'],r['duration'],r['arm'],r['encoder'])==(mode,duration,arm,'nvenc'),'config')
@@ -107,7 +107,7 @@ def summarize(r, plan):
         v,a = s['video'],s['audio']
         require((v['codec'],a['codec'],v['frameWidth'],v['frameHeight'])==
                 ('video/H264','audio/opus',1080,1920),'track')
-        require(t['rate_start']==t['rate_open']==8000000 and t['rate_errors']==0
+        require(t['rate_start']==t['rate_open']==initial_bps and t['rate_errors']==0
                 and t['clock_bound']==1 and t['clock_faults']==0,'encoder')
         require(all(count(v[k]) for k in ('framesDecoded','framesDropped','freezeCount','bytesReceived'))
                 and number(v['totalFreezesDuration']) and count(a['concealedSamples']),'counter')
@@ -185,7 +185,7 @@ def load_batches(folders, plans):
     return evidence,fingerprints
 
 
-def mark(plan, record, fingerprint):
+def mark(plan, record, fingerprint, *, reviewer=summarize):
     slot = dict(plan,state='missing')
     if record is None:
         return slot
@@ -200,7 +200,7 @@ def mark(plan, record, fingerprint):
         require(record['stderr']==0 and number(record['start']) and number(record['elapsed']),'worker')
         slot.update(browser=result['browser'],python=result['python'],aiortc=result['aiortc'],
                     av=result['av'],gpu=gpu,use=use,free=free)
-        slot.update(summarize(result,plan))
+        slot.update(reviewer(result,plan))
         slot.update(state='measured' if slot['clock']=='observed' else 'partial')
     except (KeyError,TypeError,ValueError,IndexError,OverflowError,ZeroDivisionError) as exc:
         slot.update(state='invalid',reason=str(exc)[:48])
@@ -243,6 +243,10 @@ def audit(plan_path, folders, dest):
     plans = schedule(plan_path)
     records, keys = load_batches(folders,plans)
     rows = [mark(p,records.get(p['slot']),keys.get(p['slot'])) for p in plans]
+    return export_tables(rows,records,dest)
+
+
+def export_tables(rows,records,dest):
     pairings = group_summary(rows)
     seconds, events = [],[]
     for row in rows:
