@@ -44,6 +44,7 @@ class TransportPolicy:
     initial_route: str = ''
     verified_release: bool = False
     stall_cooldown: bool = False
+    repair_refs: str = ''
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -97,6 +98,13 @@ class TransportPolicy:
         burst = env.get('AVATAR_RTC_REPAIR_BURST','') if trial=='b3' else ''
         budget = env.get('AVATAR_RTC_REPAIR_BUDGET','') if trial=='b3' else ''
         initial = env.get('AVATAR_RTC_INITIAL_ROUTE','') if trial=='b3' else ''
+        refs = env.get('AVATAR_RTC_REPAIR_REFS','') if trial=='b3' else ''
+        if refs and (refs not in ('strong','weak') or env.get('AVATAR_RTC_SLICE')!='1'
+                     or any((initial, budget, burst, main, recovery, meter, playout, clock, rates, start,
+                             buffer, send_time, env.get('AVATAR_RTC_PATH_PROOF'), env.get('AVATAR_RTC_OPUS')))
+                     or any(env.get(k)=='1' for k in (
+                         'AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
+            raise ValueError('Isolate the repair reference trial')
         if initial and (initial not in ('observe','early') or env.get('AVATAR_RTC_SLICE')!='1'
                         or any((budget, burst, main, recovery, meter, playout, clock, rates, start, buffer,
                                 send_time, env.get('AVATAR_RTC_PATH_PROOF')))
@@ -154,7 +162,7 @@ class TransportPolicy:
                    relay_recovery=bool(recovery), stats_timeout=bool(watch), stall_cooldown=bool(cooldown),
                    standby_release=bool(release), verified_release=verified, peer_deadline=bool(deadline),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
-                   rate_exposure=bool(exposure), repair_budget=budget, initial_route=initial,
+                   rate_exposure=bool(exposure), repair_budget=budget, initial_route=initial, repair_refs=refs,
                    wake_delivery=bool(wake_delivery), playout_meter=bool(playout), frame_pairs=bool(pairs), send_time=send_time, repair_burst=burst,
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
@@ -173,7 +181,8 @@ class TransportPolicy:
                     **({'small_tcp': True} if self.small_tcp else {}),
                     **({'relay_start': '5m'} if self.relay_start else {}),
                     **({'initial_route': self.initial_route} if self.initial_route else {}),
-                    **({'repair_budget': self.repair_budget} if self.repair_budget else {}),
+                    **({'repair_refs': self.repair_refs} if self.repair_refs else {}),
+                   **({'repair_budget': self.repair_budget} if self.repair_budget else {}),
                     **({'repair_burst': self.repair_burst} if self.repair_burst else {}),
                     **({'repair_meter': True} if self.repair_meter else {}),
                     **({'rate_meter': True} if self.rate_meter else {}),
@@ -400,7 +409,7 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
                            repair_meter=policy.repair_meter, rate_meter=policy.rate_meter,
                            media_clock=policy.media_clock, send_time=policy.send_time,
                            repair_burst=policy.repair_burst, repair_budget=policy.repair_budget,
-                           initial_route=policy.initial_route,
+                           initial_route=policy.initial_route, repair_refs=policy.repair_refs,
                            extensions=getattr(video, '_headerExtensions', ()) if policy.send_time else (),
                            trace_sends=policy.trace_sends, yield_repeats=policy.yield_repeats)
     answer = await pc.createAnswer()
@@ -644,6 +653,50 @@ class PacedSendTime:
         return packet[:pos] + now.to_bytes(3, 'big') + packet[pos+3:]
 
 
+class RepairReferences:
+    """Keep the identity test, but let the sender own the packet's lifetime.
+
+    A slot may be replaced while an RTX is in flight. Only the exact object at
+    successful completion can be remembered. Sequence numbers and id() alone
+    both admit reuse. The probe never edits the sender's history.
+    """
+    def __init__(self, mode, history, recent):
+        if mode not in ("strong", "weak"):
+            raise ValueError("Unknown repair reference mode")
+        self.weak = mode == "weak"
+        self.history, self.recent = history, recent
+        self.fallback = 0
+
+    def remember(self, packet):
+        if self.weak:
+            try:
+                return weakref.ref(packet)
+            except TypeError:
+                # An alternate sender may not support weak references.
+                # Preserve its behaviour and flag that run as unverified.
+                self.fallback += 1
+        return packet
+
+    @staticmethod
+    def resolve(saved):
+        return saved() if isinstance(saved, weakref.ReferenceType) else saved
+
+    def snapshot(self):
+        expired = stale = payload = 0
+        for slot, entry in self.recent.items():
+            packet = self.resolve(entry[0])
+            if packet is None:
+                expired += 1
+            elif self.history.get(slot) is not packet:
+                # Another owner can also hold a stale packet alive. This is
+                # visible payload, not a measurement of exclusive ownership.
+                stale += 1
+                payload += len(packet.payload)
+        return dict(rtx_ref_weak=int(self.weak), rtx_ref_slots=len(self.recent),
+                    rtx_ref_expired=expired, rtx_ref_stale=stale, rtx_ref_bytes=payload,
+                    rtx_ref_fallback=self.fallback)
+
+
 class RepairBudget:
     """Bound only *repeat* video payload on a freshly observed TCP relay.
 
@@ -813,7 +866,7 @@ class VideoPacer:
         self.yield_repeats = False
         self.repair_meter = False
         self.repair_burst = None
-        self.repair_budget = self.initial_route = None
+        self.repair_budget = self.initial_route = self.repair_refs = None
         self.slice_tcp = self.slicing = False
         self.small_tcp = self.small_frame = False
         self.startup = None
@@ -838,7 +891,7 @@ class VideoPacer:
         self.startup = None
         self.rate_probe = self.media_clock = self.send_time = None
         self.repair_burst = None
-        self.repair_budget = self.initial_route = None
+        self.repair_budget = self.initial_route = self.repair_refs = None
         self.tcp_until = 0.
         for owner, name, existed, original, installed in reversed(self._hooks):
             if vars(owner).get(name) is installed:
@@ -854,7 +907,7 @@ class VideoPacer:
     def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False,
                 yield_repeats=False, slice_tcp=False, small_tcp=False, startup=False, repair_meter=False,
                 rate_meter=False, media_clock=False, send_time='', extensions=(), repair_burst='', repair_budget='',
-                initial_route=''):
+                initial_route='', repair_refs=''):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -914,6 +967,8 @@ class VideoPacer:
             if repair_burst and coalesce and pacer.slice_tcp:
                 pacer.repair_burst = RepairBurst(repair_burst)
             recent = {} if coalesce else None
+            if repair_refs and coalesce and pacer.slice_tcp:
+                pacer.repair_refs = RepairReferences(repair_refs, history, recent)
             pressure_start = None
             pressure_count = 0
             pressure_until = 0.
@@ -943,7 +998,8 @@ class VideoPacer:
                     # A second NACK can arrive before the first repair reaches
                     # the receiver. Extend only the repeat guard on a busy TCP
                     # relay, with both fresh RTT and a local NACK burst.
-                    repeat = previous and previous[0] is packet
+                    refs = pacer.repair_refs
+                    repeat = previous and (refs.resolve(previous[0]) if refs else previous[0]) is packet
                     age = now - previous[1] if repeat else None
                     busy = now < pressure_until and now < pacer.feedback_until
                     if pacer.repair_meter:
@@ -969,7 +1025,8 @@ class VideoPacer:
                             return
                         tag = budget.generation if now < pacer.tcp_until else None
                     result = await retransmit(seq)
-                    recent[slot] = (packet, now, tag) if budget is not None else (packet, now)
+                    saved = refs.remember(packet) if refs else packet
+                    recent[slot] = (saved, now, tag) if budget is not None else (saved, now)
                     burst = pacer.repair_burst
                     if burst is not None and burst.complete(pacer.clock(), pacer.tcp_until):
                         await burst.checkpoint(pacer)
@@ -1031,6 +1088,8 @@ class VideoPacer:
                                         if self.clock() < self.feedback_until else 0)
         if self.initial_route is not None:
             row.update(self.initial_route.snapshot())
+        if self.repair_refs:
+            row.update(self.repair_refs.snapshot())
         if self.repair_budget:
             row.update(self.repair_budget.snapshot())
         if self.repair_burst:
