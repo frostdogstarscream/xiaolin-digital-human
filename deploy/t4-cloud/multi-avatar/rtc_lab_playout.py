@@ -75,6 +75,43 @@ def review(slot, data):
     return summary,timeline
 
 
+def presentation(slot,data):
+    """Keep element losses separate from inbound frames and callback cadence."""
+    first,last = data['trace']['frames'][0],data['trace']['frames'][-1]
+    metric = data['display']
+    quality = data['totalVideoFrames']
+    dropped = data['droppedVideoFrames']
+    require(count(quality) and count(dropped) and quality>=last[5]>=first[5] and
+            dropped>=last[6]>=first[6] and quality-last[5]>=dropped-last[6] and
+            last[5]-first[5]==metric['total_delta'] and
+            last[6]-first[6]==metric['dropped_delta'],'player')
+    return dict(slot=slot,inbound_drops=data['samples'][-1]['video']['framesDropped'],
+                player_total=quality,player_drops=dropped,initial=first[6],
+                between=metric['dropped_delta'],after=dropped-last[6],
+                callbacks=metric['callbacks'],submissions=metric['submissions'],
+                without_callback=metric['submitted_without_callback'],
+                refresh_gaps=metric['multi_with_refresh_gap'],
+                rtp_excess=metric['rtp_excess'],rtp_unknown=metric['rtp_unknown'],
+                long_intervals=metric['present_over120'])
+
+
+def display_table(rows,records,dest):
+    result = []
+    for row in rows:
+        slot = row['slot']
+        if row['state'] not in ('measured','partial'):
+            result.append(dict(slot=slot,state='skipped'))
+            continue
+        try:
+            item = presentation(slot,records[slot]['data'])
+            require(item['inbound_drops']==row['dropped'],'primary')
+            result.append(dict(state='observed',**item))
+        except (ValueError,KeyError,TypeError,IndexError,OverflowError) as exc:
+            result.append(dict(slot=slot,state='invalid',reason=str(exc)[:48]))
+    write_csv(dest/'presentation.csv',result)
+    return result
+
+
 def export(rows, records, dest):
     summaries, intervals = [], []
     for row in rows:
@@ -107,6 +144,7 @@ if __name__=='__main__':
     args = parser.parse_args()
     rows,pairs = audit(args.locked,args.batches,args.output)
     records,_ = load_batches(args.batches,schedule(args.locked))
+    display_table(rows,records,args.output)
     summaries,intervals = export(rows,records,args.output)
     print(sum(r['state']=='paired' for r in pairs),'paired,',
           sum(r['state']=='observed' for r in summaries),'audio reports,',len(intervals),'samples')

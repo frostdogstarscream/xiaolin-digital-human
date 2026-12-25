@@ -75,3 +75,24 @@ class PlayoutSummaryTests(unittest.TestCase):
             self.assertEqual(['observed','skipped','invalid'],[s['state'] for s in summary])
             self.assertEqual(len(intervals),6)
             self.assertEqual(summary[-1]['reason'],'primary')
+
+
+class PlayerTests(unittest.TestCase):
+    def setUp(self):
+        self.record = dict(trace=dict(frames=[[0]*5+[2,1],[0]*5+[109,4]]),
+                           display=dict(total_delta=107,dropped_delta=3,callbacks=90,submissions=105,
+                           submitted_without_callback=16,multi_with_refresh_gap=0,rtp_excess=0,
+                           rtp_unknown=0,present_over120=1),samples=[dict(video=dict(framesDropped=0))],
+                           totalVideoFrames=112,droppedVideoFrames=5)
+
+    def test_independent_counts(self):
+        from rtc_lab_playout import presentation
+        row = presentation('T01',self.record)
+        self.assertEqual([row[k] for k in ('initial','between','after','player_drops',
+                                         'inbound_drops','without_callback')],[1,3,1,5,0,16])
+
+    def test_reject_unaligned_player_counter(self):
+        from rtc_lab_playout import presentation
+        for updates in [dict(totalVideoFrames=109),dict(droppedVideoFrames=3),dict(droppedVideoFrames=99)]:
+            with self.assertRaises(ValueError):
+                presentation('T01',dict(self.record,**updates))
