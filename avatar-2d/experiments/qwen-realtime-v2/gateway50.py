@@ -20,7 +20,7 @@ import turn_manager
 from video_policy import (VideoPreparation, MainPreparation, adaptive_nvenc, cloud_bundle_host,
                           reuse_nvenc)
 from collections import Counter
-from session_lifecycle import SessionLifetime, STANDBY_RELEASED
+from session_lifecycle import SessionLifetime
 # Keep the legacy PCM and echo timing helpers importable by gateway integrations.
 from voice_engine import VoiceInteraction, DEFAULT_VAD_MS, ECHO_TAIL_SECONDS
 from voice_input import initial_pcm, pcm_packets
@@ -1451,25 +1451,8 @@ class Session(VoiceInteraction):
         await self.lifetime.retire_provider()
         if self.provider is None:
             await self.emit('provider_stopped',listening=self.wake_listening)
-    def _releasable(self):
-        return (self.gateway.transport.standby_release and self.gateway.owner is self
-                and not self.closed and not self.awake and self.wake_listening and not self.provider
-                and not self.fay_active and not self.user_speaking and not self.playback_active
-                and self.idle.is_set() and self.pc and self.player
-                and self.lifetime.negotiating is None)
-
     async def release_standby(self):
-        # A receipt belongs only to this trial's current, silent owner.
-        # The ordinary WebSocket shutdown path stays in charge on disagreement.
-        if not self._releasable():
-            return False
-        if getattr(self.gateway.transport,'verified_release',False) is True:
-            proof=self.path_proof
-            if (not proof or not await proof.retired() or proof is not self.path_proof
-                    or not self._releasable()):
-                return False
-        await self.close(code=STANDBY_RELEASED)
-        return True
+        return await self.lifetime.release_standby(engine.base.clear_queue)
 
     async def close(self,code=1000):
         await self.lifetime.close(code,engine.base.clear_queue)

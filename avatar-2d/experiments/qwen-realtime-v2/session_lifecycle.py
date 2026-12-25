@@ -48,6 +48,40 @@ class MediaWatch:
 STANDBY_RELEASED = 4012
 
 
+class StandbyBinding:
+    """Resources owned by one isolated standby handoff, never by the next peer."""
+
+    def __init__(self, s):
+        self.gateway = s.gateway
+        self.policy = s.gateway.transport
+        self.verified = getattr(self.policy, "verified_release", False) is True
+        state = s.gateway.settings.value
+        self.role, self.revision = state.get("avatar_id"), state.get("revision")
+        self.proof = s.path_proof
+        self.pc, self.ws, self.player, self.p = s.pc, s.ws, s.player, s.p
+        self.audio, self.video = getattr(s.player, "audio", None), getattr(s.player, "video", None)
+        self.release_render = getattr(s, "release_render", None)
+        self.performance = getattr(s, "performance", None)
+        self.video_preparation = getattr(s, "video_preparation", None)
+
+    def current(self, s):
+        if s.gateway is not self.gateway or self.gateway.owner is not s:
+            return False
+        state = getattr(self.gateway.settings, "value", None)
+        return (isinstance(state, dict) and isinstance(self.role, str) and self.role.strip()
+                and self.policy is self.gateway.transport and self.policy.standby_release is True
+                and self.verified == (getattr(self.policy, "verified_release", False) is True)
+                and self.proof is s.path_proof and self.ws is s.ws and not self.ws.closed
+                and self.role == state.get("avatar_id") and self.revision == state.get("revision")
+                and self.pc is s.pc and self.p is s.p and self.player is s.player
+                and self.audio is not None and self.video is not None and self.audio is not self.video
+                and self.audio is getattr(s.player, "audio", None)
+                and self.video is getattr(s.player, "video", None)
+                and self.release_render is getattr(s, "release_render", None)
+                and self.video_preparation is getattr(s, "video_preparation", None)
+                and self.performance is getattr(s, "performance", None))
+
+
 class SessionLifetime:
     """Ensure that disconnects, failed negotiation and shutdown share one cleanup."""
 
@@ -87,10 +121,37 @@ class SessionLifetime:
         finally:
             self.negotiating = None
 
+    async def release_standby(self, clear_queue):
+        """Only the isolated, still-silent owner may request a 4012 handoff."""
+        owner = self.session
+
+        def ready():
+            return (owner.gateway.transport.standby_release and owner.gateway.owner is owner
+                    and not owner.closed and not owner.awake and owner.wake_listening and not owner.provider
+                    and not owner.fay_active and not owner.user_speaking and not owner.playback_active
+                    and owner.idle.is_set() and owner.player and self.negotiating is None
+                    and getattr(owner.pc, "connectionState", None) == "connected")
+
+        if not ready():
+            return False
+        binding = StandbyBinding(owner)
+        if not binding.current(owner):
+            return False
+        if binding.verified:
+            if (not binding.proof or await binding.proof.retired() is not True
+                    or not binding.current(owner) or not ready()):
+                return False
+        await self._close_once(STANDBY_RELEASED, clear_queue, binding)
+        return True
+
     async def close(self, code, clear_queue):
+        # A caller supplying the status code alone has not proven retirement.
+        await self._close_once(1000 if code == STANDBY_RELEASED else code, clear_queue, None)
+
+    async def _close_once(self, code, clear_queue, binding):
         if self.closing is None:
             self.session.closed = True
-            self.closing = asyncio.create_task(self._cleanup(self.session, code, clear_queue))
+            self.closing = asyncio.create_task(self._cleanup(self.session, code, clear_queue, binding))
         await asyncio.shield(self.closing)
 
     def _late_result(self, task):
@@ -168,12 +229,15 @@ class SessionLifetime:
         if reader or provider:
             await asyncio.shield(self._retire(reader, provider))
 
-    async def _cleanup(self, s, code, clear_queue):
-        if getattr(s, "video_preparation", None):
-            s.video_preparation.discard()
-        if getattr(s, "performance", None):
+    async def _cleanup(self, s, code, clear_queue, binding):
+        # Ordinary closes keep the normal negotiation/teardown sequence. A
+        # standby receiver must still own the very same resources after awaits.
+        media = binding if binding is not None else s
+        if getattr(media, "video_preparation", None):
+            media.video_preparation.discard()
+        if getattr(media, "performance", None):
             try:
-                s.performance.close()
+                media.performance.close()
             except Exception as exc:
                 self.counts["observer_close_errors"] += 1
                 log.warning("Monitor cleanup failed (%s)", type(exc).__name__)
@@ -195,28 +259,38 @@ class SessionLifetime:
             _, pending = await asyncio.wait(tasks, timeout=2)
             if pending:
                 self.counts["background_timeouts"] += len(pending)
-        stopped = not s.player or await self._step("player_stop", lambda: self._stop_player(clear_queue), 9)
+        stopped = not media.player or await self._step("player_stop", lambda: self._stop_player(media, clear_queue), 9)
         # A browser may submit its offer while still gathering ICE. In aioice
         # 0.12 an unfinished check then waits for more candidates even after
         # its socket closes. End trickle on this *retiring* peer only, so
         # connect() can consume the close signal and cancel its STUN retries.
-        ice = getattr(s.pc, "iceConnectionState", None)
-        if (ice == "checking" or (ice == "new" and getattr(s.pc, "remoteDescription", None))):
-            if await self._step("ice_finish", lambda: s.pc.addIceCandidate(None), .5):
+        ice = getattr(media.pc, "iceConnectionState", None)
+        if (ice == "checking" or (ice == "new" and getattr(media.pc, "remoteDescription", None))):
+            if await self._step("ice_finish", lambda: media.pc.addIceCandidate(None), .5):
                 self.counts["ice_finished_on_close"] += 1
-        closed = not s.pc or await self._step("peer_close", s.pc.close, 5)
+        closed = not media.pc or await self._step("peer_close", media.pc.close, 5)
         # Once the sender has stopped and the render thread has exited, no
         # producer can refill the queues or touch the per-session caches.
         released = False
-        if stopped and closed and (not s.pc or getattr(s.pc, "connectionState", None) == "closed"):
-            released = await self._step("media_release", lambda: self._release_media(s, clear_queue), 1)
+        if stopped and closed and (not media.pc or getattr(media.pc, "connectionState", None) == "closed"):
+            released = await self._step("media_release", lambda: self._release_media(media, clear_queue), 1)
         if code == STANDBY_RELEASED:
-            worker = getattr(s.player, "_HumanPlayer__thread", None)
+            worker = getattr(media.player, "_HumanPlayer__thread", None)
             if (not released or not self.media_released or not listened or pending or self.retiring or self.late
-                    or not s.pc or not s.player or (worker and worker.is_alive())):
+                    or not media.pc or not media.player or (worker and worker.is_alive())):
                 code = 1000
-        if not s.ws.closed:
-            await self._step("socket_close", lambda: s.ws.close(code=code), 3)
+
+        async def close_socket():
+            # The step runs on a new task. Recheck at the actual send, after
+            # cleanup callbacks and any intervening event-loop work.
+            if code == STANDBY_RELEASED and not binding.current(s):
+                self.counts["standby_binding_changed"] += 1
+                await media.ws.close(code=1000)
+            else:
+                await media.ws.close(code=code)
+
+        if not media.ws.closed:
+            await self._step("socket_close", close_socket, 3)
         self.counts["closed"] += 1
 
     async def _release_media(self, s, clear_queue):
@@ -242,7 +316,7 @@ class SessionLifetime:
             thread = getattr(s.player, "_HumanPlayer__thread", None)
             if thread and thread.is_alive():
                 return
-            for track in (s.player.audio, s.player.video):
+            for track in self._tracks(s):
                 clear_queue(track._queue)
         if callable(release := getattr(s.p, "release_session_buffers", None)):
             release()
@@ -250,14 +324,20 @@ class SessionLifetime:
             release_render()
         self.media_released = True
 
-    async def _stop_player(self, clear_queue):
-        player = self.session.player
+    @staticmethod
+    def _tracks(media):
+        if isinstance(media, StandbyBinding):
+            return media.audio, media.video
+        return media.player.audio, media.player.video
+
+    async def _stop_player(self, media, clear_queue):
+        player = media.player
         # LiveTalking exposes no async shutdown API. Keep the pinned adapter
         # in one place and let its normal track stop run on peer.close().
         quit_event = getattr(player, "_HumanPlayer__thread_quit", None)
         if quit_event:
             quit_event.set()
-        for track in (player.audio, player.video):
+        for track in self._tracks(media):
             clear_queue(track._queue)
         thread = getattr(player, "_HumanPlayer__thread", None)
         if thread:
