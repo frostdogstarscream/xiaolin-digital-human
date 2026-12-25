@@ -1,0 +1,7 @@
+block,mode,kind,state,first,last,later_frozen_ms_B_minus_A,later_samples_B_minus_A,full_samples_B_minus_A
+1,cluster,exchange,paired,Z01,Z08,-235.5,-123.0,-772.5
+2,spaced,exchange,paired,Z09,Z16,-189.5,370.5,519.75
+3,cluster,same,paired,Z17,Z24,,,
+4,spaced,same,paired,Z25,Z32,,,
+5,spaced,exchange,paired,Z33,Z40,-96.75,-153.0,481.25
+6,cluster,exchange,paired,Z41,Z48,-302.75,-1328.25,-911.0

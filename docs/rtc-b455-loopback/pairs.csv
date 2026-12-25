@@ -1,0 +1,13 @@
+block,mode,kind,group,pattern,first,last,state,later_frozen_ms_inner_minus_outer,later_frozen_ms_B_minus_A,later_samples_inner_minus_outer,later_samples_B_minus_A,full_samples_inner_minus_outer,full_samples_B_minus_A
+1,cluster,exchange,1,ABBA,Z01,Z04,paired,-106.5,-106.5,-246.0,-246.0,-769.0,-769.0
+1,cluster,exchange,2,BAAB,Z05,Z08,paired,364.5,-364.5,0.0,0.0,776.0,-776.0
+2,spaced,exchange,3,BAAB,Z09,Z12,paired,194.5,-194.5,0.0,0.0,-374.0,374.0
+2,spaced,exchange,4,ABBA,Z13,Z16,paired,-184.5,-184.5,741.0,741.0,665.5,665.5
+3,cluster,same,5,AAAA,Z17,Z20,paired,24.0,,1057.5,,716.5,
+3,cluster,same,6,BBBB,Z21,Z24,paired,-103.0,,0.0,,-420.0,
+4,spaced,same,7,BBBB,Z25,Z28,paired,0.0,,-268.0,,130.5,
+4,spaced,same,8,AAAA,Z29,Z32,paired,-4.5,,1141.0,,407.0,
+5,spaced,exchange,9,ABBA,Z33,Z36,paired,-193.5,-193.5,-306.0,-306.0,587.0,587.0
+5,spaced,exchange,10,BAAB,Z37,Z40,paired,0.0,0.0,0.0,0.0,-375.5,375.5
+6,cluster,exchange,11,BAAB,Z41,Z44,paired,302.5,-302.5,1201.5,-1201.5,513.0,-513.0
+6,cluster,exchange,12,ABBA,Z45,Z48,paired,-303.0,-303.0,-1455.0,-1455.0,-1309.0,-1309.0
