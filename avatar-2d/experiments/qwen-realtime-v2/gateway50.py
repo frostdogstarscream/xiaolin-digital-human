@@ -2109,6 +2109,7 @@ class Gateway:
             if self.transport.playout_meter and request.remote=='127.0.0.1':
                 config['playoutMeter'] = True
                 if getattr(self.transport,'frame_pairs',False):config['framePairs'] = True
+                if getattr(self.transport,'wake_delivery',False):config['wakeDelivery'] = True
             if self.transport.main_trial:
                 config['mainTrial'] = 6800
             if self.transport.relay_recovery:

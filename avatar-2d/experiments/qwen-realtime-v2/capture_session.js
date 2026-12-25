@@ -65,6 +65,88 @@
     return ()=>{tone.stop();tone.disconnect();level.disconnect();};
   }
 
+  // Opt-in browser diagnostics. Wall-clock delivery and audio graph time are
+  // separate domains. No audio, text, session or response identifier is exported.
+  class WakeDelivery {
+    #events=[];
+    #job=null;
+    #pending=null;
+    #dropped=0;
+    clear(){
+      this.#pending=null;this.#job=null;this.#events=[];this.#dropped=0;
+    }
+    #retire(reason){
+      const job=this.#job;
+      if(!job)return;
+      const {firstMs,secondMs,doneMs}=job;
+      this.#events.push({firstMs,secondMs,doneMs,reason,
+        firstMinusDoneMs:firstMs!=null&&doneMs!=null?firstMs-doneMs:null});
+      if(this.#events.length>16){this.#events.shift();this.#dropped++;}
+      this.#job=null;
+    }
+    #advance(wall){
+      const job=this.#job;
+      if(!job)return false;
+      if(!Number.isFinite(wall)||wall<job.last){
+        this.#retire('clock');return false;
+      }
+      // A diagnostic lifetime only. Never extend the latency acceptance window.
+      if(wall>job.until){
+        this.#retire('expired');return false;
+      }
+      job.last=wall;
+      return true;
+    }
+    event(event,clock,wall){
+      const {type,response_id:id}=event;
+      if(['ready','avatar_changed','provider_stopped'].includes(type)){
+        this.clear();return;
+      }
+      this.#advance(wall);
+      if(['interrupted','error','speech_started','speech_stopped','wake_detected'].includes(type)||
+          (type==='wake_state'&&['off','waiting','checking'].includes(event.state))){
+        this.#retire('cancelled');this.#pending=null;return;
+      }
+      if(type==='response_started'){
+        this.#retire('replaced');
+        this.#pending=typeof id==='string'&&id.length>0&&id.length<=256?id:null;
+        return;
+      }
+      if(type==='playing'){
+        if(this.#pending===null||id!==this.#pending)return;
+        this.#pending=null;
+        if(event.timing?.source!=='welcome'||event.timing.filler||
+           !Number.isFinite(clock)||clock<0||!Number.isFinite(wall)||wall<0)return;
+        this.#job={id,clock,wall,last:wall,until:wall+8000,
+          firstMs:null,secondMs:null,doneMs:null,firstClock:null};
+      }else if(type==='playback_done'){
+        if(this.#pending===id)this.#pending=null;
+        const job=this.#job;
+        if(!job||job.id!==id||job.doneMs!=null)return;
+        job.doneMs=Math.round(wall-job.wall);
+        job.until=Math.min(job.until,wall+2500);
+        if(job.secondMs!=null)this.#retire('observed');
+      }
+    }
+    output(at,wall){
+      const job=this.#job;
+      if(!job||job.secondMs!=null||!Number.isFinite(at)||at<job.clock||
+          !this.#advance(wall))return;
+      if(job.firstMs===null){
+        job.firstClock=at;job.firstMs=Math.round(wall-job.wall);
+      }else if(at>job.firstClock){
+        job.secondMs=Math.round(wall-job.wall);
+        if(job.doneMs!==null)this.#retire('observed');
+      }
+    }
+    read(wall=performance.now()){
+      this.#advance(wall);
+      const job=this.#job;
+      return {events:this.#events.map(v=>({...v})),dropped:this.#dropped,
+        pending:job?{firstMs:job.firstMs,secondMs:job.secondMs,doneMs:job.doneMs}:null};
+    }
+  }
+
   class TurnLatency {
     constructor(report){
       this.history=[];this.report=report;this.reset();
@@ -76,6 +158,7 @@
       if(db>=floor&&Number.isFinite(at)){this.lastVoice=at;this.lastWall=wall;}
     }
     event(event,now,wall=now){
+      if(this.wakeDelivery)safely(()=>this.wakeDelivery.event(event,now,wall));
       const kind=event.type;
       if(kind==='interrupted'&&event.source==='voice'&&event.followup===true){
         // Local command recognition can finish after the new question did.
@@ -108,6 +191,7 @@
       }
     }
     output(at,wall=at){
+      if(this.wakeDelivery)safely(()=>this.wakeDelivery.output(at,wall));
       const r=this.reply;
       if(!r||r.first!=null||at<r.start||this.end==null||at<this.end)return;
       if(this.doneAt!=null&&at>this.doneAt+500){this.reset();return;}
@@ -288,7 +372,7 @@
     }
   }
 
-  Object.assign(CaptureSession,{micProcessorCode,TurnLatency,keepCaptureClock});
+  Object.assign(CaptureSession,{micProcessorCode,TurnLatency,keepCaptureClock,WakeDelivery});
   if(typeof module!=='undefined'&&module.exports)module.exports=CaptureSession;
   else root.AvatarCaptureSession=CaptureSession;
 })(globalThis);

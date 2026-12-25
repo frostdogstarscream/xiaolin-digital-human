@@ -775,6 +775,10 @@ function releaseMedia(released=null){
   const {ws,pc}=demo;
   demo.peerDeadline?.close();demo.peerDeadline=null;
   demo.pathProof?.close();demo.pathProof=null;
+  if(demo.latency?.wakeDelivery){
+    demo.latency.wakeDelivery.clear();
+    demo.latency.wakeDelivery=null;
+  }
   demo.ws=null;demo.pc=null;demo.ready=false;demo.checkRoute=null;
   demo.provider=false;demo.wakeState='off';demo.voiceRows=[];
   demo.userSpeaking=false;demo.speaking=false;demo.thinking=false;demo.coordinating=false;
@@ -959,7 +963,7 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,playoutMeter,framePairs,standbyRelease,pathProof,peerDeadline,mainTrial,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,playoutMeter,framePairs,wakeDelivery,standbyRelease,pathProof,peerDeadline,mainTrial,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
@@ -972,6 +976,10 @@ async function connectRtc(prepareVideo=false){
   const policy=smartRouting?smartRoute.choose(config,reconnectAttempts,control,route,recovered):
     AvatarTransport.mediaRoute(config,attempt,route,navigator.userAgent.includes('Firefox/'),preferUdpRelay);
   const pc=demo.pc=new RTCPeerConnection(policy);
+  latency.wakeDelivery?.clear();
+  latency.wakeDelivery=smartRouting&&playoutMeter===true&&wakeDelivery===true&&
+    location.origin==='https://127.0.0.1:6445'&&typeof window.AvatarCaptureSession.WakeDelivery==='function'
+    ? new window.AvatarCaptureSession.WakeDelivery() : null;
   if(smartRouting){
     if(playoutMeter===true && location.origin==='https://127.0.0.1:6445')
       window.AvatarPerformance?.tracePlayout?.(pc,framePairs===true);
@@ -1058,6 +1066,7 @@ function waitListener(mic){
 function stopMic(preserveIntent=false){
   demo.pathProof?.interrupt();
   capture.stop();
+  latency.wakeDelivery?.clear();
   demo.mic=null;demo.micDb=-100;demo.listening=false;
   latency.reset();
   if(!preserveIntent){demo.wantMic=false;savePreference('xiaolin_auto_mic','0');}
@@ -1397,7 +1406,7 @@ function updateDbThresholdUI(listenDb,bargeDb){
 function applySettings(config){
   if(!config)return;
   if(demo.settings&&demo.settings.model!==config.model){
-    latency.reset();
+    latency.reset();latency.wakeDelivery?.clear();
     $('#metrics').textContent='';
   }
   demo.settings=config;

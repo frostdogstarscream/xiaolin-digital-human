@@ -342,6 +342,13 @@ test('confirmed teardown bypasses only planned idle reconnects and never crosses
     ctx.reconnectMedia('planned',true,true,true);
     return {ws,ctx,state:()=>[count,requests,timers.size],timer:()=>[...timers.values()][0]};
   }
+  let cleared=0;
+  const held={wakeDelivery:{clear(){cleared++;}}};
+  const active=setup({latency:held});
+  assert.equal(cleared,1);
+  assert.equal(held.wakeDelivery,null);
+  active.ctx.releaseMedia();
+  assert.equal(cleared,1);
   const a=setup(),ack=a.ws.onclose,timeout=a.timer();
   assert.equal(timeout.ms,1500);
   assert.deepEqual(a.state(),[0,1,1]);

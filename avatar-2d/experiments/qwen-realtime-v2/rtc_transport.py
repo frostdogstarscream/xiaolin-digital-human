@@ -38,6 +38,7 @@ class TransportPolicy:
     send_time: str = ''
     repair_burst: str = ''
     peer_deadline: bool = False
+    wake_delivery: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -72,6 +73,9 @@ class TransportPolicy:
         clock = env.get('AVATAR_RTC_MEDIA_CLOCK','') if trial=='b3' else ''
         playout = env.get('AVATAR_RTC_PLAYOUT_METER','') if trial=='b3' else ''
         pairs = env.get('AVATAR_RTC_FRAME_PAIRS','') if trial=='b3' else ''
+        wake_delivery = env.get('AVATAR_RTC_WAKE_DELIVERY','') if trial=='b3' else ''
+        if wake_delivery and (wake_delivery!='1' or playout!='1'):
+            raise ValueError('Wake delivery diagnostics require the isolated playout meter')
         if pairs and (pairs!='1' or playout!='1'):
             raise ValueError('Frame-pair diagnostics require the isolated playout meter')
         send_time = env.get('AVATAR_RTC_SEND_TIME','') if trial=='b3' else ''
@@ -122,7 +126,7 @@ class TransportPolicy:
                    relay_recovery=bool(recovery), stats_timeout=bool(watch),
                    standby_release=bool(release), peer_deadline=bool(deadline),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
-                   playout_meter=bool(playout), frame_pairs=bool(pairs), send_time=send_time, repair_burst=burst,
+                   wake_delivery=bool(wake_delivery), playout_meter=bool(playout), frame_pairs=bool(pairs), send_time=send_time, repair_burst=burst,
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -145,6 +149,7 @@ class TransportPolicy:
                     **({'send_time': self.send_time} if self.send_time else {}),
                     **({'playout_meter': True} if self.playout_meter else {}),
                     **({'frame_pairs': True} if self.frame_pairs else {}),
+                    **({'wake_delivery': True} if self.wake_delivery else {}),
                     **({'media_clock': True} if self.media_clock else {}),
                     **({'main_kbps': 6800} if self.main_trial else {}),
                     **({'relay_recovery': True} if self.relay_recovery else {}),

@@ -51,10 +51,32 @@ class MeterTests(unittest.IsolatedAsyncioTestCase):
         exec(compile(ast.Module(body=[method],type_ignores=[]),'<isolated rtc_config>','exec'),scope)
         for trial,on,remote,active in [('b3',True,'127.0.0.1',True),('b3',True,'192.0.2.1',False),
                                       ('b3',False,'127.0.0.1',False),('',True,'127.0.0.1',False)]:
-            policy=TransportPolicy(trial=trial,playout_meter=on,frame_pairs=True)
+            policy=TransportPolicy(trial=trial,playout_meter=on,frame_pairs=True,wake_delivery=True)
             data=await scope['rtc_config'](SimpleNamespace(transport=policy),SimpleNamespace(remote=remote))
             self.assertIs(data.get('playoutMeter'),True if active else None)
             self.assertIs(data.get('framePairs'),True if active else None)
+            self.assertIs(data.get('wakeDelivery'),True if active else None)
+
+    def test_wake_delivery_is_separate_and_validation_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def resolve(**extra):
+                env = dict(AVATAR_RTC_TRIAL='b3', AVATAR_RTC_SLICE='1',
+                           AVATAR_RTC_PLAYOUT_METER='1', AVATAR_RTC_WAKE_DELIVERY='1')
+                env.update(extra)
+                return TransportPolicy.resolve(bundle_host=None, studio=True, env=env, root=root)
+            self.assertFalse(resolve().wake_delivery)
+            (root/'.validating').touch()
+            plain = resolve(AVATAR_RTC_WAKE_DELIVERY='')
+            self.assertEqual(resolve().summary(), dict(plain.summary(), wake_delivery=True))
+            self.assertEqual(resolve().playout_ms, plain.playout_ms)
+            self.assertFalse(resolve().frame_pairs)
+            for extra in [dict(AVATAR_RTC_SLICE=''), dict(AVATAR_RTC_PLAYOUT_METER=''),
+                          dict(AVATAR_RTC_WAKE_DELIVERY='true')]:
+                with self.assertRaises(ValueError):
+                    resolve(**extra)
+            (root/'activated.json').touch()
+            self.assertFalse(resolve().wake_delivery)
 
     def test_pair_trial_needs_all_switches(self):
         with tempfile.TemporaryDirectory() as tmp:
