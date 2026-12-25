@@ -5,7 +5,7 @@ from pathlib import Path
 
 from rtc_grid_variants import options
 from rtc_lab_codec import FIXTURE
-from rtc_lab_audit import (MODES, count, export_tables, load_batches, mark, require, summarize)
+from rtc_lab_audit import (MODES, count, export_tables, group_summary, load_batches, mark, require, summarize)
 from rtc_lab_playout import display_table, export, presentation, review
 from rtc_main_audit import check_decode, classify
 
@@ -87,8 +87,34 @@ def inspect(plans,folders):
     return rows,records
 
 
+def supplement(plans,rows):
+    """One whole repeat per unpaired group, after every primary slot has a record."""
+    require(len(rows)==len(plans)==48 and all(
+        r['state'] in ('measured','partial','failed','invalid') and
+        all(r.get(k)==v for k,v in p.items()) for p,r in zip(plans,rows)),'primary')
+    require(len({r['recipe'] for r in rows})==1,'primary_recipe')
+    failed={pair['group'] for pair in group_summary(rows) if pair['state']!='paired'}
+    return [dict(p,slot='S'+p['slot'][1:]) for p in plans if p['group'] in failed]
+
+
+def audit_supplement(path,candidate,primary,lock,folders,dest):
+    plans=schedule(path,candidate)
+    original,_=inspect(plans,primary)
+    extra=supplement(plans,original)
+    with lock.open(encoding='utf8',newline='') as stream:
+        require(extra and list(csv.DictReader(stream))==extra,'supplement')
+    rows,records=inspect(extra,folders)
+    require(all(r.get('recipe',original[0]['recipe'])==original[0]['recipe']
+                for r in rows),'supplement_recipe')
+    return tables(rows,records,dest)
+
+
 def audit(path,candidate,folders,dest):
     rows,records=inspect(schedule(path,candidate),folders)
+    return tables(rows,records,dest)
+
+
+def tables(rows,records,dest):
     rows,pairs=export_tables(rows,records,dest)
     display_table(rows,records,dest)
     export(rows,records,dest)

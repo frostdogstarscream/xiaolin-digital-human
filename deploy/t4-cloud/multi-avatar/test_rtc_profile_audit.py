@@ -4,7 +4,7 @@ from pathlib import Path
 
 from rtc_lab_audit import write_csv
 from rtc_lab_codec import FIXTURE,verify_fixture
-from rtc_profile_audit import jobs,schedule,verify_codec
+from rtc_profile_audit import jobs,schedule,supplement,verify_codec
 
 
 def fixture():
@@ -70,3 +70,23 @@ class VerifyTests(unittest.TestCase):
                 schedule(lock,'P4Q68')
             with self.assertRaises(ValueError):
                 list(jobs('baseline'))
+
+    def test_repeat_whole_incomplete_group_once(self):
+        plans=list(jobs('main'))
+        measured=dict(state='measured',recipe='frozen',browser='B',python='P',aiortc='R',av='V',gpu='G')
+        rows=[dict(p,**measured) for p in plans]
+        self.assertEqual(supplement(plans,rows),[])
+        for i in [9,11,37]:
+            rows[i]['state']='failed'
+        rows[16]['browser']='other'
+        repeats=supplement(plans,rows)
+        expected=[*range(9,13),*range(17,21),*range(37,41)]
+        self.assertEqual(repeats,[dict(plans[i-1],slot=f'S{i:02}') for i in expected])
+        self.assertEqual(rows[9]['state'],'failed')
+        for bad in [dict(state='missing'),dict(mode='weak'),dict(recipe='other'),dict(slot='S10')]:
+            changed=list(rows)
+            changed[9]=dict(changed[9],**bad)
+            with self.assertRaises(ValueError):
+                supplement(plans,changed)
+        with self.assertRaises(ValueError):
+            supplement(plans,rows[:-1])
