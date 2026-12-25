@@ -1,0 +1,379 @@
+{
+  "ordinary": {
+    "blocks": [
+      "G16",
+      "G17",
+      "G18"
+    ],
+    "switch": "grace",
+    "summary": {
+      "model": "flash",
+      "mode": "ordinary",
+      "results": {
+        "A": {
+          "n": 36,
+          "build": "45cdd118a87d",
+          "firstMs": {
+            "median": 2095.0,
+            "p95": 3260.0,
+            "low": 1861.0,
+            "high": 3659.0
+          },
+          "asrMs": {
+            "median": 728.0,
+            "p95": 815.0,
+            "low": 687.0,
+            "high": 846.0
+          },
+          "modelMs": {
+            "median": 877.0,
+            "p95": 1817.0,
+            "low": 550.0,
+            "high": 2362.0
+          },
+          "renderMs": {
+            "median": 222.0,
+            "p95": 268.0,
+            "low": 185.0,
+            "high": 269.0
+          },
+          "browserMs": {
+            "median": 237.0,
+            "p95": 432.0,
+            "low": 158.0,
+            "high": 574.0
+          },
+          "input_wait_ms": {
+            "median": 34.397,
+            "p95": 73.966,
+            "low": 2.513,
+            "high": 78.661
+          },
+          "lookahead_ms": {
+            "median": 80.351,
+            "p95": 89.894,
+            "low": 69.528,
+            "high": 92.246
+          },
+          "infer_batch_ms": {
+            "median": 43.755,
+            "p95": 52.667,
+            "low": 41.833,
+            "high": 53.232
+          },
+          "rtc_queue_ms": {
+            "median": 51.284,
+            "p95": 60.607,
+            "low": 13.558,
+            "high": 61.393
+          },
+          "stop_to_created_ms": {
+            "median": 221.5,
+            "p95": 1492.0,
+            "low": 94.0,
+            "high": 1809.0
+          },
+          "created_to_pcm_ms": {
+            "median": 627.5,
+            "p95": 832.0,
+            "low": 294.0,
+            "high": 983.0
+          },
+          "late_notices": 0,
+          "decode_fps": {
+            "median": 49.9,
+            "p95": 50.0,
+            "low": 49.7,
+            "high": 50.0
+          },
+          "submit_fps": {
+            "median": 49.9,
+            "p95": 50.0,
+            "low": 49.7,
+            "high": 50.0
+          },
+          "callback_fps": {
+            "median": 47.55,
+            "p95": 47.7,
+            "low": 46.5,
+            "high": 47.7
+          },
+          "av_ms": {
+            "median": 26.0,
+            "p95": 62.0,
+            "low": 7.0,
+            "high": 62.0
+          },
+          "av_p95": {
+            "median": 154.0,
+            "p95": 265.0,
+            "low": 52.0,
+            "high": 265.0
+          },
+          "detail": {
+            "median": 183.255,
+            "p95": 191.58,
+            "low": 180.51,
+            "high": 191.58
+          },
+          "mbps": {
+            "median": 0.919,
+            "p95": 9.223,
+            "low": 0.754,
+            "high": 9.223
+          },
+          "burst_peak": {
+            "median": 13000.0,
+            "p95": 42320.0,
+            "low": 11799.0,
+            "high": 42320.0
+          },
+          "max_gap_ms": {
+            "median": 142.0,
+            "p95": 267.0,
+            "low": 34.0,
+            "high": 267.0
+          },
+          "freezes": 6,
+          "freeze_ms": 1321,
+          "video_lost": 113,
+          "audio_lost": 12,
+          "dropped": 0,
+          "nack_requests": 113,
+          "missed": 0,
+          "speech": 5154,
+          "parallel": 0,
+          "seconds": 324,
+          "concealed": 62962,
+          "probe_gaps": 0,
+          "age_512_1023": 0,
+          "concealed_per_second": 194.33,
+          "freeze_ms_per_minute": 244.63,
+          "freezes_per_minute": 1.11,
+          "media_incidents": [
+            {
+              "run": "3b60653752c3-ordinary",
+              "submit_fps": 49.9,
+              "freezes": 1,
+              "freeze_ms": 266,
+              "video_lost": 0,
+              "audio_lost": 0,
+              "dropped": 0
+            },
+            {
+              "run": "17cd61d895f2-ordinary",
+              "submit_fps": 49.9,
+              "freezes": 0,
+              "freeze_ms": 0,
+              "video_lost": 3,
+              "audio_lost": 0,
+              "dropped": 0
+            },
+            {
+              "run": "d8f597458e23-ordinary",
+              "submit_fps": 49.9,
+              "freezes": 1,
+              "freeze_ms": 219,
+              "video_lost": 0,
+              "audio_lost": 0,
+              "dropped": 0
+            },
+            {
+              "run": "dd17dc0d2a02-ordinary",
+              "submit_fps": 49.7,
+              "freezes": 4,
+              "freeze_ms": 836,
+              "video_lost": 110,
+              "audio_lost": 12,
+              "dropped": 0
+            }
+          ]
+        },
+        "B": {
+          "n": 36,
+          "build": "45cdd118a87d",
+          "firstMs": {
+            "median": 2095.0,
+            "p95": 2508.0,
+            "low": 1879.0,
+            "high": 3370.0
+          },
+          "asrMs": {
+            "median": 755.0,
+            "p95": 821.0,
+            "low": 689.0,
+            "high": 840.0
+          },
+          "modelMs": {
+            "median": 777.0,
+            "p95": 1326.0,
+            "low": 558.0,
+            "high": 1912.0
+          },
+          "renderMs": {
+            "median": 240.0,
+            "p95": 324.0,
+            "low": 192.0,
+            "high": 325.0
+          },
+          "browserMs": {
+            "median": 308.0,
+            "p95": 529.0,
+            "low": 161.0,
+            "high": 573.0
+          },
+          "input_wait_ms": {
+            "median": 44.641,
+            "p95": 74.841,
+            "low": 0.258,
+            "high": 81.329
+          },
+          "lookahead_ms": {
+            "median": 81.312,
+            "p95": 236.046,
+            "low": 69.458,
+            "high": 236.392
+          },
+          "infer_batch_ms": {
+            "median": 44.494,
+            "p95": 54.37,
+            "low": 41.893,
+            "high": 56.763
+          },
+          "rtc_queue_ms": {
+            "median": 47.766,
+            "p95": 58.886,
+            "low": 6.779,
+            "high": 62.796
+          },
+          "stop_to_created_ms": {
+            "median": 187.0,
+            "p95": 483.0,
+            "low": 111.0,
+            "high": 543.0
+          },
+          "created_to_pcm_ms": {
+            "median": 574.0,
+            "p95": 908.0,
+            "low": 374.0,
+            "high": 1466.0
+          },
+          "late_notices": 0,
+          "decode_fps": {
+            "median": 49.9,
+            "p95": 50.0,
+            "low": 49.7,
+            "high": 50.0
+          },
+          "submit_fps": {
+            "median": 49.9,
+            "p95": 50.0,
+            "low": 49.7,
+            "high": 50.0
+          },
+          "callback_fps": {
+            "median": 47.2,
+            "p95": 47.7,
+            "low": 46.9,
+            "high": 47.7
+          },
+          "av_ms": {
+            "median": 45.0,
+            "p95": 59.5,
+            "low": 17.0,
+            "high": 59.5
+          },
+          "av_p95": {
+            "median": 174.0,
+            "p95": 243.0,
+            "low": 61.0,
+            "high": 243.0
+          },
+          "detail": {
+            "median": 185.09,
+            "p95": 186.74,
+            "low": 178.79,
+            "high": 186.74
+          },
+          "mbps": {
+            "median": 2.161,
+            "p95": 5.81,
+            "low": 0.803,
+            "high": 5.81
+          },
+          "burst_peak": {
+            "median": 13100.0,
+            "p95": 33797.0,
+            "low": 13010.0,
+            "high": 33797.0
+          },
+          "max_gap_ms": {
+            "median": 208.5,
+            "p95": 317.0,
+            "low": 50.0,
+            "high": 317.0
+          },
+          "freezes": 7,
+          "freeze_ms": 1619,
+          "video_lost": 3,
+          "audio_lost": 0,
+          "dropped": 2,
+          "nack_requests": 3,
+          "missed": 0,
+          "speech": 5186,
+          "parallel": 0,
+          "seconds": 320,
+          "concealed": 89946,
+          "probe_gaps": 0,
+          "age_512_1023": 0,
+          "concealed_per_second": 281.08,
+          "freeze_ms_per_minute": 303.56,
+          "freezes_per_minute": 1.31,
+          "media_incidents": [
+            {
+              "run": "6a1ac8d1af4e-ordinary",
+              "submit_fps": 49.9,
+              "freezes": 3,
+              "freeze_ms": 626,
+              "video_lost": 0,
+              "audio_lost": 0,
+              "dropped": 0
+            },
+            {
+              "run": "6402ffe81e14-ordinary",
+              "submit_fps": 49.9,
+              "freezes": 2,
+              "freeze_ms": 442,
+              "video_lost": 0,
+              "audio_lost": 0,
+              "dropped": 2
+            },
+            {
+              "run": "4fa7f9955060-ordinary",
+              "submit_fps": 49.7,
+              "freezes": 2,
+              "freeze_ms": 551,
+              "video_lost": 3,
+              "audio_lost": 0,
+              "dropped": 0
+            }
+          ]
+        }
+      },
+      "percent": {
+        "firstMs": {
+          "median": 0.0,
+          "p95": -23.07
+        },
+        "renderMs": {
+          "median": 8.11,
+          "p95": 20.9
+        }
+      },
+      "parallel_review": false,
+      "media_review": true,
+      "latency_review": true
+    }
+  },
+  "excluded": []
+}
