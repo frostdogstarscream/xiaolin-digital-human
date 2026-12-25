@@ -49,6 +49,7 @@ SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'grace': ('b4early','b4grace'),
             'opus': ('b4slice','b4slice'),
             'pressure': ('b4slice','b4slice'),
+            'display': ('b4slice','b4slice'),
             'receiver': ('b4slice','b4slice'),
             'clock': ('b4slice','b4clock'),
             'main': ('b4slice','b4main'), 'rates': ('b4slice','b4rates'),
@@ -65,6 +66,30 @@ def verify_switch(row, switch, enabled):
             or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
         raise ValueError('Unverified runtime switch '+row['run'])
+    if switch=='display':
+        if (row.get('display_result')!=('measured' if enabled else 'off')
+                or row.get('mode') not in ('ordinary','calibrated')
+                or row.get('margin_enabled')!='False' or row.get('early_enabled')=='True'
+                or row.get('relay_start') or row.get('repair_meter') or row.get('meter_result')):
+            raise ValueError('Unexpected display measurement '+row['run'])
+        if enabled:
+            fields=('matched','callbacks','submissions','submitted_without_callback',
+                    'rtp_valid','rtp_steps','rtp_excess','submission_excess','total_delta',
+                    'dropped_delta','raf_intervals')
+            m={k:int(row.get('display_'+k) or -1) for k in fields}
+            frames=int(row.get('frames') or 0)
+            if (min(m.values())<0 or row.get('display_rtp_unknown')!='0'
+                    or not 100<=m['matched']<=min(frames,m['callbacks'])
+                    or m['matched']*100<98*max(frames,m['callbacks'])
+                    or m['submissions']!=m['callbacks']-1+m['submitted_without_callback']
+                    or m['rtp_valid']!=m['callbacks']-1 or not m['raf_intervals']
+                    or m['rtp_steps']-m['submissions']!=m['rtp_excess']-m['submission_excess']
+                    or not 0<=m['dropped_delta']<=m['total_delta'] or not m['total_delta']):
+                raise ValueError('Incomplete display evidence '+row['run'])
+        elif any(v for k,v in row.items() if k.startswith('display_') and k!='display_result'):
+            raise ValueError('Display measurement in control '+row['run'])
+    elif row.get('display_result'):
+        raise ValueError('Unexpected display trial '+row['run'])
     if switch=='opus':
         if (row.get('opus_result')!=('guard' if enabled else 'control')
                 or row.get('opus_traced')!='False' or not row.get('windows')
