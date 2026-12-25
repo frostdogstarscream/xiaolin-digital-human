@@ -59,5 +59,8 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
                     func(root)
                 with patch.object(type(root),'is_relative_to',return_value=True):
                     func(root)
+                patched=(dst/'gateway50.py').read_text('utf-8')
+                self.assertIn('self._attach_legacy_media(aid,AVATARS,check_alignment=True)',patched)
+                self.assertIn("if routes is not None:raise RuntimeError('Unsupported lab renderer')",patched)
                 with patch.object(type(root),'is_relative_to',return_value=True),self.assertRaises(ValueError):
                     func(root)

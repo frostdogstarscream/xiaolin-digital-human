@@ -43,8 +43,8 @@ import aiohttp
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parent/'presenter-v2-1080'))
 sys.path.insert(0,str(HERE.parent/'presenter-50fps'))
-from media_session import MediaSession
-from livetalking_media import LegacyBindings, LiveMedia, RUNTIME_ROOT
+from media_session import MediaSession, ServerMediaRoutes, ServerRequest
+from livetalking_media import LegacyBindings, RUNTIME_ROOT
 from render_backend import RenderLoader
 from video_encoder import configure
 configure()
@@ -388,6 +388,31 @@ class Session(LegacyBindings, VoiceInteraction):
             clock.notices.clear()
             clock.sender=None
 
+    async def _attach_registered_media(self, routes, avatar):
+        owner = weakref.ref(self)
+
+        def current(s):
+            return (s is not None and not s.closed and s.gateway.owner is s
+                    and s.gateway.media_routes is routes and s.current_avatar_id() == avatar)
+
+        def publish(event):
+            s = owner()
+            if current(s) and s.media is not None:
+                s._schedule_playback(event)
+
+        def callback(event):
+            s = owner()
+            if s is not None and not s.closed:
+                s.gateway.loop.call_soon_threadsafe(publish, event)
+
+        media = await self.lifetime.acquire_media(routes.open(ServerRequest(avatar, self.id, callback)))
+        if not current(self) or self.media is not None:
+            # The producer can finish even after an allocation was cancelled.
+            # Its tracks have never been handed to a peer.
+            await self.lifetime.discard_unattached(media)
+            raise web.HTTPConflict(text="Session expired")
+        self.media = media
+
     async def offer(self,data):
         if (not isinstance(data,dict) or data.get("type","offer")!="offer"
                 or not isinstance(data.get("sdp"),str) or not data["sdp"].strip()):
@@ -396,33 +421,24 @@ class Session(LegacyBindings, VoiceInteraction):
             if self.closed or self.pc or self.gateway.owner is not self:
                 raise web.HTTPConflict(text="Session inactive or already connected")
             try:
-                owner = weakref.ref(self)
-                def callback(event):
-                    current = owner()
-                    if current is not None and not current.closed:
-                        current.gateway.loop.call_soon_threadsafe(current._schedule_playback,event)
                 aid=self.current_avatar_id()
-                renderer=self.gateway.renderer
-                opt=renderer.options(self.id,aid)
-                if kiosk.PEIZONG and getattr(self,'acceptance',False):
-                    opt.check_alignment=True
-                if self.validation:
-                    opt.check_alignment=True
-                    if Path('/formal/.validating').read_bytes()==b'control':
-                        opt.r=10
-                self.media=LiveMedia.open(
-                    renderer,opt,callback,aid,
-                    optimized=(kiosk.PEIZONG or AVATARS==('xiaolin',))
-                              and self.gateway.settings.value['lipsync_backend']=='wav2lip',
-                    advance_idle=(getattr(self,'acceptance',False) and renderer.backend=='dit-v2'
-                                  and getattr(self.gateway.transport,'trial','') in ('headstart','combo','stable','b3')),
-                    monitor=getattr(self,'performance',None) if kiosk.PEIZONG else None,
-                    validation=getattr(self,'acceptance',False))
+                routes=getattr(self.gateway,'media_routes',None)
+                if routes is None:
+                    self._attach_legacy_media(aid,AVATARS)
+                else:
+                    if not isinstance(routes,ServerMediaRoutes):
+                        raise TypeError("Expected a host render binding")
+                    await self.lifetime.negotiate(self._attach_registered_media(routes,aid))
+                    if (self.closed or self.gateway.owner is not self or self.gateway.media_routes is not routes
+                            or self.current_avatar_id()!=aid):
+                        raise web.HTTPConflict(text="Session expired")
                 tracks=server_tracks(self.media)
                 self.pc=rtc_manager.RTCPeerConnection()
                 data,_=prepare_local_offer(data)
                 await self.lifetime.negotiate(negotiate_media(self.pc,tracks,data['sdp'],self.video_preparation,policy=getattr(self.gateway,'transport',None)))
-                if self.closed or self.gateway.owner is not self:
+                if (self.closed or self.gateway.owner is not self or
+                        getattr(self.gateway,'media_routes',None) is not routes or
+                        (routes is not None and self.current_avatar_id()!=aid)):
                     raise web.HTTPConflict(text="Session expired")
                 self.video_codec=selected_video_codec(self.pc.localDescription.sdp)
                 return dict(type='answer',sdp=self.pc.localDescription.sdp)
@@ -1381,7 +1397,10 @@ class Session(LegacyBindings, VoiceInteraction):
 
 
 class Gateway:
-    def __init__(self,*,knowledge_backends=None,identity_resolver=None):
+    def __init__(self,*,knowledge_backends=None,identity_resolver=None,media_routes=None):
+        if media_routes is not None and not isinstance(media_routes,ServerMediaRoutes):
+            raise TypeError("Expected a host render binding")
+        self.media_routes=media_routes
         self.knowledge_backends=knowledge_backends
         self.identity_resolver=identity_resolver
         self.lifecycle_counts=Counter()
@@ -1471,7 +1490,8 @@ class Gateway:
             except Exception:pass
         return pcm
     async def _warm_welcome_cache(self):
-        aids=self.assets.available_avatars() if hasattr(self.assets,'available_avatars') else ['xiaolin']
+        aids=([self.settings.value['avatar_id']] if getattr(self,'media_routes',None) is not None
+              else self.assets.available_avatars() if hasattr(self.assets,'available_avatars') else ['xiaolin'])
         for aid in aids:
             for phrase in (SHORT_WELCOME,)+WELCOME_RESPONSES+FILLER_PHRASES:
                 try:await self.get_welcome_pcm(phrase,avatar_id=aid)
@@ -1523,6 +1543,22 @@ class Gateway:
         if not self.needs_knowledge_bridge():return
         from knowledge_bridge import KnowledgeBridge
         self.router.knowledge_bridge=KnowledgeBridge(self.router,self.knowledge_backends or {},self.identity_resolver)
+    async def _prepare_media(self,cfg):
+        if self.media_routes is not None:
+            # A mounted producer owns its own models. No fallback to the
+            # legacy GPU, warmup, profile-specific poster or codec setup.
+            self.media_routes.describe(cfg['avatar_id'])
+            self.preopen_video=False
+            self.posters={}
+            self.poster_jpeg=b''
+            return
+        self.renderer=await self.render_loader.prepare(cfg['lipsync_backend'],cfg['avatar_id'])
+        self.assets=self.renderer.assets
+        selected=self.configure_video(self.settings.value['lipsync_backend'])
+        self.preopen_video=(kiosk.PEIZONG and selected=='h264_nvenc'
+                            and self.settings.value['lipsync_backend']=='wav2lip'
+                            and os.getenv('PEIZONG_PREOPEN_NVENC','1')=='1')
+        self._build_posters()
     async def startup(self,app):
         from aiortc import rtcrtpsender
         self.rtp_history=self.transport.history(rtcrtpsender,dedicated=kiosk.PEIZONG)
@@ -1540,13 +1576,7 @@ class Gateway:
                     raise RuntimeError('Knowledge database missing for '+aid)
         self.loop=asyncio.get_running_loop()
         cfg=self.settings.value
-        self.renderer=await self.render_loader.prepare(cfg['lipsync_backend'],cfg['avatar_id'])
-        self.assets=self.renderer.assets
-        selected=self.configure_video(self.settings.value['lipsync_backend'])
-        self.preopen_video=(kiosk.PEIZONG and selected=='h264_nvenc'
-                            and self.settings.value['lipsync_backend']=='wav2lip'
-                            and os.getenv('PEIZONG_PREOPEN_NVENC','1')=='1')
-        self._build_posters()
+        await self._prepare_media(cfg)
         self.http=aiohttp.ClientSession(trust_env=False);self.router=Router(self.settings,self.http,dlog=self.dlog)
         try:self.configure_knowledge()
         except Exception:
@@ -1679,6 +1709,8 @@ class Gateway:
     async def health(self,request):
         session=self.owner
         aid=self.settings.value.get('avatar_id','xiaolin')
+        routes=getattr(self,'media_routes',None)
+        spec=routes.describe(aid) if routes is not None else None
         bundle=self.assets.bundle(aid) if hasattr(self.assets,'bundle') else self.assets
         cur_voice=voice_for(aid,self.settings.value['model'])
         mat_ver=(bundle.transition_plan.get('version') if getattr(bundle,'transition_plan',None) else None)
@@ -1692,18 +1724,19 @@ class Gateway:
             rtp_history_packets=getattr(self,'rtp_history',None),
             release_id=os.getenv('MULTI_AVATAR_RELEASE_ID'),
             avatar_id=aid,
-            avatars=self.assets.available_avatars() if hasattr(self.assets,'available_avatars') else ['xiaolin'],
+            avatars=[aid] if spec else self.assets.available_avatars() if hasattr(self.assets,'available_avatars') else ['xiaolin'],
             model=self.settings.value['model'],
             dialogue_mode=self.settings.value.get('dialogue_mode','qwen_realtime'),
             voice=cur_voice,
-            profile='presenter-formal-50fps',
-            video_fps=self.renderer.fps,render_resources=self.renderer.summary(),
+            profile='registered-server' if spec else 'presenter-formal-50fps',
+            video_fps=spec.fps if spec else self.renderer.fps,
+            render_resources=spec.summary() if spec else self.renderer.summary(),
             transport=self.transport.summary(),
             material_version=mat_ver,
-            lipsync_backend=self.settings.value['lipsync_backend'],
-            lipsync_decoder='original',
-            lipsync_model=l_model,
-            precision=str(getattr(self.assets,'dtype','fp16')),
+            lipsync_backend=spec.backend if spec else self.settings.value['lipsync_backend'],
+            lipsync_decoder=None if spec else 'original',
+            lipsync_model=None if spec else l_model,
+            precision=None if spec else str(getattr(self.assets,'dtype','fp16')),
             provider_connected=bool(session and (session.provider or session.fay_active)),
             video_codec=getattr(session,'video_codec',None),
             media_monitor=session.performance.summary() if session and hasattr(session,'performance') else None,
@@ -1821,6 +1854,12 @@ class Gateway:
 
     async def _apply_settings_locked(self,raw_patch):
         async with self.settings_lock:
+            if getattr(self,'media_routes',None) is not None:
+                # A foreign session must never be retargeted by settings.
+                patch=dict(raw_patch or {})
+                if any(k in patch and patch[k]!=self.settings.value[k]
+                       for k in ('avatar_id','lipsync_backend')):
+                    raise ValueError('Host owns this media route')
             if kiosk.PEIZONG:
                 return await self._switch_peizong_model(raw_patch)
             previous_value=self.settings.public()

@@ -128,6 +128,33 @@ class SessionLifetime:
     def background(self, coroutine):
         return follow(self.session, coroutine, self.counts)
 
+    async def acquire_media(self, allocation):
+        """Keep cancellation of the offer independent of the plugin's cleanup."""
+        pending = asyncio.create_task(allocation)
+        try:
+            return await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            # The grant can race the timeout. Even a task that is already
+            # done can own unclaimed buffers and must be inspected.
+            pending.cancel()
+            cleanup = asyncio.create_task(self._retire_allocation(pending))
+            self.late.add(cleanup)
+            cleanup.add_done_callback(self._late_result)
+            raise
+
+    async def _retire_allocation(self, pending):
+        try:
+            media = await pending
+        except asyncio.CancelledError:
+            return
+        self.counts["late_media_allocations"] += 1
+        await self.discard_unattached(media)
+
+    async def discard_unattached(self, media):
+        if await self._step("unattached_stop", lambda: self._stop_player(media), 9):
+            if not media.release():
+                self.counts["media_release_deferred"] += 1
+
     async def negotiate(self, coroutine):
         task = self.negotiating = asyncio.create_task(coroutine)
         try:
@@ -154,8 +181,8 @@ class SessionLifetime:
                 self.counts[stage + "_timeouts"] += 1
                 return
             if not task.cancelled():
-                task.result()
-                return True
+                # Completion alone does not establish that the producer stopped.
+                return task.result() is not False
         except Exception as exc:
             self.counts[stage + "_errors"] += 1
             log.warning("Session cleanup %s failed (%s)", stage, type(exc).__name__)
@@ -247,20 +274,22 @@ class SessionLifetime:
         closed = not s.pc or await self._step("peer_close", s.pc.close, 5)
         # Once the sender has stopped and the render thread has exited, no
         # producer can refill the queues or touch the per-session caches.
-        if stopped and closed and (not s.pc or getattr(s.pc, "connectionState", None) == "closed"):
-            await self._step("media_release", lambda: self._release_media(s), 1)
+        if closed and (not s.pc or getattr(s.pc, "connectionState", None) == "closed"):
+            await self._step("media_release", lambda: self._release_media(s, stopped), 1)
         if not s.ws.closed:
             await self._step("socket_close", lambda: s.ws.close(code=code), 3)
         self.counts["closed"] += 1
 
     @staticmethod
-    async def _release_media(s):
+    async def _release_media(s, stopped):
         if s.pc:
             from rtc_transport import release_peer
             release_peer(s.pc, getattr(s, "video_preparation", None), getattr(s, "performance", None))
-        if s.media and not s.media.release():
+        if s.media and (not stopped or not s.media.release()):
             s.lifetime.counts["media_release_deferred"] += 1
 
     async def _stop_player(self, media):
-        if not await media.stop():
+        if await media.stop() is not True:
             self.counts["render_join_timeouts"] += 1
+            return False
+        return True

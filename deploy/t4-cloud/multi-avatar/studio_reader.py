@@ -65,6 +65,12 @@ def install(root):
         presenter = 'self.media=LiveMedia.open('
     elif presenter not in s:
         presenter = 'self.p=self.gateway.engine.Presenter(opt,self.gateway.assets,callback)'
+    instrumented = "opt.check_alignment=True;" + presenter
+    if 'self._attach_legacy_media(aid,AVATARS)' in s:
+        # The lab only checks the original alignment instrumentation.
+        presenter = "                if routes is None:\n                    self._attach_legacy_media(aid,AVATARS)"
+        instrumented = ("                if routes is not None:raise RuntimeError('Unsupported lab renderer')\n"
+                        "                if routes is None:\n                    self._attach_legacy_media(aid,AVATARS,check_alignment=True)")
     for old,new in (
         ("    origin=request.headers.get('Origin')",
          """    if request.path not in ('/api/health','/api/rtc-config','/api/offer','/ws','/','/demo.js'):raise web.HTTPForbidden()
@@ -72,7 +78,7 @@ def install(root):
         ("        scope=request.query.get('scope','default')",
          """        if request.remote!='127.0.0.1' or request.query.get('scope')!='m31':raise web.HTTPForbidden()
         scope='m31'"""),
-        (presenter, "opt.check_alignment=True;" + presenter),
+        (presenter, instrumented),
         ("        self._warm_task=asyncio.create_task(self._warm_welcome_cache())",
          "        self._warm_task=None;self._weather_task=None\n        return"),
         ("    async def refresh_fay_state(self,max_age=0):",

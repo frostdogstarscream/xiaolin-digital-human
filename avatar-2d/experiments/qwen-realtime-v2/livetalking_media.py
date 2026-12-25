@@ -2,6 +2,8 @@
 import asyncio
 import os
 import threading
+import weakref
+from pathlib import Path
 import time
 
 import engine50 as engine
@@ -192,6 +194,29 @@ class LiveMedia:
 
 class LegacyBindings:
     """Compatibility for old presenter probes. Universal sessions use media."""
+
+    def _attach_legacy_media(self,aid,avatars,*,check_alignment=False):
+        owner = weakref.ref(self)
+        def callback(event):
+            current = owner()
+            if current is not None and not current.closed:
+                current.gateway.loop.call_soon_threadsafe(current._schedule_playback,event)
+        renderer=self.gateway.renderer
+        opt=renderer.options(self.id,aid)
+        if check_alignment or (kiosk.PEIZONG and getattr(self,'acceptance',False)):
+            opt.check_alignment=True
+        if self.validation:
+            opt.check_alignment=True
+            if Path('/formal/.validating').read_bytes()==b'control':
+                opt.r=10
+        self.media=LiveMedia.open(
+            renderer,opt,callback,aid,
+            optimized=(kiosk.PEIZONG or avatars==('xiaolin',))
+                      and self.gateway.settings.value['lipsync_backend']=='wav2lip',
+            advance_idle=(getattr(self,'acceptance',False) and renderer.backend=='dit-v2'
+                          and getattr(self.gateway.transport,'trial','') in ('headstart','combo','stable','b3')),
+            monitor=getattr(self,'performance',None) if kiosk.PEIZONG else None,
+            validation=getattr(self,'acceptance',False))
 
     def _legacy(self):
         if self.media is None:

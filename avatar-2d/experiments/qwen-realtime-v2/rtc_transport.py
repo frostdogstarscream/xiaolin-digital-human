@@ -462,3 +462,18 @@ def recover_video(self, pc, now, row):
     except Exception:
         # Feedback is best effort, including during peer teardown.
         return
+
+
+def run_media_loop(coroutine):
+    """Dedicated entry point for a standalone UDP-only renderer.
+
+    Windows Proactor can lose connection_lost on closing a datagram
+    transport with a final write in flight. Use the same selector style
+    as our Linux WebRTC workers, only in this isolated entry point. Do not
+    change the global event loop policy or use this for subprocess / pipes.
+    """
+    import sys
+    if sys.platform == "win32":
+        with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+            return runner.run(coroutine)
+    return asyncio.run(coroutine)

@@ -76,6 +76,7 @@ class RenderRegistry:
     """Only the host can register factories. Role data cannot import code."""
     def __init__(self):
         self._backends = {}
+        self._issued = weakref.WeakValueDictionary()
 
     def register(self, spec, factory):
         if not isinstance(spec, RenderCapabilities) or not callable(factory):
@@ -89,10 +90,32 @@ class RenderRegistry:
             raise ValueError("Unknown renderer")
         return self._backends[backend][0]
 
-    async def open(self, backend, owner, delivery, *, fps=None, interrupt=False, actions=False):
+    def _reserve(self, media):
+        # Only the registry owns the identity table. Different hosts using
+        # the same plugin must not be allowed to issue each other's tracks.
+        tracks = getattr(media, "tracks", None)
+        items = (media, getattr(tracks, "audio", None), getattr(tracks, "video", None))
+        items = [x for x in items if x is not None]
+        if any(self._issued.get(id(x)) is x for x in items):
+            return False
+        for item in items:
+            weakref.ref(item)
+        for item in items:
+            self._issued[id(item)] = item
+        return True
+
+    async def open(self, backend, owner, delivery, *, fps=None, interrupt=False, actions=False, exclusive=False):
         spec = self.describe(backend).require(delivery, fps=fps, interrupt=interrupt, actions=actions)
+        if exclusive and delivery is not Delivery.SERVER:
+            raise ValueError("Expected engine WebRTC")
         media = await self._backends[backend][1](owner)
+        can_dispose = True
         try:
+            if exclusive and not self._reserve(media):
+                # Stopping a reused media object or shared track could tear
+                # down another session. Deny this allocation without touching it.
+                can_dispose = False
+                raise ValueError("Session output already issued")
             if media.capabilities != spec:
                 raise ValueError("Renderer differs from its registration")
             if delivery is Delivery.SERVER:
@@ -104,7 +127,7 @@ class RenderRegistry:
                 raise ValueError("Unexpected engine tracks")
             return media
         except BaseException:
-            if await media.stop():
+            if can_dispose and await media.stop() is True:
                 media.release()
             raise
 
