@@ -1446,14 +1446,23 @@ class Session(VoiceInteraction):
         await self.lifetime.retire_provider()
         if self.provider is None:
             await self.emit('provider_stopped',listening=self.wake_listening)
+    def _releasable(self):
+        return (self.gateway.transport.standby_release and self.gateway.owner is self
+                and not self.closed and not self.awake and self.wake_listening and not self.provider
+                and not self.fay_active and not self.user_speaking and not self.playback_active
+                and self.idle.is_set() and self.pc and self.player
+                and self.lifetime.negotiating is None)
+
     async def release_standby(self):
         # A receipt belongs only to this trial's current, silent owner.
         # The ordinary WebSocket shutdown path stays in charge on disagreement.
-        if (not self.gateway.transport.standby_release or self.gateway.owner is not self
-                or self.closed or self.awake or not self.wake_listening or self.provider
-                or self.fay_active or self.user_speaking or self.playback_active or not self.idle.is_set()
-                or not self.pc or not self.player or self.lifetime.negotiating is not None):
+        if not self._releasable():
             return False
+        if getattr(self.gateway.transport,'verified_release',False) is True:
+            proof=self.path_proof
+            if (not proof or not await proof.retired() or proof is not self.path_proof
+                    or not self._releasable()):
+                return False
         await self.close(code=STANDBY_RELEASED)
         return True
 

@@ -45,23 +45,72 @@ def checked_answer(sdp,host):
     return sdp
 
 
+class RouteReceipts:
+    """The two most recent data-only peers on one owner's control socket."""
+    def __init__(self):
+        self.rounds=deque(maxlen=2)
+
+    def begin(self,data,now):
+        self.rounds.append(dict(ticket=data['ticket'],tier=data['tier'],started=now,
+                                replied=False,confirmed=None))
+
+    def reply(self,ticket):
+        if self.rounds and self.rounds[-1]['ticket']==ticket:
+            self.rounds[-1]['replied']=True
+
+    def finish(self,data,now):
+        if self.rounds and data.get('ticket')==self.rounds[-1]['ticket']:
+            r=self.rounds[-1]
+            # A single receipt after the return packet, within the same check.
+            r['confirmed']=(r['confirmed'] is None and r['replied']
+                            and data.keys()=={'type','ticket','verified'}
+                            and data['verified'] is True and 0<=now-r['started']<=3.5)
+
+    def eligible(self,now):
+        if len(self.rounds)!=2:
+            return False
+        a,b=self.rounds
+        # Browser rounds are 30–60 s apart, with separate clocks for the
+        # preliminary mapping and for the actual data-only exchange.
+        return (a['confirmed'] is True and b['confirmed'] is True and a['ticket']!=b['ticket']
+                and a['tier']==b['tier'] and 25<=b['started']-a['started']<=65
+                and 0<=now-b['started']<=4)
+
+
 class StandbyProof:
     """At most one disposable peer and two attempts per 25 seconds per session."""
-    def __init__(self,host,ready,background,emit,*,clock=time.monotonic):
+    def __init__(self,host,ready,background,emit,*,clock=time.monotonic,verified_release=False,
+                 validating=lambda:True):
         self.host=str(IPv4Address(host))
         self.ready=ready
         self.background=background
         self.emit=emit
         self.clock=clock
+        self.validating=validating
         self.starts=deque()
+        self.receipts=RouteReceipts() if verified_release is True else None
         self.current=None
         self.task=None
         self.counts=dict(started=0,opened=0,replied=0,closed=0,failed=0,denied=0)
+
+    async def retired(self):
+        # Do not cancel a peer in the middle of its closing handshake. If it
+        # takes too long, keep the ordinary browser retry, without a receipt.
+        owner=self.task
+        if not self.receipts or not owner or not self.validating() or not self.receipts.eligible(self.clock()):
+            return False
+        if not owner.done():
+            await asyncio.wait([owner],timeout=.25)
+        return (self.task is owner and owner.done() and not owner.cancelled() and owner.exception() is None
+                and self.current is None and 2<=self.counts['opened']==self.counts['closed']
+                and self.validating() and self.receipts.eligible(self.clock()))
 
     def accept(self,data):
         if type(data) is not dict:
             return False
         if data.get('type')=='route_done':
+            if self.receipts:
+                self.receipts.finish(data,self.clock())
             if self.current and self.current[0]==data.get('ticket'):
                 self.current[1].set()
                 return True
@@ -82,6 +131,8 @@ class StandbyProof:
             self.counts['denied']+=1
             return False
         self.starts.append(now)
+        if self.receipts:
+            self.receipts.begin(data,now)
         self.current=(data['ticket'],asyncio.Event())
         self.task=self.background(self._run(sdp,*self.current,self.task if closing else None))
         self.counts['started']+=1
@@ -100,6 +151,8 @@ class StandbyProof:
             await asyncio.wait_for(self._exchange(pc,sdp,ticket,done),3.5)
         except Exception:
             self.counts['failed']+=1
+            if self.receipts:
+                self.receipts.rounds.clear()
         finally:
             if self.current and self.current[1] is done:
                 self.current=None
@@ -130,6 +183,8 @@ class StandbyProof:
                 sent=True
                 channel.send('ok:'+ticket)
                 self.counts['replied']+=1
+                if self.receipts:
+                    self.receipts.reply(ticket)
 
             channel.on('close',done.set)
 
@@ -153,7 +208,9 @@ def enabled(policy,flag,*,root=None):
     root=Path('/formal') if root is None else root
     if not flag or policy.trial!='b3' or not (root/'.validating').is_file() or (root/'activated.json').exists():
         return False
-    if (flag!='1' or not policy.slice_tcp or not policy.relay_recovery or policy.standby_release
+    verified=getattr(policy,'verified_release',False) is True
+    if (flag!='1' or not policy.slice_tcp or not policy.relay_recovery
+            or policy.standby_release is not verified
             or policy.stats_timeout or not policy.bundle_host):
         raise ValueError('Isolate route proof on the mapped relay recovery trial')
     IPv4Address(policy.bundle_host)
@@ -168,12 +225,16 @@ def bind(owner,origin,*,root=None):
             or not enabled(gateway.transport,'1',root=root)):
         return None
 
+    def validating():
+        return (root/'.validating').is_file() and not (root/'activated.json').exists()
+
     def ready():
         return (gateway.owner is owner and not owner.closed and not owner.ws.closed and not owner.awake
                 and owner.wake_listening and not owner.provider and not owner.fay_active and not owner.user_speaking
                 and not owner.playback_active and owner.idle.is_set() and owner.pc is not None
                 and owner.pc.connectionState=='connected' and owner.player is not None
-                and owner.lifetime.negotiating is None and (root/'.validating').is_file()
-                and not (root/'activated.json').exists())
+                and owner.lifetime.negotiating is None and validating())
 
-    return StandbyProof(gateway.transport.bundle_host,ready,owner.background_task,owner.emit)
+    return StandbyProof(gateway.transport.bundle_host,ready,owner.background_task,owner.emit,
+                        verified_release=getattr(gateway.transport,'verified_release',False) is True,
+                        validating=validating)

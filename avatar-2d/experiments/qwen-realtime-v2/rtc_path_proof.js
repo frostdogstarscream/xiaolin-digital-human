@@ -51,7 +51,7 @@ function policyFor(policy,tier){
   return {iceServers,iceTransportPolicy:policy.iceTransportPolicy,iceCandidatePoolSize:0,bundlePolicy:'max-bundle'};
 }
 
-function client(send,observe=()=>{}){
+function client(send,observe=()=>{},receipt=false){
   let active=null,disposed=false;
   function answer(event){
     if(!active||event?.type!=='route_answer'||active.ticket!==event.ticket)return;
@@ -72,7 +72,10 @@ function client(send,observe=()=>{}){
         if(ended)return;
         ended=true;active=null;
         clearTimeout(timer);clearInterval(watch);
-        if(addressed)try{send({type:'route_done',ticket});}catch{}
+        if(addressed)try{
+          const verified=receipt===true && ok && !disposed && performance.now()<deadline && ready();
+          send({type:'route_done',ticket,...(verified?{verified:true}:{})});
+        }catch{}
         if(ch)ch.onmessage=ch.onopen=ch.onerror=ch.onclose=null;
         if(pc){
           pc.onconnectionstatechange=null;
@@ -154,8 +157,8 @@ function check(controller,pc,now,eligible,transport,config,upgrade,proof){
 
 // A polling interval cannot detect a complete wake/standby cycle between two
 // samples. A signal ends both the in-flight round and any previous vote.
-function watch({controller,pc,eligible,transport,config,upgrade,send,observe}){
-  const proof=client(send,observe);
+function watch({controller,pc,eligible,transport,config,upgrade,send,observe,receipt=false}){
+  const proof=client(send,observe,receipt);
   let generation=0,disposed=false;
   function interrupt(){
     if(disposed)return;

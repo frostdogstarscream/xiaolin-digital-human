@@ -997,7 +997,7 @@ async function connectRtc(prepareVideo=false){
          typeof window.AvatarPathProof?.watch==='function'){
         const proof=demo.pathProof=window.AvatarPathProof.watch({
           controller:smartRoute,pc,eligible:()=>standby()&&demo.listening===true&&owner.readyState===WebSocket.OPEN,
-          transport:AvatarTransport,config,upgrade:promote,
+          transport:AvatarTransport,config,upgrade:promote,receipt:standbyRelease===true,
           send:message=>{
             if(owner!==demo.ws||owner.readyState!==WebSocket.OPEN)throw Error('控制连接已更换');
             owner.send(JSON.stringify(message));

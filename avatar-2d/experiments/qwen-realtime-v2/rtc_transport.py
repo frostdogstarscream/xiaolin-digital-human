@@ -41,6 +41,7 @@ class TransportPolicy:
     wake_delivery: bool = False
     rate_exposure: bool = False
     repair_budget: str = ''
+    verified_release: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -64,7 +65,10 @@ class TransportPolicy:
         if watch and (watch!='1' or recovery!='1'):
             raise ValueError('Stats timeout requires the isolated relay recovery trial')
         release = env.get('AVATAR_RTC_STANDBY_RELEASE','') if trial=='b3' else ''
-        if release and (release!='1' or recovery!='1' or watch):
+        verified = release=='verified'
+        if verified and (env.get('AVATAR_RTC_PATH_PROOF')!='1' or not bundle_host):
+            raise ValueError('Verified retirement requires the mapped two-way route trial')
+        if release and (release not in ('1','verified') or recovery!='1' or watch):
             raise ValueError('Isolate confirmed release on relay recovery')
         deadline = env.get('AVATAR_RTC_PEER_DEADLINE','') if trial=='b3' else ''
         if deadline and (deadline!='1' or recovery!='1' or not bundle_host or watch or release
@@ -135,7 +139,7 @@ class TransportPolicy:
                    relay_start=bool(start),
                    repair_meter=bool(meter),
                    relay_recovery=bool(recovery), stats_timeout=bool(watch),
-                   standby_release=bool(release), peer_deadline=bool(deadline),
+                   standby_release=bool(release), verified_release=verified, peer_deadline=bool(deadline),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
                    rate_exposure=bool(exposure), repair_budget=budget,
                    wake_delivery=bool(wake_delivery), playout_meter=bool(playout), frame_pairs=bool(pairs), send_time=send_time, repair_burst=burst,
@@ -170,6 +174,7 @@ class TransportPolicy:
                     **({'stats_timeout': True} if self.stats_timeout else {}),
                     **({'peer_deadline': True} if self.peer_deadline else {}),
                     **({'standby_release': True} if self.standby_release else {}),
+                    **({'verified_release': True} if self.verified_release else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
                     **({'yield_repeats': True} if self.yield_repeats else {}),
                     **({'trace_sends': True} if self.trace_sends else {}))

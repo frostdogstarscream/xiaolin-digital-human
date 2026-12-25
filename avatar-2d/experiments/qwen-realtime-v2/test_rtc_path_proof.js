@@ -52,7 +52,7 @@ test('actual selected, nominated, bidirectional pair of the requested kind',()=>
   }
 });
 
-function mock(t){
+function mock(t,receipt=false){
   const peers=[],sent=[],results=[];
   const original=global.RTCPeerConnection;
   global.RTCPeerConnection=class{
@@ -68,7 +68,7 @@ function mock(t){
     close(){this.closed=(this.closed||0)+1;}
   };
   t.after(()=>{global.RTCPeerConnection=original;});
-  const client=proof.client(m=>sent.push(m),r=>results.push(r));
+  const client=proof.client(m=>sent.push(m),r=>results.push(r),receipt);
   const answer=ticket=>client.answer({type:'route_answer',sdp:description,ticket});
   return {client,peers,sent,results,answer};
 }
@@ -95,6 +95,23 @@ test('stale receipts, interleaved confirmations and wrong payloads cannot author
   }
   assert.deepEqual(results.map(r=>r.ok),[false,true]);
 });
+test('only successful two-way checks in the dedicated receipt arm are acknowledged',async t=>{
+  const {client,peers,sent,answer}=mock(t,true);
+  for(const mode of ['wrong','no-return','cancel','ok']){
+    const pending=client.confirm(0,direct,()=>true);
+    await tick();
+    const pc=peers.at(-1),ticket=sent.at(-1).ticket;
+    answer(ticket);
+    await tick();
+    if(mode==='no-return')pc.getStats=async()=>new Map();
+    if(mode==='cancel')client.cancel();
+    else await pc.channel.onmessage({data:mode==='wrong'?'ok:wrong':'ok:'+ticket});
+    assert.equal(await pending,mode==='ok');
+    assert.deepEqual(sent.at(-1),{type:'route_done',ticket,...(mode==='ok'?{verified:true}:{})});
+    assert.equal(pc.closed,1);
+  }
+});
+
 test('cancel, disposal, delayed statistics and an exception in eligibility fail closed',async t=>{
   const {client,peers,sent,answer}=mock(t);
   assert.equal(await client.confirm(0,direct,()=>{throw Error('retired');}),false);

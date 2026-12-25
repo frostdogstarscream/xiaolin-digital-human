@@ -46,6 +46,30 @@ class LifetimeTests(unittest.IsolatedAsyncioTestCase):
         await s.close()
         s.ws.close.assert_awaited_once_with(code=4012)
 
+    async def test_verified_standby_checks_the_same_silent_owner_again_after_data_cleanup(self):
+        for change in ('ok', 'no_proof', 'not_retired', 'replace', 'speaking', 'new_owner'):
+            with self.subTest(change=change):
+                s = self.standby()
+                s.gateway.transport.verified_release = True
+
+                async def retire():
+                    if change == 'replace':
+                        s.path_proof = object()
+                    if change == 'speaking':
+                        s.user_speaking = True
+                    if change == 'new_owner':
+                        s.gateway.owner = object()
+                    return change != 'not_retired'
+
+                if change != 'no_proof':
+                    s.path_proof = NS(retired=retire)
+                ok = change == 'ok'
+                self.assertEqual(await s.release_standby(), ok)
+                if not ok:
+                    s.ws.close.assert_not_called()
+                    await s.close()
+                s.ws.close.assert_awaited_once_with(code=4012 if ok else 1000)
+
     async def test_active_or_stale_owner_cannot_request_standby_release(self):
         for attr,value in (("user_speaking",True), ("playback_active",True),
                            ("awake",True),("wake_listening",False),("fay_active",True),
