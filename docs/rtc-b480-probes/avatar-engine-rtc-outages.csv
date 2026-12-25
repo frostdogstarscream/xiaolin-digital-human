@@ -1,0 +1,7 @@
+slot,arm,result,case,deadline,expected_replacement,connecting_ms,checked_ms,restored_ms,proof,close_ms,next_offer_ms,new_frame_ms
+F00,A,measured,linger,0,0,1804,10004,10004,observed,,,
+F01,B,measured,linger,1,1,1802,10003,,observed,6002,1809,9269
+F02,A,measured,blink,0,0,1800,4002,4002,observed,,,
+F03,B,"trace,switch,session,media,voice",blink,1,0,,,,peer_count,,,
+F04,A,measured,second,0,0,1801,10003,10003,observed,,,
+F05,B,measured,second,1,1,1800,10009,,observed,6001,3320,10748

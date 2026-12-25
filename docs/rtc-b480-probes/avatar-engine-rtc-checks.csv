@@ -1,0 +1,7 @@
+run,slot,scenario,min_observations,exit_code,complete_summary,summary_count,reason,trial_idle,site_idle,site,snapshot
+d210a2cf6036-fallback,F00,fallback,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9
+e2fc991ed91a-relay,F01,relay,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9
+230e65e6ff31-fallback,F02,fallback,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9
+24cfea0c32fb-fallback,F03,fallback,3,1,0,,incomplete,True,True,5e6518d2d099,aae7b59d6bf734b9
+6de6816cc7d1-relay,F04,relay,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9
+d4694844964b-relay_tcp,F05,relay_tcp,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9

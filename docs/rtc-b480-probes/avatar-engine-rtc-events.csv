@@ -1,0 +1,11 @@
+run,attempt,selected,tier,probe,ms,readyMs,frameMs,closedMs,injected
+d210a2cf6036-fallback,1,prflx,1,False,730,1672,2263,,
+e2fc991ed91a-relay,1,prflx,1,False,663,1595,2159,8214,
+e2fc991ed91a-relay,2,udp,2,False,10023,11416,11481,,
+230e65e6ff31-fallback,1,prflx,1,False,677,1609,2201,,
+24cfea0c32fb-fallback,1,,1,False,658,1590,,,
+6de6816cc7d1-relay,1,,1,False,662,,,663,True
+6de6816cc7d1-relay,2,udp,2,False,2362,3722,3817,,
+d4694844964b-relay_tcp,1,,1,False,648,,,648,True
+d4694844964b-relay_tcp,2,udp,2,False,2359,3739,3826,10095,
+d4694844964b-relay_tcp,3,tcp,3,False,13415,14768,14842,,

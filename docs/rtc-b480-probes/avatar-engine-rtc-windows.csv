@@ -1,0 +1,10 @@
+run,window,time_ms,reasons
+d4694844964b-relay_tcp,16,1798229679340,video_lost
+d4694844964b-relay_tcp,18,1798229681311,video_lost
+d4694844964b-relay_tcp,19,1798229682315,video_lost
+d4694844964b-relay_tcp,23,1798229686301,freezeCount|video_lost|audio_lost|presentation|reception
+d4694844964b-relay_tcp,24,1798229687322,video_lost
+d4694844964b-relay_tcp,26,1798229689347,video_lost|audio_lost
+d4694844964b-relay_tcp,27,1798229690313,presentation
+d4694844964b-relay_tcp,31,1798229694302,freezeCount|video_lost|audio_lost|presentation|reception
+d4694844964b-relay_tcp,32,1798229695303,video_lost|presentation|reception

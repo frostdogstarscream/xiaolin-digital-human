@@ -1,0 +1,7 @@
+﻿slot,mode,arm,status,overflow,route_ok,decode_fps,submit_fps,callback_fps,dropped,freezes,freeze_ms,max_gap_ms,callbacks,intervals,resets,submitted_steps,skipped,span_ms,multi,multi_through50,multi_51_120,multi_over120,multi_unknown,present_over120,receive_ge140,receive_lt140,receive_unknown,expected_same,expected_over120,expected_reversed,missing_expected,trace_submit,trace_callbacks,present_p95,present_max,expected_p95,expected_max
+F00,fallback,A,ok,0,1,50,49.9,47.9,0,0,0,50,2239,2238,0,2346,108,47002,106,105,1,0,0,0,0,0,0,96,0,0,0,49.913,47.615,32,77,34,83
+F01,relay,B,ok,0,1,49.9,49.9,47.4,0,0,0,50,2094,2092,1,2195,103,44009,103,103,0,0,0,0,0,0,0,23,0,0,0,49.876,47.536,32,51,34,72
+F02,fallback,A,ok,0,1,49.9,49.9,47.6,0,0,0,50,2298,2297,0,2416,119,48383,119,119,0,0,0,0,0,0,0,107,0,0,0,49.935,47.475,32,55,34,73
+F03,fallback,B,unmeasured,0,0,,,,,,,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,,,
+F04,relay,A,ok,0,1,49.9,49.9,47.3,0,0,0,50,2268,2267,0,2388,121,47859,120,120,0,0,0,0,0,0,0,2,0,0,0,49.897,47.368,32,61,34,75
+F05,relay_tcp,B,ok,0,1,49,49,45.5,0,2,653,350,2015,2013,1,2147,134,43593,105,99,3,3,0,4,1,2,1,83,3,0,0,49.251,46.177,32,349,34,350

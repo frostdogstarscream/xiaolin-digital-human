@@ -1,0 +1,9 @@
+kind,batch,mode,arm,position,count,over3s,flagged,slower,sound_median,sound_p95,stop_median,stop_p95,model_median,model_p95,render_median,render_p95,after_notice_median,after_notice_p95,create_median,create_p95,after_create_median,after_create_p95,residual_median,residual_p95
+position,rtc-b480-probes,fallback,A,1,2,0,0,,2125.5,2281,699.0,700,991.5,1132,226.0,249,210.0,218,335.5,490,656.0,669,-1.0,0
+position,rtc-b480-probes,fallback,A,2,4,0,0,,1910.0,1980,726.0,751,673.0,861,242.0,262,243.5,337,161.0,172,512.0,706,0.5,2
+position,rtc-b480-probes,relay,A,1,1,0,0,,2290,2290,702,702,1120,1120,229,229,223,223,465,465,656,656,16,16
+position,rtc-b480-probes,relay,A,2,2,0,0,,1980.0,2050,764.0,775,754.0,886,241.0,246,221.0,299,136.5,154,617.5,732,0.0,0
+position,rtc-b480-probes,relay,B,1,1,0,0,,2210,2210,707,707,1091,1091,204,204,208,208,493,493,598,598,0,0
+position,rtc-b480-probes,relay,B,2,2,0,0,,1886.0,2072,740.0,744,699.0,805,214.5,234,232.5,288,167.5,180,531.0,625,0.0,1
+position,rtc-b480-probes,relay_tcp,B,1,1,0,0,,2300,2300,732,732,1086,1086,227,227,255,255,434,434,651,651,0,0
+position,rtc-b480-probes,relay_tcp,B,2,2,0,0,,2160.0,2420,714.5,749,953.0,1167,212.5,222,278.5,369,210.5,229,742.5,938,1.5,2

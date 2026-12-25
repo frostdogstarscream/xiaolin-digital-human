@@ -1,0 +1,7 @@
+slot,status_ok,transition_ok,evidence,players,same_peak_ms,same_ge120,old_last_ms,closed_ms,first_description_ms,final_description_ms,ready_ms,first_present_ms,callback_ms,before_close_ms,next_description_ms,retry_ms,connect_ms,to_frame_ms,callback_offset_ms,gap_ms,close_to_callback_ms
+F00,1,,steady,1,77,0,,,,,,,,,,,,,,,
+F01,1,,handoff,2,51,0,8188,8214,10023,10023,11416,11475,11481,26,1809,0,1393,59,6,3287,3267
+F02,1,,steady,1,55,0,,,,,,,,,,,,,,,
+F03,0,,partial_peer,,,,,,,,,,,,,,,,,,
+F04,1,,steady,1,61,0,,,,,,,,,,,,,,,
+F05,1,,handoff,2,349,4,10086,10095,13415,13415,14768,14838,14842,9,3320,0,1353,70,4,4752,4747

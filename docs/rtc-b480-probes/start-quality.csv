@@ -1,0 +1,7 @@
+slot,run,build,block,mode,config,status,evidence,windows,span_ms,mean_kbps,under_limit,low,initial_peak_bytes,peak_bytes,sent,received,decoded,video_lost,video_lost_windows,audio_lost,audio_lost_windows,freezeCount,freezeCount_windows,freeze_ms,freeze_ms_windows,rtt_ms,rtt_ms_windows,audio_buffer_ms,audio_buffer_ms_windows,video_buffer_ms,video_buffer_ms_windows
+F00,d210a2cf6036-fallback,149303e7af11,probe0,fallback,b4upgrade,ok,ok,4,3999,469.55,4,1,48227,48227,709,200,200,0,4,0,4,0,4,0,4,20,4,51,4,41,4
+F01,e2fc991ed91a-relay,149303e7af11,probe1,relay,b4upgrade,ok,ok,4,3999,3089.69,2,0,39136,48227,245,200,202,0,4,0,4,0,4,0,4,28,4,50,4,50,4
+F02,230e65e6ff31-fallback,149303e7af11,probe2,fallback,b4upgrade,ok,ok,4,4001,450.73,4,1,48155,48155,459,200,200,0,4,0,4,0,4,0,4,23,4,54,4,39,4
+F03,24cfea0c32fb-fallback,149303e7af11,probe3,fallback,b4upgrade,unmeasured,missing,0,,,,,,,,,,,0,,0,,0,,0,,0,,0,,0
+F04,6de6816cc7d1-relay,149303e7af11,probe4,relay,b4upgrade,ok,ok,4,4000,418.75,4,1,48155,48155,729,200,200,0,4,0,4,0,4,0,4,21,4,59,4,44,4
+F05,d4694844964b-relay_tcp,149303e7af11,probe5,relay_tcp,b4upgrade,ok,ok,4,3999,8007.5,0,0,34998,52129,227,200,200,0,4,0,4,0,4,0,4,23,4,60,4,51,4
