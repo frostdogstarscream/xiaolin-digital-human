@@ -1,0 +1,10 @@
+frame,presentation_ms,present_gap_ms,receive_gap_ms,skipped,decoder_ms,scheduler_overlap_ms,evidence,samples,coverage_ms,prior_samples,rx_kbps,prior_kbps,rx_packets,rx_errors,rx_drops
+470,13898,249,270,0,1,0,no_arrivals,4,183,39,0.0,12576.06,0,0,0
+5001,104442,106,225,1,2,0,traffic_observed,3,151,38,1296.16,11769.9,19,0,0
+17353,351571,172,266,0,2,0,low_arrivals,3,138,39,49.97,11791.04,5,0,0
+17481,354098,137,278,0,1,0,low_arrivals,4,198,39,6.06,8356.11,3,0,0
+20663,417700,192,277,4,1,0,low_arrivals,4,201,39,2.15,5577.69,1,0,0
+20677,418017,149,258,0,1,0,no_arrivals,3,138,38,0.0,5135.06,0,0,0
+20686,418344,290,306,0,1,0,low_arrivals,5,244,39,2.46,5184.37,1,0,0
+20735,419484,461,525,0,1,0,unstable_reference,9,461,39,0.0,4521.58,0,0,0
+22658,457630,153,289,1,1,0,low_arrivals,5,230,39,18.16,11612.02,6,0,0

@@ -1,0 +1,5 @@
+run,slot,arm,block,mode,status,tcp_ms,tcp_bytes,tcp_mbps,startup_frames,startup_rtp_bytes,feedback_frames,exit_reason,early_windows,early_audio_buffer_peak,early_video_buffer_peak,early_rtt_peak,early_freeze_ms,later_freeze_ms,first_ms,browser_ms
+6763be28f85f-idle,V00,B,V0,idle,ok,,,,,,,,6,68,50,29,0,738,2040,211
+90c032b5cd47-radio,V01,B,V1,radio,ok,,,,,,,,6,84,50,23,0,1663,2470,261
+a2188f78986b-radio,V02,B,V2,radio,ok,,,,,,,,6,70,56,27,0,1180,2979,444
+dd3c30b682db-radio,V03,B,V3,radio,ok,,,,,,,,6,51,50,21,0,179,2421,182

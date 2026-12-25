@@ -1,0 +1,5 @@
+series,index,coverage,browser_count,browser_ms,recorded,measured_ms,server_count,server_ms,delta_count,delta_ms,trace,segments,checkpoints,missing,withheld,submitted_unmatched,unseen_count,unseen_ms
+rtc-b460,1,comparable,3,738,104,103999,3,738,0,0,absent,,,,,,,
+rtc-b460,2,comparable,10,2462,537,537002,7,1663,3,799,absent,,,,,,,
+rtc-b460,3,comparable,4,1180,539,538997,4,1180,0,0,absent,,,,,,,
+rtc-b460,4,comparable,1,179,538,538008,1,179,0,0,absent,,,,,,,

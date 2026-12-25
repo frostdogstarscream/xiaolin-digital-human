@@ -1,0 +1,8 @@
+kind,batch,mode,arm,position,count,over3s,flagged,slower,sound_median,sound_p95,stop_median,stop_p95,model_median,model_p95,render_median,render_p95,after_notice_median,after_notice_p95,create_median,create_p95,after_create_median,after_create_p95,residual_median,residual_p95
+position,rtc-b460,idle,B,1,1,0,0,,2040,2040,729,729,894,894,206,206,211,211,451,451,443,443,0,0
+position,rtc-b460,idle,B,2,5,0,2,,2120,2460,719,979,829,1322,208,253,251,672,211,487,625,834,0,2
+position,rtc-b460,radio,B,1,3,0,1,,2470,2979,857,990,1250,1558,232,284,261,444,497,758,753,800,0,1
+position,rtc-b460,radio,B,2,15,0,0,,2072,2479,734,802,831,1218,220,268,261,355,174,473,622,1059,0,3
+paired,rtc-b460,idle,B,1,1,,0,0,-420,-420,25,25,-428,-428,4,4,-19,-19,-36,-36,-391,-391,-2,-2
+paired,rtc-b460,idle,B,2,1,,1,0,-201,-201,-237,-237,-55,-55,45,45,-222,-222,-49,-49,-6,-6,268,268
+paired,rtc-b460,idle,B,3,1,,1,0,-581,-581,-25,-25,-193,-193,27,27,-421,-421,-15,-15,-178,-178,31,31

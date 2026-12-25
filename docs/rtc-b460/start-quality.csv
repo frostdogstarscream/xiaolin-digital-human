@@ -1,0 +1,5 @@
+slot,run,build,block,mode,config,status,evidence,windows,span_ms,mean_kbps,under_limit,low,initial_peak_bytes,peak_bytes,sent,received,decoded,video_lost,video_lost_windows,audio_lost,audio_lost_windows,freezeCount,freezeCount_windows,freeze_ms,freeze_ms_windows,rtt_ms,rtt_ms_windows,audio_buffer_ms,audio_buffer_ms_windows,video_buffer_ms,video_buffer_ms_windows
+V00,6763be28f85f-idle,be931da50635,V0,idle,b4slice,ok,ok,4,3999,4470.04,2,0,39254,48155,208,200,200,0,4,0,4,0,4,0,4,29,4,54,4,50,4
+V01,90c032b5cd47-radio,be931da50635,V1,radio,b4slice,ok,ok,4,4000,4531.29,2,0,39156,44850,209,200,200,0,4,0,4,0,4,0,4,23,4,47,4,50,4
+V02,a2188f78986b-radio,be931da50635,V2,radio,b4slice,ok,ok,4,4000,8230.87,0,0,39285,48300,208,199,199,0,4,0,4,0,4,0,4,27,4,60,4,50,4
+V03,dd3c30b682db-radio,be931da50635,V3,radio,b4slice,ok,ok,4,3999,4456.29,2,0,39358,48227,208,200,200,0,4,0,4,0,4,0,4,21,4,50,4,50,4

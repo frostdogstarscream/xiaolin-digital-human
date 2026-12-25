@@ -1,0 +1,100 @@
+{
+  "V00": {
+    "other": {
+      "n": 94,
+      "freezes": 3,
+      "ms": 738,
+      "lost": 0,
+      "audio": 0,
+      "burst": 0,
+      "long_receive": 5,
+      "total_ms": 93998
+    },
+    "near": {
+      "n": 10,
+      "freezes": 0,
+      "ms": 0,
+      "lost": 0,
+      "audio": 0,
+      "burst": 0,
+      "long_receive": 1,
+      "total_ms": 10001
+    }
+  },
+  "V01": {
+    "other": {
+      "n": 487,
+      "freezes": 7,
+      "ms": 1663,
+      "lost": 2,
+      "audio": 0,
+      "burst": 0,
+      "long_receive": 14,
+      "total_ms": 487005
+    },
+    "near": {
+      "n": 45,
+      "freezes": 0,
+      "ms": 0,
+      "lost": 0,
+      "audio": 0,
+      "burst": 0,
+      "long_receive": 3,
+      "total_ms": 44998
+    },
+    "uncertain": {
+      "n": 5,
+      "freezes": 0,
+      "ms": 0,
+      "lost": 0,
+      "audio": 0,
+      "burst": 0,
+      "long_receive": 1,
+      "total_ms": 4999
+    }
+  },
+  "V02": {
+    "other": {
+      "n": 494,
+      "freezes": 4,
+      "ms": 1180,
+      "lost": 3,
+      "audio": 0,
+      "burst": 0,
+      "long_receive": 6,
+      "total_ms": 494001
+    },
+    "near": {
+      "n": 45,
+      "freezes": 0,
+      "ms": 0,
+      "lost": 0,
+      "audio": 0,
+      "burst": 0,
+      "long_receive": 1,
+      "total_ms": 44996
+    }
+  },
+  "V03": {
+    "other": {
+      "n": 493,
+      "freezes": 1,
+      "ms": 179,
+      "lost": 63,
+      "audio": 2,
+      "burst": 0,
+      "long_receive": 5,
+      "total_ms": 493006
+    },
+    "near": {
+      "n": 45,
+      "freezes": 0,
+      "ms": 0,
+      "lost": 0,
+      "audio": 0,
+      "burst": 0,
+      "long_receive": 0,
+      "total_ms": 45002
+    }
+  }
+}

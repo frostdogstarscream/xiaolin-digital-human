@@ -1,0 +1,4 @@
+batch,slot,mode,arm,status,pair,first,repeat,clean,sound,stop,model,render,after_notice,create,after_create,residual
+rtc-b460,V00,idle,B,ok,1,2040,2460,1,-420,25,-428,4,-19,-36,-391,-2
+rtc-b460,V00,idle,B,ok,2,1919,2120,0,-201,-237,-55,45,-222,-49,-6,268
+rtc-b460,V00,idle,B,ok,3,1820,2401,0,-581,-25,-193,27,-421,-15,-178,31

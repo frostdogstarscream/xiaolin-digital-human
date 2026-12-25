@@ -1,0 +1,5 @@
+run,slot,scenario,min_observations,exit_code,complete_summary,summary_count,reason,trial_idle,site_idle,site,snapshot
+6763be28f85f-idle,V00,idle,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+90c032b5cd47-radio,V01,radio,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+a2188f78986b-radio,V02,radio,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+dd3c30b682db-radio,V03,radio,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9

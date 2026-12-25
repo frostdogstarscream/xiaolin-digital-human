@@ -1,0 +1,5 @@
+run,interval,seconds,decoded,freezes,dropped,lost
+6763be28f85f-idle,1,47,2345,2,0,0
+90c032b5cd47-radio,1,480,23974,10,14,2
+a2188f78986b-radio,1,480,24001,3,0,3
+dd3c30b682db-radio,1,480,23999,1,0,63

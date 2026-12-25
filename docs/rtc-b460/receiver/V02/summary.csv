@@ -1,0 +1,2 @@
+slot,interval_ms,valid,samples,measured_ms,page_ms,median_interval_ms,scheduler_delays,gaps,drift_ms,decoder,efficient,decode_us
+V02,50,11022,11056,548377,543994,46.0,0,9,-1,unknown,,1312

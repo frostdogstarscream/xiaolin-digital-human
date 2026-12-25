@@ -1,0 +1,5 @@
+batch,slot,mode,arm,status,complete,questions,paired,trace_links,server_only,missing_traces
+rtc-b460,V00,idle,B,ok,1,6,1,6,0,0
+rtc-b460,V01,radio,B,ok,1,6,0,6,0,0
+rtc-b460,V02,radio,B,ok,1,6,0,6,0,0
+rtc-b460,V03,radio,B,ok,1,6,0,6,0,0
