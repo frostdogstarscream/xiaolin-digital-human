@@ -1,0 +1,4 @@
+batch,attempts,segments,readings,duration_ms,cpu_ms,uncertainty_ms,outside_bracket,short_or_long,missing_count
+K00-K03,4,1,9776,391002,2250,55,0,0,0
+K04-K19,16,1,25751,1030009,5562,68,0,0,0
+K60-K67,8,7,12257,490067,2671,108,0,0,0

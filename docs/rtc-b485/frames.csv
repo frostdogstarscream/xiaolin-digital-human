@@ -1,0 +1,17 @@
+mode,arm,callbacks,windows,gaps,paired,receive_120,shorter_receive,skipped,unavailable,overflow,differing_maxima,crossed_boundary
+probe,A,5071,108,0,0,0,0,0,0,0,0,0
+probe,B,5239,112,1,0,0,0,1,0,0,0,1
+ordinary,A,15276,327,1,1,1,0,0,0,0,0,0
+ordinary,B,15171,326,2,1,1,0,1,0,0,0,1
+relay,A,8449,181,0,0,0,0,0,0,0,0,0
+relay,B,8516,184,3,3,3,0,0,0,0,1,0
+calibrated,A,8122,187,19,11,11,0,8,0,0,3,13
+calibrated,B,7795,183,22,13,13,0,9,0,0,2,15
+relay_tcp,A,8356,184,9,4,4,0,5,0,0,0,3
+relay_tcp,B,7843,185,34,19,17,2,15,0,0,5,9
+idle,A,9953,211,4,4,4,0,0,0,0,0,1
+idle,B,10058,213,1,1,1,0,0,0,0,0,1
+dialogue,B,11523,246,2,1,1,0,1,0,0,0,1
+barge,B,7071,151,1,1,1,0,0,0,0,0,0
+long,A,6843,146,1,1,1,0,0,0,0,0,0
+long,B,5988,128,1,1,1,0,0,0,0,0,0
