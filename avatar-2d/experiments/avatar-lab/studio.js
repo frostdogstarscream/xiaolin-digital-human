@@ -158,6 +158,29 @@ async function refreshData() {
   snapshot=await api("snapshot");
   if(!current()) role=snapshot.roles[0]?.role;
 }
+// Session revocation must also reach separate browser profiles, which
+// cannot share a BroadcastChannel. A closed watch invalidates its preview.
+let monitor=null;
+function watchLease(scope) {
+  return new Promise(resolve=>{
+    const ws=new WebSocket("ws://"+location.host+"/watch");
+    monitor=ws;
+    const timeout=setTimeout(()=>{resolve(false);ws.close();},6000);
+    ws.onopen=()=>{
+      if(ws!==monitor||session!==scope)return ws.close();
+      ws.send(JSON.stringify({proof:access,scope}));
+    };
+    ws.onmessage=e=>{
+      clearTimeout(timeout);
+      resolve(e.data==="ready" && ws===monitor && session===scope);
+    };
+    ws.onclose=()=>{
+      clearTimeout(timeout);
+      resolve(false);
+      if(ws===monitor && session===scope)stalePreview();
+    };
+  });
+}
 function retire() {
   epoch++;
   paneObserver?.disconnect();
@@ -168,6 +191,9 @@ function retire() {
   chatJob=null;
   const old=session;
   session=null;
+  const ws=monitor;
+  monitor=null;
+  if(ws?.readyState===WebSocket.OPEN)ws.close();
   if(old) return api("disconnect",old).catch(()=>{});
 }
 // Broadcast only the identity and monotonic revision of a committed change.
@@ -179,7 +205,7 @@ function announce(row) {
 }
 function stalePreview() {
   retire();
-  content.innerHTML=`<div class="ended"><h1>会话已结束</h1><p>角色的版本或启停状态已更新。</p>
+  content.innerHTML=`<div class="ended"><h1>会话已结束</h1><p>角色已更新，或本机会话已断开。</p>
     ${iconBtn("reopen","重新打开","reload","primary")}</div>`;
   q("#reopen").onclick=()=>go("preview",role);
 }
@@ -291,6 +317,9 @@ async function preview(row) {
     return;
   }
   session={role:row.role,version:row.current,ticket:live.ticket};
+  const ready=await watchLease(session).catch(()=>false);
+  if(connecting!==epoch)return;
+  if(!ready)return stalePreview();
   thread.innerHTML=`<div class="desc">${identity==="kiosk"?"受限展厅仅可查询公开资料。":"本次会话"} · ${safe(live.id)}</div>
     <div class="reply">${smallFace(s.look)}<div><div class="speaker">${safe(s.name)}<span>角色介绍</span></div>
       <div class="bubble">${safe(s.intro)}</div></div></div>`;

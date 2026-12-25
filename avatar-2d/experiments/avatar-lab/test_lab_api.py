@@ -63,6 +63,68 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
         async with self.http.get(self.app.origin+"/fixtures.json") as r:
             self.assertEqual(r.status, 404)
 
+    async def watch(self, scope, *, proof=None, accepted=True):
+        ws = await self.http.ws_connect(self.app.origin+"/watch", origin=self.app.origin)
+        self.addAsyncCleanup(ws.close)
+        await ws.send_json({"proof": proof if proof is not None else self.app.proof, "scope": scope})
+        if accepted:
+            self.assertEqual(await ws.receive_str(timeout=2), "ready")
+        else:
+            self.assertEqual((await ws.receive(timeout=2)).type, aiohttp.WSMsgType.CLOSE)
+        return ws
+
+    async def test_monitor_exact_live_scope_and_read_only_channel(self):
+        for origin in (None, "null", "http://localhost"):
+            with self.assertRaises(aiohttp.WSServerHandshakeError) as exc:
+                await self.http.ws_connect(self.app.origin+"/watch", origin=origin)
+            self.assertEqual(exc.exception.status, 403)
+        a = await self.connect()
+        await self.watch(a, proof="wrong", accepted=False)
+        for invalid in (dict(a, version=True), dict(a, role=B), dict(a, ticket="other"),
+                        dict(a, version=2), dict(a, profile="host"), [], None):
+            await self.watch(invalid, accepted=False)
+        ws = await self.watch(a)
+        await self.watch(a, accepted=False)
+        self.assertEqual(len(self.app.listening), 1)
+        await ws.send_json({"op": "stop", "role": A})
+        self.assertEqual((await ws.receive(timeout=2)).type, aiohttp.WSMsgType.CLOSE)
+        self.assertIn("九点", (await self.question(a))["text"])
+        self.assertFalse(self.app.listening)
+
+    async def test_monitor_does_not_extend_life_or_cross_sessions(self):
+        a, second, b = await self.connect(), await self.connect(), await self.connect(B)
+        lease = self.app.api.leases[a["ticket"]]
+        # Windows may assign identical monotonic ticks to adjacent opens.
+        lease.expires -= 10
+        deadline = lease.expires
+        first, another, different = await self.watch(a), await self.watch(second), await self.watch(b)
+        self.assertEqual(lease.expires, deadline)
+        self.app.api.expire(deadline)
+        self.assertEqual((await first.receive(timeout=2)).type, aiohttp.WSMsgType.CLOSE)
+        await self.watch(a, accepted=False)
+        self.assertIn("九点", (await self.question(second))["text"])
+        await self.call("disconnect", second)
+        self.assertEqual((await another.receive(timeout=2)).type, aiohttp.WSMsgType.CLOSE)
+        self.assertIn("三点", (await self.question(b))["text"])
+        self.assertEqual(len(self.app.listening), 1)
+        await different.close()
+
+    async def test_monitor_stop_retirement_and_host_cleanup(self):
+        a, b = await self.connect(), await self.connect(B)
+        a_ws, b_ws = await self.watch(a), await self.watch(b)
+        pending = await self.http.ws_connect(self.app.origin+"/watch", origin=self.app.origin)
+        self.addAsyncCleanup(pending.close)
+        row = (await self.call("snapshot"))["roles"][0]
+        await self.call("stop", dict(role=A, revision=row["revision"]))
+        self.assertEqual((await a_ws.receive(timeout=2)).type, aiohttp.WSMsgType.CLOSE)
+        self.assertIn("三点", (await self.question(b))["text"])
+        closing = asyncio.create_task(self.app.close())
+        for ws in (pending, b_ws):
+            self.assertEqual((await ws.receive(timeout=2)).type, aiohttp.WSMsgType.CLOSE)
+        await asyncio.wait_for(closing, 3)
+        self.assertFalse(self.app.monitors)
+        self.assertFalse(self.app.listening)
+
     async def test_access_granted_by_host_only(self):
         original = await self.call("snapshot")
         self.assertEqual(len(original["roles"]), 2)

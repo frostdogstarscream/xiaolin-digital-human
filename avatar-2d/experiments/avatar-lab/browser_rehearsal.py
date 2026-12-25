@@ -10,6 +10,14 @@ DEST = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/playwright")
 DEST.mkdir(parents=True, exist_ok=True)
 
 
+def audit_socket(tab, app, external):
+    def observe(ws):
+        if ws.url != app.origin.replace("http://", "ws://") + "/watch":
+            external.append("unexpected socket")
+        ws.on("framereceived", lambda data: external.append("unexpected content") if data != "ready" else None)
+    tab.on("websocket", observe)
+
+
 async def local_qa(check, dims=(1440, 940), factory=Loopback, prepare=None):
     with tempfile.TemporaryDirectory() as base:
         state = Path(base) / "state"
@@ -33,6 +41,8 @@ async def local_qa(check, dims=(1440, 940), factory=Loopback, prepare=None):
                 external = []
                 seen = []
                 responses = []
+                ctx.on("page", lambda tab: audit_socket(tab, app, external))
+                audit_socket(page, app, external)
                 page.on("pageerror", lambda e: errors.append(str(e)[:193].replace(app.proof, "_")))
                 page.on(
                     "console",
@@ -387,8 +397,20 @@ async def windows(p, shot, app):
     errors, completed = [], []
     pages = []
 
-    async def more(*, channel=True):
-        tab = await p.context.new_page()
+    separate = await p.context.browser.new_context(viewport=dict(width=1240, height=880))
+
+    async def guard(route):
+        if route.request.url.startswith(app.origin + "/"):
+            await route.continue_()
+        else:
+            errors.append("external")
+            await route.abort()
+
+    await separate.route("**/*", guard)
+    separate.on("page", lambda tab: audit_socket(tab, app, errors))
+
+    async def more(*, channel=True, context=p.context):
+        tab = await context.new_page()
         pages.append(tab)
         tab.set_default_timeout(5500)
         tab.on("pageerror", lambda _: errors.append("script"))
@@ -434,6 +456,9 @@ async def windows(p, shot, app):
     await peer.locator(".heading").filter(has_text="青蓝").wait_for()
     await peer.wait_for_selector("#question")
     sibling = await more(channel=False)
+    # Independent browser storage: neither BroadcastChannel nor localStorage
+    # can invalidate an in-flight positive presentation response here.
+    other = await more(context=separate)
     manager = await more()
     await manager.click("#edit")
     await manager.locator("#articles textarea").first.fill("星图馆今晚七点开放。")
@@ -444,15 +469,18 @@ async def windows(p, shot, app):
     # one tab, and between answer and check in a browser without the channel.
     release_a, done_a = await delay(p, "present")
     release_b, done_b = await delay(sibling, "ask")
+    release_c, done_c = await delay(other, "present")
     await manager.click("#activate")
     await manager.click("#dialogAction")
     await manager.wait_for_selector("#rollback")
     await p.wait_for_selector("#reopen")
+    await other.wait_for_selector("#reopen")
+    await sibling.wait_for_selector("#reopen")
     release_a.set()
     release_b.set()
-    await asyncio.wait_for(asyncio.gather(done_a.wait(), done_b.wait()), 6)
-    await sibling.wait_for_selector("#reopen")
-    for tab in (p, sibling):
+    release_c.set()
+    await asyncio.wait_for(asyncio.gather(done_a.wait(), done_b.wait(), done_c.wait()), 6)
+    for tab in (p, sibling, other):
         assert not await tab.evaluate("window.staleSeen")
         assert not await tab.locator("#question,#thread").count()
     assert not completed
@@ -485,7 +513,8 @@ async def windows(p, shot, app):
     assert not errors, errors
     for tab in pages:
         await tab.close()
-    print("5 windows, 2 delayed responses, stage, activate, rollback, stop and unsaved edit OK")
+    await separate.close()
+    print("6 windows, 2 profiles, 3 delayed responses, stage, activate, rollback, stop and unsaved edit OK")
 
 
 async def run_all(factory=Loopback):

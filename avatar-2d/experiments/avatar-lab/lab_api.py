@@ -1,6 +1,6 @@
 """Local control surface for fictional roles. The browser cannot supply identity or grants."""
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 import math
@@ -48,6 +48,7 @@ class Lease:
     dialogue: object
     expires: float
     serial: int = 0
+    retired: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 class LabAPI:
@@ -62,10 +63,18 @@ class LabAPI:
         now = time.monotonic() if now is None else now
         for ticket, lease in list(self.leases.items()):
             if lease.expires <= now or lease.dialogue.closed:
-                self.leases.pop(ticket)
+                self.leases.pop(ticket).retired.set()
                 self.host.disconnect(lease.dialogue)
 
-    def _lookup(self, payload):
+    def retirement(self, scope):
+        """Read-only notification for this lease. Listening never extends its life."""
+        if type(scope) is not dict or set(scope) != {"role", "ticket", "version"}:
+            raise ValueError("Invalid scope")
+        self.expire()
+        self._lookup(scope, renew=False)
+        return self.leases[scope["ticket"]].retired
+
+    def _lookup(self, payload, *, renew=True):
         key = payload["ticket"]
         lease = self.leases.get(key) if isinstance(key, str) else None
         if (not lease or lease.dialogue.closed or
@@ -73,7 +82,8 @@ class LabAPI:
                 type(payload["version"]) is not int or
                 payload["version"] != lease.dialogue.binding.version):
             raise Rejected("cancelled")
-        lease.expires = time.monotonic() + LEASE_SECONDS
+        if renew:
+            lease.expires = time.monotonic() + LEASE_SECONDS
         return lease.dialogue
 
     def _sequence(self, body, *, interrupt=False):
@@ -191,7 +201,7 @@ class LabAPI:
             if isinstance(body["ticket"], str) and body["ticket"] not in self.leases:
                 return dict(ok=True)
             dialogue = self._lookup(body)
-            self.leases.pop(body["ticket"])
+            self.leases.pop(body["ticket"]).retired.set()
             self.host.disconnect(dialogue)
             return dict(ok=True)
         raise Rejected("forbidden")
