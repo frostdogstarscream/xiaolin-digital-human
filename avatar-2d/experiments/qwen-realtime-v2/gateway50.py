@@ -1517,9 +1517,9 @@ class Gateway:
         cur_w=self.settings.value.get('wake_word','')
         if cur_aid in base and cur_w:base[cur_aid]=cur_w
         return base
-    def _save_avatar_wake_words(self):
+    def _save_avatar_wake_words(self,words):
         tmp=self.wake_map_path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(self.avatar_wake_words,ensure_ascii=False,indent=2),encoding='utf-8')
+        tmp.write_text(json.dumps(words,ensure_ascii=False,indent=2),encoding='utf-8')
         tmp.replace(self.wake_map_path)
     def active_persona(self,avatar_id=None):
         aid=self.settings.value['avatar_id'] if avatar_id is None else avatar_id
@@ -1858,11 +1858,34 @@ class Gateway:
     async def avatars_api(self,request):
         aid=self.settings.value.get('avatar_id','xiaolin')
         return web.json_response(dict(active_avatar=aid,avatars=public_avatar_catalog(self.settings.value['model'])))
+    def _control_binding(self,request):
+        """Optional optimistic ownership for display controls, never an access grant."""
+        headers=request.headers
+        role=headers.get('X-Demo-Avatar')
+        revision=headers.get('X-Demo-Revision')
+        if role is None and revision is None:
+            return None  # Existing standalone admin clients retain their own policy.
+        owner=self.authorize(request)
+        state=self.settings.value
+        if (role!=state['avatar_id'] or request.query.get('avatar',role)!=role or
+                revision is not None and revision!=str(state.get('revision'))):
+            raise web.HTTPConflict(text='数字人或设置已更改，请刷新后重试')
+        binding=(owner,role,state.get('revision'))
+        self._check_binding(binding)
+        return binding
+    def _check_binding(self,binding):
+        if binding is None:return
+        owner,role,revision=binding
+        state=self.settings.value
+        if (self.owner is not owner or getattr(owner,'closed',False) or
+                role!=state['avatar_id'] or revision!=state.get('revision')):
+            raise web.HTTPConflict(text='当前操作所属会话已更改')
     async def switch_avatar_api(self,request):
+        binding=self._control_binding(request)
         body=await request.json()
         target=str((body or {}).get('avatar_id') or '').strip()
         if target not in AVATARS:raise web.HTTPBadRequest(text='不支持的数字人角色：'+target)
-        try:updated=await self._apply_settings_locked(dict(avatar_id=target))
+        try:updated=await self._apply_settings_locked(dict(avatar_id=target),binding=binding)
         except ValueError as error:raise web.HTTPBadRequest(text=str(error))
         return web.json_response(dict(
             ok=True,
@@ -1880,7 +1903,7 @@ class Gateway:
                       or (owner.wake_task and not owner.wake_task.done())):
             raise web.HTTPConflict(text='请先让范总回到待唤醒状态')
 
-    async def _switch_peizong_model(self,patch):
+    async def _switch_peizong_model(self,patch,*,control=None):
         # Called under settings_lock. Keep the display and the current model intact
         # until the new provider acknowledges both the model and its scoped voice.
         kiosk.validate_settings(patch)
@@ -1911,6 +1934,7 @@ class Gateway:
         # A visitor may have woken the display while the network request was pending.
         # No await between this check and the atomic settings file replacement.
         self._require_peizong_standby()
+        self._check_binding(control)
         updated=self.settings.update(cfg)
         owner=self.owner
         if owner and not owner.closed:
@@ -1922,10 +1946,11 @@ class Gateway:
                              voice=voice,avatars=public_avatar_catalog(model),fay=self.fay_summary('peizong'))
         return updated
 
-    async def _apply_settings_locked(self,raw_patch):
+    async def _apply_settings_locked(self,raw_patch,*,binding=None):
         async with self.settings_lock:
+            self._check_binding(binding)
             if kiosk.PEIZONG:
-                return await self._switch_peizong_model(raw_patch)
+                return await self._switch_peizong_model(raw_patch,control=binding)
             previous_value=self.settings.public()
             old_aid=previous_value.get('avatar_id','xiaolin')
             patch=dict(raw_patch or {})
@@ -1933,17 +1958,17 @@ class Gateway:
             if target_aid not in AVATARS:raise ValueError('Unsupported avatar id')
             if hasattr(self.assets,'available_avatars') and target_aid not in self.assets.available_avatars():
                 raise ValueError(f'数字人 {target_aid} 资产尚未就绪')
-            self.avatar_wake_words[old_aid]=previous_value.get('wake_word',avatar_profile(old_aid)['default_wake_word'])
+            wake_words=dict(self.avatar_wake_words)
+            wake_words[old_aid]=previous_value.get('wake_word',avatar_profile(old_aid)['default_wake_word'])
             if target_aid!=old_aid and 'wake_word' not in patch:
-                patch['wake_word']=self.avatar_wake_words.get(target_aid,avatar_profile(target_aid)['default_wake_word'])
+                patch['wake_word']=wake_words.get(target_aid,avatar_profile(target_aid)['default_wake_word'])
             data=self.settings.validate(patch)
             # Fay can be selected without carrying a speech-only model into its mode.
             if data['model']==SEED_MODEL and data['dialogue_mode']=='fay_agent':
                 data['model']=MODEL
             if data['model']==SEED_MODEL and (not seed_available() or target_aid!='xiaolin' or data['dialogue_mode']!='qwen_realtime'):
                 raise ValueError('豆包 Seeduplex 语音接口尚未通过鉴权或不适用于当前角色')
-            self.avatar_wake_words[data['avatar_id']]=data['wake_word']
-            self._save_avatar_wake_words()
+            wake_words[data['avatar_id']]=data['wake_word']
 
             avatar_changed=data['avatar_id']!=old_aid
             changed=data['lipsync_backend']!=previous_value['lipsync_backend']
@@ -1955,13 +1980,24 @@ class Gateway:
                 except Exception:
                     logging.exception('Lip-sync model load failed')
                     raise web.HTTPServiceUnavailable(text='唇动模型加载失败，原配置继续生效')
+            # Preparing a renderer may have outlived the control session. Keep
+            # both the wake map and the running renderer intact until rechecked.
+            reconfiguring=False
             try:
-                if changed:self.configure_video(data['lipsync_backend'])
-                self.settings.update(data)
-            except Exception:
+                self._check_binding(binding)
                 if changed:
-                    next_render.retire()
-                    self.configure_video(previous_value['lipsync_backend'])
+                    reconfiguring=True
+                    self.configure_video(data['lipsync_backend'])
+                save_words=wake_words!=self.avatar_wake_words
+                if save_words:self._save_avatar_wake_words(wake_words)
+                try:self.settings.update(data)
+                except Exception:
+                    if save_words:self._save_avatar_wake_words(self.avatar_wake_words)
+                    raise
+                self.avatar_wake_words=wake_words
+            except Exception:
+                if changed:next_render.retire()
+                if reconfiguring:self.configure_video(previous_value['lipsync_backend'])
                 raise
             if changed:
                 previous=self.renderer
@@ -1983,7 +2019,7 @@ class Gateway:
             summary=self.fay_summary(aid)
             catalog=public_avatar_catalog(data['model'])
             owner=self.owner
-            if owner:
+            if owner and (binding is None or owner is binding[0]):
                 if changed:
                     await owner.stop_listening()
                     await owner.emit('settings_changed',settings=self.settings.public(),fay=summary,avatar_id=aid,voice=cur_voice,avatars=catalog)
@@ -2023,21 +2059,22 @@ class Gateway:
                     await owner.emit('settings_changed',settings=self.settings.public(),fay=summary,avatar_id=aid,voice=cur_voice,avatars=catalog)
             return self.settings.public()
     async def settings_api(self,request):
+        binding=self._control_binding(request)
         if request.method in ('POST','PATCH'):
             data=await request.json()
             if kiosk.ENABLED:
                 kiosk.validate_settings(data)
                 if self.owner and (self.owner.user_speaking or self.owner.playback_active):
                     raise web.HTTPConflict(text='请待对话结束再保存')
-            try:return web.json_response(await self._apply_settings_locked(data))
+            try:return web.json_response(await self._apply_settings_locked(data,binding=binding))
             except ValueError as error:raise web.HTTPBadRequest(text=str(error))
         return web.json_response(self.settings.public())
     def _log_admin(self,request):
-        if not kiosk.ENABLED:self.authorize(request)
+        binding=self._control_binding(request)
+        if binding is None and not kiosk.ENABLED:self.authorize(request)
         aid=self.settings.value['avatar_id']
         # The client may assert its view but cannot select another role's data.
-        if (request.headers.get('X-Demo-Avatar',aid)!=aid or
-                request.query.get('avatar',aid)!=aid):
+        if request.query.get('avatar',aid)!=aid:
             raise web.HTTPConflict(text='数字人已切换，请重新打开日志')
         return role_writer(self.dlog,aid)
     async def logs_api(self,request):
@@ -2055,36 +2092,48 @@ class Gateway:
             headers={'Content-Type':'application/x-ndjson; charset=utf-8',
                      'Content-Disposition':'attachment; filename="dialogue-logs.jsonl"'})
     async def fay_sync_api(self,request):
-        if request.method=='POST':
-            summary=await self.refresh_fay_state(max_age=0)
-            if self.owner and not self.owner.closed:
-                self.owner.direct_tools_ok=True
-                await self.owner.refresh_instruction()
-                await self.owner.emit('fay_synced',fay=summary)
-            return web.json_response(summary)
-        summary=await self.refresh_fay_state(max_age=5.0)
+        binding=self._control_binding(request)
+        owner=self.owner
+        writing=request.method=='POST'
+        summary=await self.refresh_fay_state(max_age=0 if writing else 5.0)
+        self._check_binding(binding)
+        if writing and owner and self.owner is owner and not owner.closed:
+            owner.direct_tools_ok=True
+            await owner.refresh_instruction()
+            self._check_binding(binding)
+            if self.owner is owner and not owner.closed:
+                await owner.emit('fay_synced',fay=summary)
         return web.json_response(summary)
     async def kiosk_library(self,request):
+        binding=self._control_binding(request)
+        owner=self.owner
         aid='peizong' if kiosk.PEIZONG else 'xiaolin'
         if request.query.get('avatar',aid)!=aid:raise web.HTTPBadRequest()
+        if binding is not None and binding[1]!=aid:raise web.HTTPConflict(text='展示角色与资料不一致')
         if kiosk.PEIZONG and request.method!='GET':raise web.HTTPForbidden()
         if request.method=='GET':
-            return web.json_response(await self.router.m31.request('list'))
+            listing=await self.router.m31.request('list')
+            self._check_binding(binding)
+            return web.json_response(listing)
         if request.method=='DELETE':
             result=await self.router.m31.request('remove',id=request.match_info['identifier'])
             if result['status']=='missing':raise web.HTTPNotFound()
         else:
             body=await request.json()
+            self._check_binding(binding)
             if not isinstance(body,dict) or not all(isinstance(body.get(k),str) and 0<len(body[k].strip())<=n for k,n in [('title',120),('content',4000)]):
                 raise web.HTTPBadRequest(text='请填写有效标题和正文')
             result=await self.router.m31.request('add',title=body['title'],content=body['content'])
-        owner=self.owner
-        if owner and not owner.closed and not owner.validation:
+        self._check_binding(binding)
+        if owner and self.owner is owner and not owner.closed and not owner.validation:
             await owner.refresh_lookups('xiaolin')
-            if owner.provider:await owner.refresh_instruction()
+            self._check_binding(binding)
+            if owner.provider and owner is self.owner and not owner.closed:
+                await owner.refresh_instruction()
         return web.json_response(result)
     async def capabilities_api(self,request):
         if kiosk.ENABLED:return await self.kiosk_library(request)
+        binding=self._control_binding(request)
         session=self.authorize(request)
         aid=request.query.get('avatar') or self.settings.value.get('avatar_id','xiaolin')
         if aid not in AVATARS:raise web.HTTPBadRequest(text='Unknown avatar')
@@ -2092,19 +2141,24 @@ class Gateway:
         bridge=self.router.knowledge_bridge
         if request.method=='POST':
             data=await request.json()
+            self._check_binding(binding)
             try:ids=await self.router.add_knowledge(session.user,data.get('title'),data.get('content'),avatar_id=aid,session=session)
             except web.HTTPException:raise
             except Exception as error:raise web.HTTPBadRequest(text='知识入库失败：'+str(error)[:150])
+            self._check_binding(binding)
             await session.refresh_instruction()
             return web.json_response(dict(ids=ids,avatar_id=aid))
         key=credentials()
         await self.refresh_fay_state(max_age=5.0)
+        self._check_binding(binding)
         prof=avatar_profile(aid)
         summary=await bridge.manage(session,aid) if bridge else st.summary(session.user)
+        self._check_binding(binding)
         return web.json_response(dict(**summary,avatar_id=aid,namespace=f"{prof['name']} / "+session.user.split(':')[-1],
             embedding_model=key.get('embedding_api_model',''),rerank_model=key.get('rerank_api_model',''),fay=self.fay_summary(aid)))
     async def delete_knowledge(self,request):
         if kiosk.ENABLED:return await self.kiosk_library(request)
+        binding=self._control_binding(request)
         session=self.authorize(request);identifier=request.match_info['identifier']
         aid=request.query.get('avatar') or self.settings.value.get('avatar_id','xiaolin')
         if aid not in AVATARS:raise web.HTTPBadRequest(text='Unknown avatar')
@@ -2116,6 +2170,7 @@ class Gateway:
             rows=st.rows('knowledge',session.user)
             if not any(row['id']==identifier for row in rows):raise web.HTTPNotFound()
             deleted=bool(st.delete(identifier))
+        self._check_binding(binding)
         if deleted:await session.refresh_instruction()
         return web.json_response(dict(deleted=deleted))
     async def rtc_config(self,request):

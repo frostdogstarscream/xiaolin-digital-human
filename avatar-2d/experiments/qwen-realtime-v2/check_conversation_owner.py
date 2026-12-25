@@ -183,6 +183,20 @@ async () => {
   deferred({ok:false,text:async()=>'old error'});
   await work;
   check(!el('settings-message').textContent,'old error');
+  applySettings({model:'mock',avatar_id:'amber',revision:7});
+  let headers;
+  window.fetch=async(path,options)=>{
+    headers=options.headers;
+    return {ok:true,json:async()=>({...records('swapped'),avatar_id:'blue'})};
+  };
+  await refreshCapabilities();
+  check(headers['X-Demo-Session']==='same'&&headers['X-Demo-Avatar']==='amber'&&
+    headers['X-Demo-Revision']==='7','ownership assertion');
+  check(!el('knowledge-documents').textContent.includes('swapped'),'mismatched response');
+  applyFaySummary({avatar_id:'blue',persona_name:'wrong'});
+  applySettings({model:'x',avatar_id:'amber',revision:6});
+  applySettings({model:'x',avatar_id:'blue',revision:8});
+  check(d.settings.revision===7&&el('persona-name').textContent==='Amber','payload owner');
   window.fetch=request;
   ok(!leak.length,leak.join(', '));
   return {sent:applied.length,stale:applied.length-2,staleMic:opened,rows,staleUpdates:leak.length};

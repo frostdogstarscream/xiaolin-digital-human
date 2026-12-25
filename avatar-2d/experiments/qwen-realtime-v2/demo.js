@@ -1186,7 +1186,7 @@ function showTaskStatus(message,clearAfter=0){
   if(clearAfter)taskStatusTimer=setTimeout(()=>{if(taskStatus)taskStatus.textContent='';},clearAfter);
 }
 function applyFaySummary(fay){
-  if(!fay)return;
+  if(!fay||fay.avatar_id&&fay.avatar_id!==demo.avatarId)return;
   demo.fay=fay;
   if(fay.persona_name)$('#persona-name').textContent=fay.persona_name;
   $('#mcp-count-badge').textContent=String(fay.mcp_tool_count||0);
@@ -1454,7 +1454,9 @@ function updateDbThresholdUI(listenDb,bargeDb){
   refreshMicMeterUI();
 }
 function applySettings(config){
-  if(!config)return;
+  if(!config||config.avatar_id&&config.avatar_id!==demo.avatarId)return;
+  if(Number.isSafeInteger(config.revision)&&Number.isSafeInteger(demo.settings?.revision)&&
+     config.revision<demo.settings.revision)return;
   if(demo.settings&&demo.settings.model!==config.model){
     latency.reset();latency.wakeDelivery?.clear();
     $('#metrics').textContent='';
@@ -1542,9 +1544,15 @@ function clearWorkbench(){
   if($('#avatar-choice'))$('#avatar-choice').disabled=false;
 }
 
+function controlHeaders(){
+  const headers={'X-Demo-Session':demo.session,'X-Demo-Avatar':demo.avatarId};
+  const revision=demo.settings?.revision;
+  if(Number.isSafeInteger(revision))headers['X-Demo-Revision']=String(revision);
+  return headers;
+}
 async function api(path,options={}){
   if(!demo.session||demo.ws?.readyState!==WebSocket.OPEN)throw Error('控制会话未就绪');
-  const response=await fetch(path,{...options,headers:{'Content-Type':'application/json',...options.headers,'X-Demo-Session':demo.session,'X-Demo-Avatar':demo.avatarId}});
+  const response=await fetch(path,{...options,headers:{'Content-Type':'application/json',...options.headers,...controlHeaders()}});
   if(!response.ok)throw Error(await response.text());
   return response.json();
 }
@@ -1571,7 +1579,7 @@ async function refreshCapabilities(){
   let data;
   try{data=await api('/api/capabilities');}
   catch(reason){if(current())throw reason;return;}
-  if(!current())return;
+  if(!current()||data.avatar_id&&data.avatar_id!==demo.avatarId)return;
   demo.capabilities=data;
   if(data.fay)applyFaySummary(data.fay);
   const release=data.knowledge_release;
@@ -1726,7 +1734,7 @@ $('#export-logs').onclick=async()=>{
   const active=conversationOwner(false);
   try{
     if(!demo.session)throw Error('控制会话未就绪');
-    const resp=await fetch('/api/logs/export',{headers:{'X-Demo-Session':demo.session,'X-Demo-Avatar':demo.avatarId}});
+    const resp=await fetch('/api/logs/export',{headers:controlHeaders()});
     if(!resp.ok)throw Error(await resp.text());
     const blob=await resp.blob();
     if(!active())return;
