@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from aioice import stun
-from rtc_lab import route
+from rtc_lab import observe_sender, route
 from rtc_lab_turn import LOOP, LabTurn, data_indication, indication_payload, only_loopback, finish_writes
 
 
@@ -99,6 +99,26 @@ class FixtureTests(unittest.TestCase):
 
 
 class ReleaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_clock_both_arms(self):
+        from aiortc import (RTCPeerConnection,RTCConfiguration,RTCBundlePolicy,
+                            AudioStreamTrack,VideoStreamTrack)
+        for arm in ('smooth','slice'):
+            pc = RTCPeerConnection(RTCConfiguration(iceServers=[],bundlePolicy=RTCBundlePolicy.MAX_BUNDLE))
+            try:
+                audio = pc.addTrack(AudioStreamTrack())
+                video = pc.addTrack(VideoStreamTrack())
+                self.assertIs(audio.transport,video.transport)
+                observe_sender(pc,video,arm)
+                probe = pc.video_pacer
+                self.assertEqual(probe.snapshot()['clock_bound'],1)
+                self.assertEqual(probe.slice_tcp,arm=='slice')
+                probe.observe_path({'route_id':3})
+                self.assertEqual(probe.tcp_until>0,arm=='slice')
+                probe.detach(pc)
+                self.assertFalse(hasattr(pc,'video_pacer'))
+            finally:
+                await pc.close()
+
     async def test_pending_udp_close(self):
         class Peer(asyncio.DatagramProtocol):
             def __init__(self):

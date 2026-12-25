@@ -23,6 +23,7 @@ import av
 
 from rtc_clock_sender import Card, Pace, Speech, material, VideoPacer
 from rtc_display_audit import measure
+from rtc_transport import PlayoutClock
 from rtc_lab_turn import LOOP, LabTurn, finish_writes, only_loopback
 from rtc_media_clock import join, metrics
 from rtc_trial_link import serve_link
@@ -146,6 +147,18 @@ async def receiver():
             raise RuntimeError('receiver_exit')
 
 
+def observe_sender(pc, video, arm):
+    # The deployed diagnostics enable the clock only in the TCP slice trial.
+    # Attach the same read-only probe explicitly in both local conditions.
+    VideoPacer.install(pc,video,smooth=True,fine=True,slice_tcp=arm=='slice',
+                       coalesce=True,trace_sends=True)
+    pacer = pc.video_pacer
+    pacer.media_clock = PlayoutClock()
+    pacer.media_clock.attach(pacer,pc,video)
+    if len(pacer.media_clock.sources)!=2 or pacer.slice_tcp!=(arm=='slice'):
+        raise RuntimeError('missing_observer')
+
+
 def prepare_encoder():
     sys.path.append(str(HERE.parents[2]/'avatar-2d/experiments/presenter-50fps'))
     import encoder50
@@ -222,8 +235,7 @@ async def run(args, debug):
                 if getattr(video,'_RTCRtpSender__encoder') is not None:
                     raise RuntimeError('busy_sender')
                 setattr(video,'_RTCRtpSender__encoder',encoder)
-            VideoPacer.install(pc, video, smooth=True, fine=True, slice_tcp=arm=='slice',
-                               coalesce=True, media_clock=True, trace_sends=True)
+            observe_sender(pc,video,arm)
             with patch('aioice.ice.get_host_addresses',return_value=[LOOP]):
                 await pc.setLocalDescription(await pc.createAnswer())
             sdp = pc.localDescription.sdp
