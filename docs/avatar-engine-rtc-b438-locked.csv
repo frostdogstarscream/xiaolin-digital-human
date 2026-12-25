@@ -1,0 +1,11 @@
+slot,case
+R01,control
+R02,restore
+R03,allocation
+R04,binding
+R05,pinned
+R06,pinned
+R07,binding
+R08,allocation
+R09,restore
+R10,control
