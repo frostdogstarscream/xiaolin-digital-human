@@ -1,0 +1,17 @@
+slot,profile,order,result,guard,count,sha256
+C01,main68ref,AB,measured,over_budget,312,835155e916b67497c1251a7004d8e4840bdff4e4bfc52edf71059589bdaf423f
+C02,main64,AB,measured,start_face|over_budget,312,70199a31394c647b252dae039a68fbe2622382da960a8bef74e17ff4079aad9b
+C03,main54,AB,measured,start_image|start_face|start_mouth|all_image|all_face|all_mouth,312,5cb43866838c0fda69538b10fbadd669157ce9d6cd7f884709a854fae9fe1209
+C04,main54full,AB,measured,start_image|start_face|start_mouth|all_image|all_face|all_mouth|timing_or_rate_B,312,c828aade3c4a8c54afabc1ea5b4b704196dc594b080ee9081948831c246e8098
+C05,main54refs,AB,error,open_av.error.ValueError,0,
+C06,main54p5,AB,measured,start_image|start_face|start_mouth|all_image|all_face|all_mouth|timing_or_rate_B,312,d6d30cb4ab9f853bdd58402c0a21d01037b369c3a75aa16a994765bffe5f20c5
+C07,main54aq,AB,measured,start_image|start_face|start_mouth|all_image|all_face|all_mouth,312,af72db84c21a63e848ceb1875b3fcbc70774781bceb57b19254a3d5db1767d91
+C08,main54buf,AB,measured,start_chroma|start_image|start_face|start_mouth|all_chroma|all_image|all_face|all_mouth,312,a41716be37d00728371a576d012428ae5dd65c9244b613044f427a0b7ad8eedd
+C09,main68ref,BA,not_triggered,precondition,0,
+C10,main64,BA,not_triggered,precondition,0,
+C11,main54,BA,not_triggered,precondition,0,
+C12,main54full,BA,not_triggered,precondition,0,
+C13,main54refs,BA,not_triggered,initial_error,0,
+C14,main54p5,BA,not_triggered,precondition,0,
+C15,main54aq,BA,not_triggered,precondition,0,
+C16,main54buf,BA,not_triggered,precondition,0,
