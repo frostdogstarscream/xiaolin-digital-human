@@ -91,6 +91,27 @@ class PerformanceMonitor:
         for field in ('buffer_us','minimum_us','target_us'):
             playout_limits[kind+'_'+field]=60000000
 
+    @staticmethod
+    def freeze_totals(data, sequence):
+        """Accept only mutually consistent integers from an opted-in meter."""
+        first = data.get('freeze_first')
+        if type(first) is not int or not 2 <= first <= sequence:
+            return {}
+        skipped = data.get('feedback_withheld')
+        if type(skipped) is not int or not 0 <= skipped <= sequence - first:
+            return {}
+        result = dict(freeze_first=first, feedback_withheld=skipped)
+        # The current row was actually received, so it cannot be withheld.
+        # On the first row there is no prior contribution.
+        for key, total, limit in (('freezeCount', 'freeze_total', 10000),
+                                  ('freeze_ms', 'freeze_total_ms', 60000)):
+            now, summed = data.get(key), data.get(total)
+            if (type(now) is not int or type(summed) is not int or not 0 <= now <= limit
+                    or not now <= summed <= now + (sequence - first) * limit):
+                return {}
+            result[total] = summed
+        return result
+
     @classmethod
     def playout_metrics(cls,data):
         if type(data.get('playout_meter')) is not int or data['playout_meter']!=1:
@@ -111,6 +132,7 @@ class PerformanceMonitor:
             out.pop('audio_clock_hz',None)
         if out.get('audio_silent',0)>out.get('audio_concealed',-1):
             out.pop('audio_silent',None)
+        out.update(cls.freeze_totals(data, out['playout_sequence']))
         return dict(out,playout_meter=1)
 
     def __init__(self,directory):

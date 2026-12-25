@@ -84,3 +84,54 @@ class MeterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((info['playout_after_ms'],info['audio_removed'],info['video_emitted']),(120,0,0))
         for value in (False,0.1,'1',-1,60000001):
             self.assertNotIn('video_buffer_us',parse(dict(base(),video_buffer_us=value)))
+
+class FeedbackTests(unittest.TestCase):
+    @staticmethod
+    def record(**changes):
+        data = dict(base(), freezeCount=2, freeze_ms=578, freeze_first=2, freeze_total=5,
+                    freeze_total_ms=1377, feedback_withheld=1)
+        data.update(changes)
+        return data
+
+    def test_active_meter_only_and_no_extra_messages(self):
+        for active, validation in [(True, True), (False, True), (True, False)]:
+            p = PerformanceMonitor("unused")
+            with patch("performance_monitor.enqueue") as sink:
+                p.observe(self.record(ssrc=3, text='omitted'), validation=validation,
+                          playout_meter=active)
+            sink.assert_called_once()
+            row = sink.call_args.args[1]
+            self.assertEqual(("freeze_total" in row), active and validation)
+            self.assertNotIn("ssrc", row)
+            self.assertNotIn("text", row)
+            self.assertEqual((row["freezeCount"], row["freeze_ms"]), (2, 578))
+
+    def test_reject_inconsistent_or_incomplete_sets_without_hiding_other_data(self):
+        for key, values in {
+            "freeze_total": [None, True, 2.0, "27", 1, 170003],
+            "freeze_total_ms": [577, 1020579, -1],
+            "freeze_first": [1, 0, 20, 19, True],
+            "feedback_withheld": [-1, 18, .5],
+            "freeze_ms": [None, True, 60001],
+            "freezeCount": [None, False, 10001],
+        }.items():
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    row = PerformanceMonitor.playout_metrics(self.record(**{key: value}))
+                    self.assertFalse(set(row).intersection({
+                        'feedback_withheld', 'freeze_total_ms', 'freeze_total', 'freeze_first'}))
+                    self.assertEqual(row["video_emitted"], 50)
+
+    def test_rejected_server_window_and_strict_current_counter_are_distinct(self):
+        p = PerformanceMonitor("unused")
+        with patch("performance_monitor.enqueue") as sink, \
+             patch("performance_monitor.time.monotonic", side_effect=[1.0, 1.1, 2.0]):
+            for step in range(3):
+                p.observe(self.record(playout_sequence=2 + step, freeze_total=2 * (1 + step),
+                                      freeze_total_ms=578 * (step + 1), feedback_withheld=0),
+                          validation=True, playout_meter=True)
+        self.assertEqual(sink.call_count, 2)
+        self.assertEqual([r["playout_sequence"] for r in p.windows], [2, 4])
+        self.assertEqual([r["freeze_total"] for r in p.windows], [2, 6])
+        self.assertEqual([r["freezeCount"] for r in p.windows], [2, 2])
+        self.assertEqual([r["feedback_withheld"] for r in p.windows], [0, 0])

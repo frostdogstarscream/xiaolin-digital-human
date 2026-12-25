@@ -156,3 +156,113 @@ test('optional metric read failures cannot break the normal receiver',async t=>{
   assert.equal(rows[0].playout_after_ms,60);
   assert.ok(!('audio_target_us' in rows[0]));
 });
+
+const continuity=row=>['freeze_first','freeze_total','freeze_total_ms','feedback_withheld']
+  .map(k=>row[k]);
+function counts(t,freezeCount,totalFreezesDuration,extra={}){
+  const map=report(t);
+  Object.assign(map.get('video'),{freezeCount,totalFreezesDuration,...extra});
+  return map;
+}
+
+test('disabled meter preserves the original fields and never requests extra stats',async t=>{
+  const {tick,pc,rows}=run(t,false);
+  await tick();
+  pc.stats=counts(2,3,.799);
+  await tick();
+  assert.deepEqual(continuity(rows[0]),Array(4).fill(undefined));
+  assert.equal(rows[0].freezeCount,3);
+  assert.equal(rows[0].freeze_ms,799);
+  assert.equal(pc.calls,2);
+  assert.equal(rows.length,1);
+});
+
+test('two unsent feedback intervals survive without inflating the current window',async t=>{
+  const {tick,pc,rows,demo}=run(t,true);
+  await tick();await tick();
+  assert.deepEqual(continuity(rows[0]),[2,0,0,0]);
+  demo.ws.bufferedAmount=16384;
+  pc.stats=counts(3,2,.5954);
+  await tick();
+  demo.ws.readyState=3;
+  demo.ws.bufferedAmount=0;
+  pc.stats=counts(4,3,.7998);
+  await tick();
+  demo.ws.readyState=1;
+  pc.stats=counts(5,3,.7998);
+  await tick();
+  assert.deepEqual(rows.map(x=>x.playout_sequence),[2,5]);
+  // 595 + 204, equal to the sum of rounded individual windows.
+  assert.deepEqual(continuity(rows[1]),[2,3,799,2]);
+  assert.equal(rows[1].freezeCount,0);
+  assert.equal(rows[1].freeze_ms,0);
+  assert.equal(pc.calls,5);
+  for(const k of ['id','ssrc','last','timestamp','totalFreezesDuration'])
+    assert.equal(Object.hasOwn(rows[1],k),false);
+});
+
+test('withheld first window is counted, visibility creates a fresh baseline',async t=>{
+  const {tick,pc,rows,demo,visibility}=run(t,true);
+  await tick();
+  demo.ws.bufferedAmount=18000;
+  pc.stats=counts(2,1,.223);
+  await tick();
+  demo.ws.bufferedAmount=0;
+  pc.stats=counts(3,2,.426);
+  await tick();
+  assert.deepEqual(continuity(rows[0]),[2,2,426,1]);
+  visibility();
+  pc.stats=counts(4,5,1);
+  await tick();
+  pc.stats=counts(5,5,1);
+  await tick();
+  assert.ok(rows[1].playout_epoch>rows[0].playout_epoch);
+  assert.deepEqual(continuity(rows[1]),[2,0,0,0]);
+});
+
+test('receiver and stats counter resets break the sum, even on the same connection',async t=>{
+  const {tick,pc,rows}=run(t,true);
+  await tick();
+  pc.stats=counts(2,3,.799);
+  await tick();
+  pc.stats=counts(3,0,0,{ssrc:80});
+  await tick();
+  pc.stats=counts(4,1,.2,{ssrc:80});
+  await tick();
+  assert.deepEqual(continuity(rows.at(-1)),[4,1,200,0]);
+  pc.stats=counts(5,0,0,{ssrc:80});
+  await tick();
+  assert.equal(rows.at(-1).freeze_first,undefined);
+  pc.stats=counts(6,1,.3,{ssrc:80});
+  await tick();
+  assert.deepEqual(continuity(rows.at(-1)),[6,1,300,0]);
+  assert.equal(pc.calls,6);
+});
+
+test('missing counters, failed reads and invalid timestamps never look like measured zero',async t=>{
+  const {tick,pc,rows}=run(t,true);
+  await tick();
+  pc.stats=counts(2,0,NaN);
+  await tick();
+  pc.stats=counts(3,2,.800);
+  await tick();
+  assert.ok(rows.every(r=>!('freeze_total'in r)));
+  pc.stats=counts(4,3,1);
+  await tick();
+  assert.deepEqual(continuity(rows.at(-1)),[4,1,200,0]);
+  pc.stats=counts(5,3,1,{timestamp:NaN});
+  await tick();
+  pc.stats=counts(6,3,1);
+  await tick();
+  assert.equal(rows.at(-1).freeze_first,undefined);
+  pc.stats=counts(7,3,1);
+  await tick();
+  assert.deepEqual(continuity(rows.at(-1)),[7,0,0,0]);
+  pc.stats={values(){throw new Error('failed read');}};
+  await tick();
+  pc.stats=counts(9,4,1.5);
+  await tick();
+  pc.stats=counts(10,4,1.5);
+  await tick();
+  assert.deepEqual(continuity(rows.at(-1)),[10,0,0,0]);
+});

@@ -58,6 +58,34 @@
   // already read by the monitor. Never modify the receiver from this path.
   const playoutPeers=new WeakSet();
   function tracePlayout(pc){playoutPeers.add(pc);}
+  // Sum the same rounded deltas as the individual rows, including those we
+  // cannot send. Never join different streams or bridge an unobserved interval.
+  // This checkpoint is local to a single watch() binding. Only the four
+  // numeric fields on row cross the validation socket.
+  function recordFreezes(previous,prior,current,row,writable){
+    const a=prior?.video,b=current?.video;
+    const seq=row.playout_sequence;
+    if(!a?.id||a.id!==b?.id||!Number.isSafeInteger(a.ssrc)||a.ssrc<0||a.ssrc!==b.ssrc||
+       !Number.isFinite(a.timestamp)||!Number.isFinite(b.timestamp)||
+       b.timestamp-a.timestamp<250||b.timestamp-a.timestamp>4000||
+       !Number.isSafeInteger(a.freezeCount)||!Number.isSafeInteger(b.freezeCount)||
+       a.freezeCount<0||b.freezeCount<a.freezeCount||
+       !Number.isFinite(a.totalFreezesDuration)||!Number.isFinite(b.totalFreezesDuration)||
+       a.totalFreezesDuration<0||b.totalFreezesDuration<a.totalFreezesDuration||
+       row.freezeCount!==b.freezeCount-a.freezeCount||row.freezeCount>10000||
+       row.freeze_ms!==Math.round(1000*(b.totalFreezesDuration-a.totalFreezesDuration))||
+       row.freeze_ms>60000||!Number.isSafeInteger(seq)||seq<2||seq>10000000)return null;
+    const start=previous?.last===a&&previous.sequence+1===seq?previous:null;
+    const next={
+      last:b,sequence:seq,first:start?.first??seq,
+      count:(start?.count??0)+row.freezeCount,
+      duration:(start?.duration??0)+row.freeze_ms,
+      withheld:(start?.withheld??0)+(writable?0:1)
+    };
+    if(writable)Object.assign(row,{freeze_first:next.first,freeze_total:next.count,
+      freeze_total_ms:next.duration,feedback_withheld:next.withheld});
+    return next;
+  }
   function playoutWindow(a,b,stats){
     const out={};
     for(const kind of ['audio','video']){
@@ -127,7 +155,7 @@
   }
   function watch(demo,video,label,onStall){
     let last=null,active=null,busy=null,shown,cb,frames,epoch=0;
-    let recovery=recoveryPlan(),meter=false,meterSequence=0;
+    let recovery=recoveryPlan(),meter=false,meterSequence=0,freezeCheckpoint=null;
     function bind(pc){
       if(busy && (busy.cancel||protectedPeers.has(pc))){
         busy.cancel?.();
@@ -136,7 +164,7 @@
       if(cb!=null)video.cancelVideoFrameCallback?.(cb);
       const current=++epoch;
       last=null;active=pc;shown=undefined;
-      meter=playoutPeers.has(pc);meterSequence=0;
+      meter=playoutPeers.has(pc);meterSequence=0;freezeCheckpoint=null;
       frames=(typeof module==='object' && module.exports ? require('./rtc_transport.js') : root.AvatarTransport).frameStats();
       recovery=recoveryPlan(!!demo.checkRoute);
       function frame(_,meta){
@@ -212,8 +240,13 @@
           label.textContent=path+' · '+label.textContent+' · 接收间隔 '+row.receive_gap_ms+
             ' ms · 冻结 '+(row.freeze_ms??0)+' ms · 音频丢包 '+(row.audio_lost??0);
         }
-        if(demo.ws?.readyState===1&&demo.ws.bufferedAmount<16384)
-          demo.ws.send(JSON.stringify({type:'media_metrics',metrics:row}));
+        const writable=demo.ws?.readyState===1&&demo.ws.bufferedAmount<16384;
+        if(meter){
+          // Observability must never keep the original feedback from being sent.
+          try{freezeCheckpoint=recordFreezes(freezeCheckpoint,prior,snap,row,writable);}
+          catch{freezeCheckpoint=null;}
+        }
+        if(writable)demo.ws.send(JSON.stringify({type:'media_metrics',metrics:row}));
         if(row.recover_stream&&video.srcObject){
           // Keep the same tracks, peer, WebSocket and mic. Rebind the pair
           // together to restart presentation without changing playout delay.
