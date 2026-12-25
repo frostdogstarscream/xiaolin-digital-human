@@ -36,6 +36,7 @@ class TransportPolicy:
     playout_meter: bool = False
     send_time: str = ''
     repair_burst: str = ''
+    peer_deadline: bool = False
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -61,6 +62,10 @@ class TransportPolicy:
         release = env.get('AVATAR_RTC_STANDBY_RELEASE','') if trial=='b3' else ''
         if release and (release!='1' or recovery!='1' or watch):
             raise ValueError('Isolate confirmed release on relay recovery')
+        deadline = env.get('AVATAR_RTC_PEER_DEADLINE','') if trial=='b3' else ''
+        if deadline and (deadline!='1' or recovery!='1' or not bundle_host or watch or release
+                         or env.get('AVATAR_RTC_PATH_PROOF')):
+            raise ValueError('Isolate the media connection deadline trial')
         main = env.get('AVATAR_RTC_MAIN','') if trial=='b3' else ''
         rates = env.get('AVATAR_RTC_RATE_METER','') if trial=='b3' else ''
         clock = env.get('AVATAR_RTC_MEDIA_CLOCK','') if trial=='b3' else ''
@@ -111,7 +116,7 @@ class TransportPolicy:
                    relay_start=bool(start),
                    repair_meter=bool(meter),
                    relay_recovery=bool(recovery), stats_timeout=bool(watch),
-                   standby_release=bool(release),
+                   standby_release=bool(release), peer_deadline=bool(deadline),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
                    playout_meter=bool(playout), send_time=send_time, repair_burst=burst,
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
@@ -139,6 +144,7 @@ class TransportPolicy:
                     **({'main_kbps': 6800} if self.main_trial else {}),
                     **({'relay_recovery': True} if self.relay_recovery else {}),
                     **({'stats_timeout': True} if self.stats_timeout else {}),
+                    **({'peer_deadline': True} if self.peer_deadline else {}),
                     **({'standby_release': True} if self.standby_release else {}),
                     **({'tcp_buffer': self.tcp_buffer} if self.tcp_buffer else {}),
                     **({'yield_repeats': True} if self.yield_repeats else {}),

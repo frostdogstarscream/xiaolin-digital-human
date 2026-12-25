@@ -11,6 +11,27 @@ from peizong_search import instructions
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    def test_deadline_isolated_from_other_relay_trials_and_activated_hosts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            env={'AVATAR_RTC_'+k:v for k,v in dict(
+                TRIAL='b3',SLICE='1',RELAY_RECOVERY='1',PEER_DEADLINE='1').items()}
+            def policy(studio=True,host='192.0.2.1',**flags):
+                overrides={'AVATAR_RTC_'+k:v for k,v in flags.items()}
+                return TransportPolicy.resolve(bundle_host=host,studio=studio,env={**env,**overrides},root=root)
+            self.assertNotIn('peer_deadline',policy().summary())
+            (root/'.validating').touch()
+            self.assertTrue(policy().summary()['peer_deadline'])
+            self.assertFalse(policy(studio=False).peer_deadline)
+            self.assertFalse(policy(TRIAL='',PEER_DEADLINE='1').peer_deadline)
+            for flag in (dict(host=None),dict(PATH_PROOF='1'),dict(STATS_TIMEOUT='1'),
+                         dict(STANDBY_RELEASE='1'),dict(RELAY_RECOVERY=''),dict(SLICE='0'),
+                         dict(PEER_DEADLINE='2'),dict(MAIN='6800'),dict(SMALL='1')):
+                with self.subTest(flag=flag),self.assertRaises(ValueError):
+                    policy(**flag)
+            (root/'activated.json').touch()
+            self.assertNotIn('peer_deadline',policy().summary())
+
     def test_confirmed_retirement_only_with_independent_relay_recovery_probe(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)

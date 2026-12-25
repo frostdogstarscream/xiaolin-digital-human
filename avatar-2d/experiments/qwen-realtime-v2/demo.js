@@ -773,6 +773,7 @@ let cancelStandbyRelease=null;
 function releaseMedia(released=null){
   cancelStandbyRelease?.();cancelStandbyRelease=null;
   const {ws,pc}=demo;
+  demo.peerDeadline?.close();demo.peerDeadline=null;
   demo.pathProof?.close();demo.pathProof=null;
   demo.ws=null;demo.pc=null;demo.ready=false;demo.checkRoute=null;
   demo.provider=false;demo.wakeState='off';demo.voiceRows=[];
@@ -958,7 +959,7 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,playoutMeter,standbyRelease,pathProof,mainTrial,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,playoutMeter,standbyRelease,pathProof,peerDeadline,mainTrial,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
@@ -1011,9 +1012,15 @@ async function connectRtc(prepareVideo=false){
   pc.ontrack=event=>{if(demo.pc!==pc)return;media.addTrack(event.track);
     AvatarTransport.bindReceiver(pc,event.receiver,playoutMs,adaptivePlayout,tcpBuffer);
     if(event.track.kind==='audio')attachReplyMeter(demo.mic);};
+  const deadline=smartRouting===true && relayRecovery===true && peerDeadline===true &&
+      location.origin==='https://127.0.0.1:6445' ? AvatarTransport.peerDeadline(pc,
+        ()=>!leaving && demo.pc===pc && demo.ws===owner,
+        ()=>reconnectMedia('媒体连接已断开'),()=>{reconnectAttempts=0;}) : null;
+  if(deadline)demo.peerDeadline=deadline;
   pc.onconnectionstatechange=()=>{
     if(demo.pc!==pc)return;
     const isConn=pc.connectionState==='connected';
+    deadline?.observe();
     if(!isConn)demo.pathProof?.interrupt();
     const fpsLabel=demo.settings?.lipsync_backend==='musetalk'?'25fps MuseTalk':'50fps DiT-v2';
     $('#rtc').textContent=isConn?('1080×1920 · '+fpsLabel+' 已连接'):'音视频：'+pc.connectionState;
@@ -1024,7 +1031,7 @@ async function connectRtc(prepareVideo=false){
     if(isConn){
       clearTimeout(connectDeadline);clearTimeout(disconnectTimer);
       // A WebSocket ready message does not mean ICE recovered. Bound rapid reconnect loops.
-      if(reconnectAttempts)setTimeout(()=>{
+      if(!deadline&&reconnectAttempts)setTimeout(()=>{
         if(demo.pc===pc&&pc.connectionState==='connected')reconnectAttempts=0;
       },20000);
       $('#reconnect').hidden=true;$('#connect-banner')?.classList.add('hidden');error('');
@@ -1032,7 +1039,7 @@ async function connectRtc(prepareVideo=false){
       setTimeout(()=>{if(demo.pc===pc&&pc.connectionState==='connected')tryAutoEnterHolo();},260);
     }
     else if(pc.connectionState==='failed')reconnectMedia('媒体连接失败');
-    else if(pc.connectionState==='disconnected'){clearTimeout(disconnectTimer);disconnectTimer=setTimeout(()=>{if(demo.pc===pc&&pc.connectionState==='disconnected')reconnectMedia('媒体连接已断开');},6000);}
+    else if(!deadline&&pc.connectionState==='disconnected'){clearTimeout(disconnectTimer);disconnectTimer=setTimeout(()=>{if(demo.pc===pc&&pc.connectionState==='disconnected')reconnectMedia('媒体连接已断开');},6000);}
   };
   pc.addTransceiver('audio',{direction:'recvonly'});pc.addTransceiver('video',{direction:'recvonly'});
   await pc.setLocalDescription(await pc.createOffer());

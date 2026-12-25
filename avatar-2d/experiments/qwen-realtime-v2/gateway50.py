@@ -2114,6 +2114,8 @@ class Gateway:
                 config['relayRecovery'] = True
                 if getattr(self,'path_proof',None):
                     config['pathProof'] = True
+                if self.transport.peer_deadline:
+                    config['peerDeadline'] = True
                 if self.transport.standby_release:
                     config['standbyRelease'] = True
                 if self.transport.stats_timeout:

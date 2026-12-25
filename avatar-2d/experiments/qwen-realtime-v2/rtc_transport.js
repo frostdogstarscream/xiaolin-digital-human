@@ -51,6 +51,39 @@ function requestStandbyRelease(ws,ready){
   }else finish(false);
   return ()=>finish(false);
 }
+// Observe one peer only, after it first becomes healthy. The existing
+// handshake bounds initial connection and handles immediate failures.
+function peerDeadline(pc,current,timeout,stable){
+  let started=false,closed=false,outage=null,health=null;
+  function close(){
+    closed=true;
+    clearTimeout(outage);clearTimeout(health);
+    outage=health=null;
+  }
+  function observe(){
+    if(closed)return;
+    if(!current()){close();return;}
+    if(pc.connectionState==='connected'){
+      if(started && outage===null)return;
+      started=true;
+      clearTimeout(outage);outage=null;
+      const ticket=health=setTimeout(()=>{
+        if(closed||ticket!==health||!current()||pc.connectionState!=='connected')return;
+        health=null;stable();
+      },20000);
+    }else if((started||pc.connectionState==='disconnected') && outage===null){
+      clearTimeout(health);health=null;
+      // A transition between non-connected states cannot extend this timer.
+      const ticket=outage=setTimeout(()=>{
+        if(closed||ticket!==outage||!current())return;
+        if(pc.connectionState==='connected'){observe();return;}
+        close();timeout();
+      },6000);
+    }
+  }
+  return {observe,close};
+}
+
 function routeController(){
   let tier=0, peer=null, pinned=false, lastProbe=-Infinity, lastSwitch=-Infinity;
   let successes=0, probing=false, lastTarget=null;
@@ -377,7 +410,7 @@ function frameStats(){
     }
   };
 }
-const api={mainApproval,requestStandbyRelease,routeController,probeUdp,probeUdpRelay,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,receiverHint,frameStats};
+const api={peerDeadline,mainApproval,requestStandbyRelease,routeController,probeUdp,probeUdpRelay,routeAttempt,mediaRoute,waitForCandidates,recoveryPlan,idle,bindReceiver,observeBuffer,receiverHint,frameStats};
 if(typeof module==='object' && module.exports)module.exports=api;
 else root.AvatarTransport=api;
 })(globalThis);

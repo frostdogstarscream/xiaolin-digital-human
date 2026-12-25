@@ -27,7 +27,7 @@ const mockSdp=['m=application 9 UDP/DTLS/SCTP webrtc-datachannel','a=mid:0','a=i
   'a=ice-pwd:'+'y'.repeat(24),'a=fingerprint:sha-256 '+'AC:'.repeat(31)+'AC',
   'a=candidate:1 1 udp 123 127.0.0.1 30303 typ host'].join('\r\n')+'\r\n';
 
-function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,module=true,pinned=false,playoutMeter=false}={}){
+function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,module=true,pinned=false,deadline=false,playoutMeter=false}={}){
   const empty=()=>{},elements=new Map(),timers=new Map(),visible=new Set();
   const signals=[],streams=[],preflights=[],offers=[];
   let now=0,counter=0,nextTicket=0;
@@ -57,6 +57,7 @@ function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,modul
     }};
   const config={smartRouting:true,relayRecovery:recovery,retryConnectedMedia:true,
     iceServers:[{urls:['stun:127.0.0.1:31200','turn:127.0.0.1:31201?transport=udp','turn:127.0.0.1:31202?transport=tcp']}]};
+  if(deadline)config.peerDeadline=deadline;
   if(proof)config.pathProof=true;
   if(playoutMeter)config.playoutMeter=playoutMeter;
   class Wire {
@@ -366,4 +367,84 @@ test('the optional playout observation attaches only to an isolated stream and n
   const older=browser({playoutMeter:true,proof:false,recovery:false});
   await older.ready();
   assert.equal(older.demo.pc.connectionState,'connected');
+});
+
+// Keep the original control in the fixture. It clears the six-second check
+// when the state changes to "connecting" and no further event follows.
+const change=(b,state)=>{
+  b.demo.pc.connectionState=state;
+  b.demo.pc.onconnectionstatechange();
+};
+test('a second nonconnected state cannot strand a peer past the six second budget', async()=>{
+  for(const setup of [{deadline:true},{deadline:false},{deadline:1},
+      {deadline:true,origin:'https://example.invalid'},{deadline:true,recovery:false}]){
+    const b=browser({...setup,proof:false});
+    await b.ready();
+    const old=b.demo.pc;
+    assert(!('peerDeadline' in old.policy));
+    change(b,'disconnected');await b.advance(1800);
+    change(b,'connecting');await b.advance(4199);
+    assert.equal(old.closed,0);
+    const enabled=setup.deadline===true && !setup.origin && setup.recovery!==false;
+    await b.advance(1);
+    assert.equal(old.closed,+enabled);
+    await b.advance(1500);
+    assert.equal(b.signals.length,1+Number(enabled));
+    if(enabled){
+      await b.ready();
+      assert.equal(b.demo.pc.tier,1);
+      await b.advance(60000);
+      assert.equal(b.signals.length,2);
+    }else{
+      await b.advance(90000);
+      assert.equal(b.signals.length,1);
+    }
+  }
+});
+
+test('flapping cannot reset retries before twenty continuous seconds of recovery',async()=>{
+  const b=browser({proof:false,deadline:true});
+  const retries=()=>vm.runInContext('reconnectAttempts',b.context);
+  await b.ready();b.demo.pc.fail();await b.advance(1500);await b.ready();
+  assert.equal(retries(),1);
+  await b.advance(15500);change(b,'disconnected');
+  await b.advance(4100);change(b,'connected');
+  await b.advance(500);assert.equal(retries(),1);
+  change(b,'connected');await b.advance(19499);assert.equal(retries(),1);
+  await b.advance(1);assert.equal(retries(),0);
+  assert.equal(b.signals.length,2);
+});
+
+test('an outage can be cancelled just before expiry and retries cannot evade the cap',async()=>{
+  const b=browser({proof:false,deadline:true});
+  for(let i=0;i<4;i++){
+    await b.ready();
+    const old=b.demo.pc;
+    change(b,'disconnected');await b.advance(5999);change(b,'connected');
+    await b.advance(5);assert.equal(old.closed,0);
+    change(b,'connecting');await b.advance(4899);change(b,'disconnected');
+    await b.advance(1101);assert.equal(old.closed,1);
+    await b.advance(1500*(i+1));
+  }
+  assert.equal(b.signals.length,4);
+  assert.deepEqual(b.streams.map(pc=>pc.tier),[0,1,2,2]);
+  assert.equal(b.demo.pc,null);
+});
+
+test('detached state callbacks and expired timers cannot close a replacement',async()=>{
+  const b=browser({deadline:true,proof:false});
+  await b.ready();
+  const old=b.demo.pc;
+  change(b,'disconnected');
+  const notify=old.onconnectionstatechange;
+  const queued=[...b.timers.values()].map(t=>t.fn);
+  old.fail();await b.advance(1500);await b.ready();
+  const replacement=b.demo.pc;
+  notify();
+  for(const fn of queued)fn();
+  await b.advance(24000);
+  assert.equal(b.demo.pc,replacement);
+  assert.equal(old.closed,1);
+  assert.equal(replacement.closed,0);
+  assert.equal(b.signals.length,2);
 });
