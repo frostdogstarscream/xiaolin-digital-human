@@ -53,6 +53,7 @@ SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'receiver': ('b4slice','b4slice'),
             'clock': ('b4slice','b4clock'),
             'main': ('b4slice','b4main'), 'rates': ('b4slice','b4rates'),
+            'repair-budget': ('b4slice','b4slice'),
             'repair-burst': ('b4slice','b4slice'),
             'markers': ('b4slice','b4slice'),
             'send-time': ('b4rates','b4rates'),
@@ -94,6 +95,11 @@ def verify_switch(row, switch, enabled):
             raise ValueError('Unexpected marker samples ' + row['run'])
     elif row.get('marker_status') or row.get('marker_flag'):
         raise ValueError('Unexpected marker setting ' + row['run'])
+    if switch == 'repair-budget':
+        from rtc_repair_budget_audit import verify_summary
+        verify_summary(row, enabled)
+    elif row.get('repair_budget') or row.get('budget_result'):
+        raise ValueError('Unexpected repair budget trial ' + row['run'])
     if switch == 'repair-burst':
         mode = 'yield' if enabled else 'observe'
         fields = ('windows', 'calls', 'tcp', 'groups', 'yields', 'us', 'peak_us', 'triggered_windows')
@@ -344,6 +350,8 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
             verify_strict(row)
             if switch is None and (row.get('marker_status') or row.get('marker_flag')):
                 raise ValueError('Unlabelled marker trial ' + key)
+            if switch is None and (row.get('repair_budget') or row.get('budget_result')):
+                raise ValueError('Unlabelled repair budget trial ' + key)
             if switch is None and (row.get('repair_burst') or row.get('burst_result')):
                 raise ValueError('Unlabelled repair trial ' + key)
             if switch is not None:
