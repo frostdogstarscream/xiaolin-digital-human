@@ -7,6 +7,32 @@ import sys
 from rtc_freeze_windows import label
 
 
+def attach_display(data, path):
+    """Recheck all displayed timing metrics against accepted numeric traces."""
+    from rtc_display_audit import measure
+    expected={k for k,r in data.items() if r["row"].get("display_result") in ("measured","partial")}
+    seen=set()
+    with gzip.open(path,"rt",encoding="utf8") as source:
+        for line in source:
+            record=json.loads(line)
+            run=record["run"]
+            if run in seen or run not in expected:
+                raise ValueError("Unexpected display timeline")
+            seen.add(run)
+            rec=data[run]
+            frames=[dict(frame=n,presentation_ms=t) for n,t,*_ in rec["frames"]]
+            trace=dict(frames=record["frames"],refresh=record["refresh"],version=1,
+                       attached=True,overflow=0,hidden=0,errors=0)
+            result,events=measure(trace,frames)
+            if any(str(v)!=str(rec["row"].get("display_"+k)) for k,v in result.items()):
+                raise ValueError("Display counters do not match timeline")
+            rec["display"]={e["frame"]:[e[k] for k in
+                            ("step","rtp_steps","callback_us","refresh_gap_us","dropped")]
+                            for e in events}
+    if seen!=expected:
+        raise ValueError("Missing playback timeline")
+
+
 def attach_clocks(data,path):
     reasons={'','unmatched','no_video_source','uncertain_display','no_bracket','wide_bracket'}
     with gzip.open(path,'rt',encoding='utf8') as source:
@@ -81,6 +107,8 @@ def export(root, dest):
                         r['freeze_observation'] = coincidence
                     target.append(r)
     attach_resources(data,root)
+    if any(r['row'].get('display_result') in ('measured','partial') for r in data.values()):
+        attach_display(data,root/'display.jsonl.gz')
     if (root/'clocks.jsonl.gz').is_file():
         attach_clocks(data,root/'clocks.jsonl.gz')
     for r in table('tcp'):

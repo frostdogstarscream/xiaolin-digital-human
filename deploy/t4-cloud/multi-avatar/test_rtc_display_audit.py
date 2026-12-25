@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from compare_rtc_trials import verify_switch
 from rtc_display_audit import measure,audit_display,export_traces
+from rtc_trial_report import attach_display
 
 
 def fixture():
@@ -99,6 +100,13 @@ class Display(unittest.TestCase):
             export_traces(root,r,root)
             record=json.loads(gzip.decompress((root/'display.jsonl.gz').read_bytes()))
             self.assertEqual(set(record),{'run','frames','refresh'})
+            data={'abc-ordinary':dict(row=r['runs'][0],
+                     frames=[[z['frame'],z['presentation_ms']] for z in f])}
+            attach_display(data,root/'display.jsonl.gz')
+            self.assertEqual(data['abc-ordinary']['display'][41][:2],[5,5])
+            data['abc-ordinary']['row']=dict(r['runs'][0],display_submissions=50)
+            with self.assertRaises(ValueError):
+                attach_display(data,root/'display.jsonl.gz')
             with self.assertRaises(ValueError):
                 audit_display(root,[dict(plan,display_probe='wrong')])
             path.write_text('{}')
