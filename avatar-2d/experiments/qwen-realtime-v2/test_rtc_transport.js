@@ -332,8 +332,9 @@ test('confirmed teardown bypasses only planned idle reconnects and never crosses
     let count=0,requests=0,key=0;
     const ws={readyState:1,close(){},send(){requests++;}};
     const demo={ws,pc:{connectionState:'connected',close(){}},wakeState:'waiting',
-      ready:true,provider:false,...overrides};
-    const ctx={demo,retryQuota:quota,AvatarTransport:transport,leaving:false,reconnectTimer:null,
+      events:[],rows:new Map(),voiceRows:[],ready:true,provider:false,...overrides};
+    const ctx={demo,captionTrack:null,subtitleNodes:null,latency:{history:[],reset(){}},
+      retryQuota:quota,AvatarTransport:transport,leaving:false,reconnectTimer:null,
       reconnectAttempts:0,connectDeadline:0,disconnectTimer:0,handshakeTimer:0,document:{hidden:false},
       stopCaption(){},stopMic(){},controlConnect(){count++;},connectionNotice(){},error(){},
       stage:{classList:{remove(){}}},$(){return {classList:{remove(){},add(){}}};},

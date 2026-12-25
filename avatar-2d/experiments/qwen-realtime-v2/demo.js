@@ -264,10 +264,11 @@ function bindWakePresetButtons(){
     };
   }
 }
-function applyAvatarState(avatarId,avatarsCatalog,voice){
+function applyAvatarState(avatarId,avatarsCatalog,voice,firstEvent=null){
   if(Array.isArray(avatarsCatalog)&&avatarsCatalog.length)demo.avatarsCatalog=avatarsCatalog;
   const aid=avatarId||demo.avatarId||'xiaolin';
   const prevAid=demo.avatarId;
+  if(aid!==prevAid)clearConversation(firstEvent);
   demo.avatarId=aid;
   const info=(demo.avatarsCatalog||[]).find(a=>a.id===aid)||null;
   demo.activeAvatarInfo=info;
@@ -770,6 +771,36 @@ function connectionNotice(label,detail,manual=false){
   updateHoloPromptText(false);
 }
 let cancelStandbyRelease=null;
+// A role can change twice while video.play() is still pending. A role name,
+// a reused session label, or an open socket alone cannot identify its owner.
+let conversationGeneration=0;
+function conversationOwner(){
+  const {ws,pc,session,avatarId}=demo;
+  const generation=conversationGeneration;
+  return ()=>!leaving&&generation===conversationGeneration&&demo.ws===ws&&demo.pc===pc&&
+    demo.session===session&&demo.avatarId===avatarId;
+}
+function clearConversation(firstEvent=null){
+  conversationGeneration++;
+  demo.events.length=0;
+  if(firstEvent)demo.events.push(firstEvent);
+  demo.rows.clear();demo.voiceRows.length=0;
+  demo.lastResponse=demo.lastCapability=demo.pendingResponseId=null;
+  demo.lastPlaybackEndedAt=demo.bargeHitUntil=0;
+  latency.reset();latency.history.length=0;
+  latency.wakeDelivery?.clear();
+  clearTimeout(demo.postPlayTimer);
+  clearTimeout(demo.subtitleFadeTimer);clearTimeout(demo.userSubFadeTimer);
+  if(captionTrack)cancelAnimationFrame(captionTrack.frame);
+  captionTrack=subtitleNodes=null;
+  for(const key of ['#messages','#metrics','#subtitle-user','#subtitle-assistant']){
+    const el=$(key);
+    if(el)el.textContent='';
+  }
+  $('#subtitle-user')?.classList.add('hidden');
+  $('#subtitle-layer')?.classList.add('faded');
+  if($('#text'))$('#text').value='';
+}
 function releaseMedia(released=null){
   cancelStandbyRelease?.();cancelStandbyRelease=null;
   const {ws,pc}=demo;
@@ -779,11 +810,10 @@ function releaseMedia(released=null){
     demo.latency.wakeDelivery.clear();
     demo.latency.wakeDelivery=null;
   }
-  demo.ws=null;demo.pc=null;demo.ready=false;demo.checkRoute=null;
+  demo.ws=null;demo.pc=null;demo.session=null;demo.ready=false;demo.checkRoute=null;
   demo.provider=false;demo.wakeState='off';demo.voiceRows=[];
   demo.userSpeaking=false;demo.speaking=false;demo.thinking=false;demo.coordinating=false;
-  clearTimeout(demo.postPlayTimer);
-  stopCaption(true);
+  clearConversation();
   stopMic(true);
   if(ws){
     ws.onmessage=ws.onclose=ws.onerror=null;
@@ -864,11 +894,13 @@ function row(role,text,id){
   return element;
 }
 async function sound(forceUnmute=false){
+  const current=conversationOwner();
   const video=$('#avatar');
   const shouldUnmute=forceUnmute||video.muted;
   video.muted=!shouldUnmute;
   if(shouldUnmute){
     await video.play();
+    if(!current())return;
     demo.soundUnlocked=true;
     $('#sound').textContent='🔊 声音';
     $('#sound').classList.add('active');
@@ -934,27 +966,32 @@ $('#avatar').addEventListener('playing',()=>{if($('#avatar').videoWidth>0)$('#po
 $('#avatar').addEventListener('loadeddata',()=>{if($('#avatar').videoWidth>0)$('#poster-fallback')?.classList.add('hidden-frame');});
 
 async function activateHoloSession(){
+  const current=conversationOwner();
   try{
     if(!demo.soundUnlocked||$('#avatar').muted){
       await sound(true);
     }
+    if(!current())return;
     if(demo.pc?.connectionState==='connected'&&!demo.mic){
       await startMic();
     }
-    $('#sound-prompt')?.classList.add('hidden');
+    if(current())$('#sound-prompt')?.classList.add('hidden');
   }catch(reason){
-    error(reason.message);
+    if(current())error(reason.message);
   }
 }
 async function tryAutoEnterHolo(){
+  const current=conversationOwner();
   try{await sound(true);}catch{}
+  if(!current())return;
   if(demo.wantMic&&!demo.mic&&demo.pc?.connectionState==='connected'){
     try{await startMic({autoRestore:true});}
     catch{
       // Browser requires user tap for audio/mic permissions; show clean single-tap CTA
-      if(!demo.soundUnlocked||!demo.mic)$('#sound-prompt')?.classList.remove('hidden');
+      if(current()&&(!demo.soundUnlocked||!demo.mic))$('#sound-prompt')?.classList.remove('hidden');
     }
   }
+  if(!current())return;
   if(!demo.soundUnlocked||$('#avatar').muted||(!demo.wantMic&&!demo.mic)){
     $('#sound-prompt')?.classList.remove('hidden');
   }
@@ -1188,7 +1225,7 @@ function controlConnect(){
         seedOption.textContent=event.seeduplex_available?'豆包 Seeduplex 3.0（仅麦克风）':'豆包 Seeduplex 3.0（待鉴权）';
       }
       wsGotReady=true;demo.session=event.session_id;demo.takeoverPending=false;const cleanUrl=new URL(location.href);cleanUrl.searchParams.delete('takeover');history.replaceState(null,'',cleanUrl);
-      applyAvatarState(event.avatar_id||event.settings?.avatar_id,event.avatars,event.voice);applySettings(event.settings);applyFaySummary(event.fay);
+      applyAvatarState(event.avatar_id||event.settings?.avatar_id,event.avatars,event.voice,event);applySettings(event.settings);applyFaySummary(event.fay);
       state('准备连接');
       connectionNotice('音视频连接中','正在建立音视频连接…');
       try{await connectRtc(event.prepare_video===true);}catch(reason){if(demo.ws===ws)reconnectMedia(retryQuota?'中继通道繁忙':reason.message);}
@@ -1279,9 +1316,9 @@ function controlConnect(){
       stopCaption(true);
     }else if(event.type==='avatar_changed'){
       demo.speaking=false;demo.thinking=false;demo.coordinating=false;demo.userSpeaking=false;stopCaption(true);
-      applyAvatarState(event.avatar_id||event.settings?.avatar_id,event.avatars,event.voice);applySettings(event.settings);applyFaySummary(event.fay);
+      applyAvatarState(event.avatar_id||event.settings?.avatar_id,event.avatars,event.voice,event);applySettings(event.settings);applyFaySummary(event.fay);
     }else if(event.type==='settings_changed'){
-      reconnectAttempts=0;if(event.avatar_id||event.avatars)applyAvatarState(event.avatar_id||event.settings?.avatar_id,event.avatars,event.voice);applySettings(event.settings);applyFaySummary(event.fay);
+      reconnectAttempts=0;if(event.avatar_id||event.avatars)applyAvatarState(event.avatar_id||event.settings?.avatar_id,event.avatars,event.voice,event);applySettings(event.settings);applyFaySummary(event.fay);
       if($('#settings-message'))$('#settings-message').textContent='已保存，下一轮使用新配置';
     }else if(event.type==='fay_synced'){
       applyFaySummary(event.fay);
@@ -1314,12 +1351,15 @@ function controlConnect(){
 }
 
 async function askViaStage(text){
+  const current=conversationOwner();
   const q=String(text||'').trim();
   if(!q)return;
+  if(!demo.session||demo.ws?.readyState!==WebSocket.OPEN){error('控制连接尚未就绪');return;}
   if(seedVoice()){state('豆包模式请使用麦克风提问');return;}
   demo.pathProof?.interrupt();
   try{
     if(!demo.soundUnlocked||$('#avatar').muted){try{await sound(true);}catch{}}
+    if(!current()||demo.ws?.readyState!==WebSocket.OPEN)return;
     stopCaption(true);
     error('');row('user',q);demo.thinking=true;demo.coordinating=false;updateControls();
     send({type:'text',text:q});state('正在回答');

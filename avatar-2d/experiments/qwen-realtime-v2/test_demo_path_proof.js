@@ -118,7 +118,7 @@ function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,modul
       openGraph:async()=>true,waitForReady:async()=>true,listen(mic,active){this.active=active;}},
     beginCaption:empty,seedVoice:()=>false,sound:empty,attachReplyMeter:empty,stopCaption:empty,updateHoloPromptText:empty,refreshMicMeterUI:empty,updateControls:empty,
     row:empty,applySettings:empty,applyFaySummary:empty,applyAvatarState:empty,tryAutoEnterHolo:empty,
-    latency:{event:empty,reset:empty},currentWakeWord:()=> 'sample'});
+    captionTrack:null,subtitleNodes:null,latency:{event:empty,reset:empty,history:[]},currentWakeWord:()=> 'sample'});
   context.window=context;
   vm.runInContext(read('rtc_transport.js'),context);
   if(module)vm.runInContext(read('rtc_path_proof.js'),context);
