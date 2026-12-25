@@ -1,0 +1,5 @@
+slot,run,build,block,mode,config,status,evidence,windows,span_ms,mean_kbps,under_limit,low,initial_peak_bytes,peak_bytes,sent,received,decoded,video_lost,video_lost_windows,audio_lost,audio_lost_windows,freezeCount,freezeCount_windows,freeze_ms,freeze_ms_windows,rtt_ms,rtt_ms_windows,audio_buffer_ms,audio_buffer_ms_windows,video_buffer_ms,video_buffer_ms_windows
+U00,a6ed4dcd6b37-relay,cc7f42783ef4,U0,relay,b4upgrade,ok,ok,4,3999,8229.9,0,0,39031,48461,216,200,198,0,4,0,4,0,4,0,4,28,4,52,4,51,4
+U01,2c12cc8b7ed1-relay_tcp,cc7f42783ef4,U0,relay_tcp,b4slice,ok,ok,4,3999,3247.28,2,0,35141,44850,247,200,200,0,4,0,4,0,4,0,4,22,4,61,4,50,4
+U02,6031eee02c1f-relay_tcp,cc7f42783ef4,U0,relay_tcp,b4upgrade,ok,ok,4,4000,8237.5,0,0,39031,48461,214,201,198,0,4,0,4,0,4,0,4,21,4,51,4,52,4
+U03,7e7e2a8b45b0-fallback,cc7f42783ef4,U0,fallback,b4upgrade,ok,ok,4,3999,8156.3,0,0,35141,52279,214,200,199,0,4,0,4,0,4,0,4,23,4,57,4,53,4

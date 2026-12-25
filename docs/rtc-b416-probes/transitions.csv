@@ -1,0 +1,5 @@
+slot,case,media_attempts,direct_probes,relay_probes,votes,first_tcp_ms,decision_ms,recovery_ms,wait_ms,spacing_ms,max_probe_ms,final_route,issues
+U00,recover,4,2,2,1,7059,60449,3964,85017,31000,130,udp,absent_vote
+U01,stay,3,2,0,0,7752,,,85015,30000,138,tcp,
+U02,rollback,5,2,2,1,7059,59536,6511,85017,30000,208,tcp,absent_vote
+U03,direct,4,2,0,1,7109,59216,3300,85017,29999,28,prflx,absent_vote

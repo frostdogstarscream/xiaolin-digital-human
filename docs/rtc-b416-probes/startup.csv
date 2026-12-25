@@ -1,0 +1,5 @@
+run,slot,arm,block,mode,status,tcp_ms,tcp_bytes,tcp_mbps,startup_frames,startup_rtp_bytes,feedback_frames,exit_reason,early_windows,early_audio_buffer_peak,early_video_buffer_peak,early_rtt_peak,early_freeze_ms,later_freeze_ms,first_ms,browser_ms
+a6ed4dcd6b37-relay,U00,B,U0,relay,ok,,,,50,1000899,,,6,52,65,28,0,944,2161,256
+2c12cc8b7ed1-relay_tcp,U01,A,U0,relay_tcp,ok,,,,50,932232,,,6,61,50,23,0,0,2390,364
+6031eee02c1f-relay_tcp,U02,B,U0,relay_tcp,ok,,,,50,1000899,,,6,60,65,21,0,1091,2259,303
+7e7e2a8b45b0-fallback,U03,B,U0,fallback,ok,,,,50,994665,,,6,58,62,28,0,0,2359,216

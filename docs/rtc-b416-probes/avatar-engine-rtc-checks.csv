@@ -1,0 +1,5 @@
+run,slot,scenario,min_observations,exit_code,complete_summary,summary_count,reason,trial_idle,site_idle,site,snapshot
+a6ed4dcd6b37-relay,U00,relay,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9
+2c12cc8b7ed1-relay_tcp,U01,relay_tcp,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9
+6031eee02c1f-relay_tcp,U02,relay_tcp,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9
+7e7e2a8b45b0-fallback,U03,fallback,3,0,1,3,,True,True,5e6518d2d099,aae7b59d6bf734b9
