@@ -1,0 +1,9 @@
+slot,mode,probe,pairs,large,measured,measured_large,recrossed,shorter_at_end,with_pause,skipped_callback,missing,source_jump,reordered,sequence_change,skipped_callback_large,missing_large,source_jump_large,reordered_large,sequence_change_large,arrival_large,read_large,write_large,receive_large,present_large,arrival_first,read_first,write_first,receive_first,present_first,large_median_arrival_ms,large_median_read_ms,large_median_write_ms,large_median_receive_ms,large_median_present_ms,large_median_queue_delta_ms,large_median_shaping_delta_ms,large_median_post_write_delta_ms,large_median_post_receive_delta_ms
+H01,calibrated,1,1286,2,1178,0,0,28,0,106,2,0,0,0,2,0,0,0,0,23,2,4,4,0,0,0,0,0,0,,,,,,,,,
+H03,calibrated,0,1374,1,1294,1,0,17,0,79,0,1,0,0,0,0,0,0,0,9,5,5,5,1,0,0,1,0,0,20.677,22.146,327.009,327,276,1.469,304.863,-0.009,-51
+H04,calibrated,0,1322,5,1224,1,0,23,0,94,3,1,0,0,3,0,1,0,0,18,6,7,7,1,0,0,1,0,0,20.627,21.997,335.4,335,280,1.37,313.403,-0.4,-55
+H12,calibrated_rate,0,1388,0,1296,0,0,5,0,90,2,0,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,,,,,,,,,
+H15,calibrated,0,1339,2,1249,1,0,25,0,90,0,0,0,0,1,0,0,0,0,19,4,5,5,1,0,0,1,0,0,20.001,39.812,368.114,368,319,19.811,328.302,-0.114,-49
+H20,calibrated,0,1249,3,1156,1,0,26,0,91,0,2,0,0,0,0,2,0,0,20,5,5,5,1,0,1,0,0,0,31.783,370.553,390.143,390,301,338.77,19.59,-0.143,-89
+H23,calibrated_rate,0,1387,0,1296,0,0,2,0,91,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,,,,,,,,,
+H24,calibrated_rate,0,1384,0,1287,0,0,13,0,97,0,0,0,0,0,0,0,0,0,13,0,0,0,0,0,0,0,0,0,,,,,,,,,

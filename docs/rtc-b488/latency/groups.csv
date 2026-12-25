@@ -1,0 +1,9 @@
+kind,batch,mode,arm,position,count,over3s,flagged,slower,sound_median,sound_p95,stop_median,stop_p95,model_median,model_p95,render_median,render_p95,after_notice_median,after_notice_p95,create_median,create_p95,after_create_median,after_create_p95,residual_median,residual_p95
+position,rtc-b488,calibrated,A,1,6,1,1,,2739.5,3080,729.5,779,982.5,1134,236.0,253,831.0,1091,432.0,483,587.5,706,-0.5,1
+position,rtc-b488,calibrated,A,2,12,0,0,,2485.5,2860,741.0,769,776.5,1227,231.5,314,690.5,976,165.0,258,598.5,1064,0.0,15
+position,rtc-b488,calibrated,B,1,5,2,0,,2929,3230,737,752,1068,1224,235,296,1053,1284,437,487,631,737,1,1
+position,rtc-b488,calibrated,B,2,10,0,1,,2540.5,2870,735.0,806,713.5,904,235.5,314,843.0,1045,172.5,219,531.0,685,1.0,38
+position,rtc-b488,calibrated_rate,A,1,7,1,1,,2660,3290,736,764,989,1541,219,244,732,1181,393,591,601,950,1,34
+position,rtc-b488,calibrated_rate,A,2,14,2,0,,2195.0,3141,749.5,808,687.5,928,216.5,269,504.5,1556,174.0,232,556.0,765,0.0,22
+position,rtc-b488,calibrated_rate,B,1,3,0,0,,2800,2820,693,735,1129,1162,262,269,694,746,492,550,612,695,0,1
+position,rtc-b488,calibrated_rate,B,2,6,0,0,,2185.0,2310,748.0,760,754.5,913,243.0,261,426.0,547,162.5,215,573.0,760,0.0,0
