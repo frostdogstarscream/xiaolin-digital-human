@@ -206,6 +206,13 @@ async def release(pc, ice):
 async def run(args, debug):
     mode, arm = args.mode, args.arm
     expected = 'tcp' if mode in SHAPED else mode
+    gap=getattr(args,'gap',None)
+    condition=getattr(args,'condition',None)
+    if gap or condition:
+        from rtc_gap_shape import GapRelay,PROFILES
+        if (gap not in PROFILES or condition not in ('A','B') or mode!='udp' or
+                arm!='smooth' or args.profile or not args.card or args.duration!=18):
+            raise ValueError('Only the stand-alone 18s UDP experiment is permitted')
     if not 2 <= args.duration <= 100:
         raise ValueError("Trial out of range")
     debug['stage'] = 'material'
@@ -225,7 +232,7 @@ async def run(args, debug):
     async with AsyncExitStack() as stack:
         relay = server = None
         if expected != 'direct':
-            relay = await stack.enter_async_context(LabTurn(expected))
+            relay = await stack.enter_async_context(GapRelay(gap) if gap else LabTurn(expected))
             debug['relay'] = relay.counts
             port = None
             if mode in SHAPED:
@@ -234,7 +241,8 @@ async def run(args, debug):
         node = await stack.enter_async_context(receiver())
         debug['stage'] = 'offer'
         await write(node,dict(server=server,duration=args.duration,
-                              fixture=str(args.fixture.resolve()) if profile else None))
+                              fixture=str(args.fixture.resolve()) if profile else None,
+                              gap=dict(schedule=gap,arm=condition) if gap else None))
         if profile:
             debug['stage'] = 'decoder'
             certification = await read(node,timeout=60)
@@ -285,6 +293,8 @@ async def run(args, debug):
                 if 'result' in msg:
                     break
                 path = msg['path']
+                if gap and not snapshots:
+                    relay.begin()
                 debug['sample'] = len(snapshots)
                 debug['history'].append(path)
                 debug['stage'] = 'route'
@@ -341,6 +351,8 @@ async def run(args, debug):
         await write(node,{})
     if relay:
         result['turn'] = relay.counts
+        if gap:
+            result['holds'] = relay.queue.report()
     if mode in SHAPED:
         flow, = flows
         result['link'] = flow.wire.snapshot(flow.pauses)
@@ -359,6 +371,8 @@ def main():
     parser.add_argument('--profile',choices=('baseline','fallback','main'))
     parser.add_argument('--fixture',type=Path)
     parser.add_argument('--variant')
+    parser.add_argument('--gap',choices=('clean','once','cluster','spaced'))
+    parser.add_argument('--condition',choices=('A','B'))
     args = parser.parse_args()
     debug = {}
     try:

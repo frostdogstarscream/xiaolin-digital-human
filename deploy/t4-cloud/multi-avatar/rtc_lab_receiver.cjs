@@ -47,7 +47,8 @@ async function sampleStats(){
     remoteLoop:remote?.address==='127.0.0.1', localLoop:local?.address==='127.0.0.1',
     local:local?.candidateType, protocol:local?.protocol, relay:local?.relayProtocol||null,
     rttMs:Number.isFinite(pair?.currentRoundTripTime)?Math.round(pair.currentRoundTripTime*1000):null,
-    video:counters('video'),audio:counters('audio')};
+    video:counters('video'),audio:counters('audio'),
+    ...(window.gapLab?{gap:window.gapLab.read(all)}:{})};
 }
 
 async function trial(browser,settings,input) {
@@ -66,6 +67,7 @@ async function trial(browser,settings,input) {
   try{
     await page.setContent('<!doctype html><style>body{margin:0}</style><video id="avatar" muted autoplay playsinline></video>');
     if(diagnostic)await page.addScriptTag({content:'window.cardStreamGuard='+diagnostic.streamGuard.toString()});
+    if(settings.gap)await require('./rtc_gap_client.cjs').install(page,settings.gap);
     await page.evaluate(observeDisplay);
     await page.addScriptTag({content:sampleClock.toString()});
     const offer=await page.evaluate(async s=>{
@@ -73,7 +75,7 @@ async function trial(browser,settings,input) {
         iceServers:s.server?[s.server]:[],
         iceTransportPolicy:s.server?'relay':'all',bundlePolicy:'max-bundle'});
       const v=document.querySelector('video'), stream=v.srcObject=new MediaStream();
-      pc.ontrack=e=>stream.addTrack(e.track);
+      pc.ontrack=e=>{stream.addTrack(e.track);window.gapLab?.attach(pc,e.receiver);};
       for(const kind of ['audio','video'])pc.addTransceiver(kind,{direction:'recvonly'});
       sampleClock(()=>window.pc);
       const ready=new Promise(resolve=>pc.addEventListener('icegatheringstatechange',()=>{
@@ -98,6 +100,7 @@ async function trial(browser,settings,input) {
       const tick=(now,m)=>{
         const obs=window.obs;
         if(!obs.first)obs.first=performance.now();
+        window.gapLab?.frame(m);
         const r=x=>Number.isFinite(x)?Math.round(x*10)/10:null;
         if(obs.frames.length<12000){
           obs.frames.push([m.presentedFrames,Math.round(m.presentationTime),r(m.expectedDisplayTime),

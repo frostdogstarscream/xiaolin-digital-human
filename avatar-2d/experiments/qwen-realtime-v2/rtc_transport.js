@@ -285,7 +285,7 @@ function setPair(pair,target){
     if(prior)tracks.forEach((r,i)=>{try{r.jitterBufferTarget=prior[i];}catch{}});
   }
 }
-function observeBuffer(pc,row,quiet,graded=false){
+function observeBuffer(pc,row,quiet,graded=false,udpBurst=false){
   const pair=pairs.get(pc);
   if(!pair?.active||!row)return;
   if(row.window_ms<500||row.window_ms>1800||!(row.framesDecoded>0)){
@@ -300,6 +300,15 @@ function observeBuffer(pc,row,quiet,graded=false){
   // delayed callback never raises latency and an external override wins.
   let next=pair.high>=2?120:pair.quiet>=6?60:
     graded && pair.target===60 && (row.freezeCount>0||row.receive_gap_ms>=200)?90:pair.target;
+  // Offline comparison only. Require a large receive gap and a corresponding
+  // presentation pause on UDP. Do not react to simple render jitter.
+  if(udpBurst===true && graded && (row.route_id===1 || row.route_id===2) &&
+     row.video_lost===0 && row.audio_lost===0 &&
+     Number.isFinite(row.receive_gap_ms) && row.receive_gap_ms>=220 &&
+     Number.isFinite(row.present_gap_ms) && row.present_gap_ms>=120 &&
+     Number.isFinite(row.audio_buffer_ms) && Number.isFinite(row.video_buffer_ms) &&
+     row.audio_buffer_ms>=120 && row.video_buffer_ms>=0 && row.video_buffer_ms<90 &&
+     row.audio_buffer_ms-row.video_buffer_ms>=60)next=120;
   if(row.route_id===3){
     const queued=Math.max(row.audio_buffer_ms??0,row.video_buffer_ms??0);
     // The hint is a floor. Raising it cannot drain an already long queue.
