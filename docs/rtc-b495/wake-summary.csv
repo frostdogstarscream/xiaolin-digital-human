@@ -1,0 +1,17 @@
+trial,phase,mode,arm,attempts,before,tie,after,missing,admitted,not_on_time,insufficient,unknown_count,delta_n,delta_median_ms,delta_p95_ms,delta_peak_ms,margin_n,margin_min_ms
+K,primary,ordinary,A,6,6,0,0,0,6,0,0,0,6,-600.5,-593,-593,6,1122
+K,primary,ordinary,B,6,6,0,0,0,6,0,0,0,6,-605.0,-582,-582,6,1085
+K,primary,relay,A,6,6,0,0,0,6,0,0,0,6,-610.5,-563,-563,6,1088
+K,primary,relay,B,6,6,0,0,0,6,0,0,0,6,-577.5,-354,-354,6,872
+K,primary,calibrated,A,6,0,0,6,0,6,0,0,0,6,71.0,165,165,6,352
+K,primary,calibrated,B,6,0,0,6,0,6,0,0,0,6,47.0,71,71,6,428
+K,primary,relay_tcp,A,6,6,0,0,0,6,0,0,0,6,-588.0,-561,-561,6,1083
+K,primary,relay_tcp,B,6,6,0,0,0,6,0,0,0,6,-585.5,-289,-289,6,809
+M,primary,ordinary,B,6,6,0,0,0,6,0,0,0,6,-621.0,-590,-590,6,1112
+M,primary,ordinary,A,6,6,0,0,0,6,0,0,0,6,-599.5,-450,-450,6,963
+M,primary,relay,B,6,6,0,0,0,6,0,0,0,6,-574.0,-509,-509,6,1031
+M,primary,relay,A,6,6,0,0,0,6,0,0,0,6,-584.5,-570,-570,6,1082
+M,primary,calibrated,B,6,1,0,5,0,6,0,0,0,6,73.0,103,103,6,418
+M,primary,calibrated,A,6,1,1,4,0,6,0,0,0,6,61.0,122,122,6,391
+M,primary,relay_tcp,B,6,6,0,0,0,6,0,0,0,6,-591.0,-576,-576,6,1082
+M,primary,relay_tcp,A,6,6,0,0,0,6,0,0,0,6,-586.0,-336,-336,6,859
