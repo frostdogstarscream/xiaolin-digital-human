@@ -54,6 +54,7 @@ SWITCHES = {'small': ('b4slice', 'b4small'), 'pause': ('b4slice', 'b4margin'),
             'clock': ('b4slice','b4clock'),
             'main': ('b4slice','b4main'), 'rates': ('b4slice','b4rates'),
             'repair-burst': ('b4slice','b4slice'),
+            'markers': ('b4slice','b4slice'),
             'send-time': ('b4rates','b4rates'),
             'relay-start': ('b4slice', 'b4start'), 'align': ('b4slice','b4align')}
 
@@ -68,6 +69,31 @@ def verify_switch(row, switch, enabled):
             or row.get('pause_vad')!='600'
             or row.get('pause_kiosk')!='True' or row.get('pause_barge')!='False'):
         raise ValueError('Unverified runtime switch '+row['run'])
+    if switch == 'markers':
+        setting = 'measured' if enabled else 'absent'
+        if (row.get('marker_status') != setting or row.get('marker_flag') != str(int(enabled))
+                or row.get('mode') not in ('calibrated', 'calibrated_rate')
+                or row.get('reader_limit') != '65536' or row.get('reader_verified') != '1'
+                or row.get('reader_overflow') != '0' or row.get('reader_invalid') != '0'
+                or row.get('reader_readout') != row.get('link_bytes')
+                or row.get('tcp_reason') != 'consistent' or row.get('margin_enabled') != 'False'
+                or row.get('early_enabled') == 'True' or row.get('relay_start') or row.get('repair_meter')):
+            raise ValueError('Unverified marker observer ' + row['run'])
+        fields = ('callbacks', 'matched', 'intervals', 'clean', 'pending')
+        if enabled:
+            values = [row.get('marker_' + k) or '' for k in fields]
+            if any(not value.isascii() or not value.isdecimal() for value in values):
+                raise ValueError('Missing marker coverage ' + row['run'])
+            frames, matched, pairs, clean, pending = map(int, values)
+            if (not 100 <= matched <= frames <= 6000 or matched < frames * .95
+                    or frames != pairs + 1 or not 100 <= clean <= pairs or clean < .7 * pairs
+                    or frames != int(row.get('frames') or 0) or pending > 8192
+                    or round(matched / frames, 6) != float(row.get('marker_coverage') or 0)):
+                raise ValueError('Inconsistent marker coverage ' + row['run'])
+        elif any(row.get('marker_' + k) for k in (*fields, 'coverage')):
+            raise ValueError('Unexpected marker samples ' + row['run'])
+    elif row.get('marker_status') or row.get('marker_flag'):
+        raise ValueError('Unexpected marker setting ' + row['run'])
     if switch == 'repair-burst':
         mode = 'yield' if enabled else 'observe'
         fields = ('windows', 'calls', 'tcp', 'groups', 'yields', 'us', 'peak_us', 'triggered_windows')
@@ -194,7 +220,7 @@ def verify_switch(row, switch, enabled):
                 or row.get('reader_overflow')!='0' or row.get('reader_invalid')!='0'
                 or row.get('tcp_reason')!='consistent' or row.get('repair_meter')):
             raise ValueError('Missing test receiver evidence '+row['run'])
-    elif row.get('reader_verified'):
+    elif switch!='markers' and row.get('reader_verified'):
         raise ValueError('Unexpected reader diagnostics '+row['run'])
     elif switch=='repair':
         # A correctly enabled arm might never have had to delay a repeat.
@@ -316,6 +342,8 @@ def summarize(runs, turns, reference, candidate, blocks, *, model='plus', mode='
         seen.add(key)
         if strict:
             verify_strict(row)
+            if switch is None and (row.get('marker_status') or row.get('marker_flag')):
+                raise ValueError('Unlabelled marker trial ' + key)
             if switch is None and (row.get('repair_burst') or row.get('burst_result')):
                 raise ValueError('Unlabelled repair trial ' + key)
             if switch is not None:
