@@ -1,0 +1,15 @@
+batch,slot,mode,arm,status,complete,questions,paired,trace_links,server_only,missing_traces
+rtc-b490,L00,relay_tcp,A,ok,1,3,0,3,0,0
+rtc-b490,L01,relay,B,ok,1,3,0,3,0,0
+rtc-b490,L02,relay_tcp,A,ok,1,3,0,3,0,0
+rtc-b490,L03,relay,B,ok,1,3,0,3,0,0
+rtc-b490,L04,relay,B,ok,1,3,0,3,0,0
+rtc-b490,L05,relay_tcp,A,ok,1,3,0,3,0,0
+rtc-b490,L06,relay_tcp,A,ok,1,3,0,3,0,0
+rtc-b490,L07,relay,B,ok,1,3,0,3,0,0
+rtc-b490,L08,relay,B,ok,1,3,0,3,0,0
+rtc-b490,L09,relay_tcp,A,ok,1,3,0,3,0,0
+rtc-b490,L10,relay_tcp,A,ok,1,3,0,3,0,0
+rtc-b490,L11,relay,B,ok,1,3,0,3,0,0
+rtc-b490,L12,relay,B,ok,1,3,0,3,0,0
+rtc-b490,L13,relay_tcp,A,ok,1,3,0,3,0,0

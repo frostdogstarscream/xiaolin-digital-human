@@ -1,0 +1,15 @@
+run,slot,arm,block,mode,status,tcp_ms,tcp_bytes,tcp_mbps,startup_frames,startup_rtp_bytes,feedback_frames,exit_reason,early_windows,early_audio_buffer_peak,early_video_buffer_peak,early_rtt_peak,early_freeze_ms,later_freeze_ms,first_ms,browser_ms
+af7d1041002e-relay_tcp,L00,A,L0,relay_tcp,ok,,,,50,977802,,,6,51,50,23,0,237,2290,262
+4b24429da00c-relay,L01,B,L0,relay,ok,,,,50,938249,,,6,171,61,178,0,0,2510,262
+1e3a4fe6c878-relay_tcp,L02,A,L1,relay_tcp,ok,,,,50,977802,,,6,53,50,27,0,447,1900,289
+8186c4cb9d2e-relay,L03,B,L1,relay,ok,,,,50,991733,,,6,51,67,23,0,371,2410,229
+883ef0cd0710-relay,L04,B,L1,relay,ok,,,,50,1000899,,,6,51,51,30,0,0,2060,202
+fd7df4be7f48-relay_tcp,L05,A,L1,relay_tcp,ok,,,,50,1000899,,,6,51,62,24,0,322,1850,233
+6b1190e97601-relay_tcp,L06,A,L2,relay_tcp,ok,,,,50,977802,,,6,100,51,25,0,0,2070,205
+d23e18e12107-relay,L07,B,L2,relay,ok,,,,50,993979,,,6,53,52,18,0,0,2180,218
+9c2efccc4f25-relay,L08,B,L2,relay,ok,,,,50,1000899,,,6,52,68,27,0,0,2000,239
+b35b662f1f45-relay_tcp,L09,A,L2,relay_tcp,ok,,,,50,936186,,,6,60,51,25,0,445,2021,226
+e539520caf7e-relay_tcp,L10,A,L3,relay_tcp,ok,,,,50,990779,,,6,110,52,22,0,0,1931,342
+31e9872b2e1c-relay,L11,B,L3,relay,ok,,,,50,1000899,,,6,79,172,73,253,662,2381,240
+7ba47f8f3aec-relay,L12,B,L3,relay,ok,,,,50,991733,,,6,62,59,23,0,217,2060,231
+7aca0f7fd18c-relay_tcp,L13,A,L3,relay_tcp,ok,,,,50,982198,,,6,100,51,21,0,320,2558,499
