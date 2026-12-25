@@ -166,7 +166,9 @@ def audit_clocks(source: Path,plans):
     meter=hashlib.sha256((source/"sealed/rtc_media_clock.cjs").read_bytes()).hexdigest()
     harness=hashlib.sha256((source/"port.cjs").read_bytes()).hexdigest()
     tables["clocks"]=[]
-    for plan,run,w in zip(plans,tables["runs"],attempts,strict=True):
+    for plan,run,w,check in zip(plans,tables["runs"],attempts,tables["checks"],strict=True):
+        if run["run"]!=check["run"]:
+            raise ValueError("Clock check order does not match attempts")
         enabled=plan["config"]=="b4clock"
         if (plan["config"] not in ("b4clock","b4slice") or plan["arm"]!=("B" if enabled else "A")
                 or plan.get("clock_probe")!=meter or plan.get("harness")!=harness
@@ -197,4 +199,6 @@ def audit_clocks(source: Path,plans):
                 tables["clocks"].extend(dict(run=run["run"],**r) for r in rows)
         if run["status"]=="ok" and run["clock_result"]!="observed":
             run["status"]="clock_review"
+            if not check.get("reason"):
+                check["reason"]="clock_"+run["clock_result"]
     return tables

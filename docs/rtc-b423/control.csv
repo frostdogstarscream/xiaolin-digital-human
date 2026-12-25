@@ -1,0 +1,5 @@
+stage,first,last,recorded,opened,closed,upstream,downstream,opening_failed,io_failed,active,pending,connected
+423,Y00,Y01,2,31,31,792679,666104,0,0,0,0,1
+423,Y02,Y17,16,250,250,5469024,5303936,0,0,0,0,1
+423,Y18,Y33,16,247,247,5463008,5295496,0,0,0,0,1
+423,Y34,Y49,16,247,247,5467980,5296728,0,0,0,0,1

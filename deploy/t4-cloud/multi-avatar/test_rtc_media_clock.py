@@ -87,7 +87,7 @@ class MediaClock(unittest.TestCase):
                    clock_file=hashlib.sha256(sample.read_bytes()).hexdigest())
             (root/'ab.jsonl').write_text(json.dumps(w),encoding='utf8')
             plan=dict(config='b4clock',arm='B',clock_probe=h,harness=h,media_clock='1')
-            base.side_effect=lambda *_:dict(runs=[dict(run='run',status='ok')],
+            base.side_effect=lambda *_:dict(runs=[dict(run='run',status='ok')], checks=[dict(run='run',reason='')],
                                      frames=[dict(run='run',**f) for f in self.frames])
             result=audit_clocks(root,[plan])
             self.assertEqual(result['runs'][0]['clock_result'],'observed')
@@ -96,8 +96,23 @@ class MediaClock(unittest.TestCase):
             for delta in [dict(harness=''),dict(config='b4slice',media_clock='0',arm='A')]:
                 with self.assertRaises(ValueError):
                     audit_clocks(root,[dict(plan,**delta)])
+            self.assertEqual(result['checks'][0]['reason'],'')
+            for kind in ('sparse','invalid'):
+                with patch('rtc_media_clock.metrics',return_value=dict(clock_result=kind)):
+                    flagged=audit_clocks(root,[plan])
+                    self.assertEqual(flagged['runs'][0]['status'],'clock_review')
+                    self.assertEqual(flagged['checks'][0]['reason'],'clock_'+kind)
             sample.write_bytes(b'{}')
             with self.assertRaisesRegex(ValueError,'changed'):
+                audit_clocks(root,[plan])
+            sample.unlink()
+            self.assertEqual(audit_clocks(root,[plan])['checks'][0]['reason'],'clock_absent')
+            base.side_effect=lambda *_:dict(runs=[dict(run='run',status='failed')],
+                                            checks=[dict(run='run',reason='keep')])
+            self.assertEqual(audit_clocks(root,[plan])['checks'][0]['reason'],'keep')
+            base.side_effect=lambda *_:dict(runs=[dict(run='run',status='ok')],
+                                            checks=[dict(run='wrong',reason='')])
+            with self.assertRaisesRegex(ValueError,'order'):
                 audit_clocks(root,[plan])
 
     def test_strict_comparison_rejects_low_coverage_and_mixed_conditions(self):
