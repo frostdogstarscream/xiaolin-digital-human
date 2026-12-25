@@ -9,17 +9,22 @@ from rtc_encode_probe import luma,compare
 from rtc_efficiency_probe import chroma_error
 
 
-def run(card,order):
+def run(card,order,variant=None,offset=0):
     import av
     from aiortc import codecs
     import cv2
     from rtc_lab import Grid,prepare_encoder
     from video_policy import main_encoder, adaptive_nvenc
 
-    if order not in ('AA','AB','BA'):
+    from rtc_grid_variants import options,prepare
+    if (offset not in (0,125) or order not in ('AA','AB','BA')
+            or order=='AA' and variant is not None):
         raise ValueError('Unsupported order')
     cv2.setNumThreads(1)
     grid = Grid(card)
+    for _ in range(offset):
+        next(grid.frames)
+    ceiling = options(variant)[0] if variant is not None else 6_800_000
     rows = []
     # Reuse one configuration of aiortc only in this disposable process.
     anchor = prepare_encoder().inner
@@ -28,7 +33,7 @@ def run(card,order):
         trial = base()
         trial.open_display()
     else:
-        trial = main_encoder(base)
+        trial = main_encoder(base) if variant is None else prepare(base,variant)
     arms = {}
     for arm,encoder in [('A',anchor),('B',trial)]:
         decoder = av.CodecContext.create('h264','r')
@@ -42,7 +47,7 @@ def run(card,order):
             for arm in ('BA' if order=='BA' else 'AB'):
                 encoder,ctx,decoder = arms[arm]
                 main = arm=='B' and order!='AA'
-                target = 6_800_000 if main else 8_000_000
+                target = ceiling if main else 8_000_000
                 start = perf_counter_ns()
                 units = list(encoder._encode_frame(source,False))
                 elapsed = (perf_counter_ns()-start+500)//1000
@@ -73,7 +78,7 @@ def run(card,order):
             raise ValueError('Delayed frames')
         if order!='AA' and (trial.sequence_headers!=3 or trial.main_failures!=0):
             raise ValueError('Incomplete Main SPS')
-        return dict(order=order,av=av.__version__,opencv=cv2.__version__,rows=rows)
+        return dict(order=order,variant=variant,offset=offset,av=av.__version__,opencv=cv2.__version__,rows=rows)
     finally:
         grid.stop()
 
@@ -82,5 +87,7 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('card',type=Path)
     parser.add_argument('order',choices=['AA','AB','BA'])
+    parser.add_argument('--variant')
+    parser.add_argument('--offset',type=int,choices=(0,125),default=0)
     args = parser.parse_args()
-    print(json.dumps(run(args.card,args.order),allow_nan=False,separators=(',',':')))
+    print(json.dumps(run(args.card,args.order,args.variant,args.offset),allow_nan=False,separators=(',',':')))

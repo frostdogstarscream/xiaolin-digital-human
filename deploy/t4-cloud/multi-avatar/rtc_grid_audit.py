@@ -9,12 +9,16 @@ def quantile(items,fraction):
     return sorted(items)[ceil(fraction*len(items))-1]
 
 
-def validate(data,order):
+def validate(data,order,*,variant=None,offset=0):
+    from rtc_grid_variants import options
+    require(data.get('variant')==variant and data.get('offset',0)==offset and offset in (0,125) and
+            (order!='AA' or variant is None),'variant')
+    rate_b = options(variant)[0] if variant is not None else 6_800_000
     require(order in ('AA','AB','BA') and data['order']==order and len(data['rows'])==500,'order')
     arms = 'BA' if order=='BA' else 'AB'
     for i,row in enumerate(data['rows']):
         arm = arms[i%2]
-        rate = 6_800_000 if order!='AA' and arm=='B' else 8_000_000
+        rate = rate_b if order!='AA' and arm=='B' else 8_000_000
         require(count(row['i']) and row['i']==i//2 and row['arm']==arm and row['rate']==rate,'pair')
         require(count(row['idr']) and row['idr']==int((i//2)%100==0),'idr')
         require(all(count(row[k]) and 0<row[k]<10_000_000 for k in ('bytes','us')),'missing')
@@ -23,8 +27,8 @@ def validate(data,order):
     return sorted(data['rows'],key=lambda r:(r['i'],r['arm']))
 
 
-def assess(data,order):
-    ordered = validate(data,order)
+def assess(data,order,*,variant=None,offset=0):
+    ordered = validate(data,order,variant=variant,offset=offset)
     problems, segments = [], []
     for n in (50,250):
         a,b = ordered[:2*n:2],ordered[1:2*n:2]
