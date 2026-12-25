@@ -208,9 +208,12 @@ async def run(args, debug):
     expected = 'tcp' if mode in SHAPED else mode
     gap=getattr(args,'gap',None)
     condition=getattr(args,'condition',None)
-    if gap or condition:
+    offset=getattr(args,'offset',None)
+    direct=None
+    if gap or condition or offset is not None:
         from rtc_gap_shape import GapRelay,PROFILES
-        if (gap not in PROFILES or condition not in ('A','B') or mode!='udp' or
+        if (gap not in PROFILES or condition not in ('A','B') or
+                not (mode=='udp' and offset is None or mode=='direct' and offset in (0,650)) or
                 arm!='smooth' or args.profile or not args.card or args.duration!=18):
             raise ValueError('Only the stand-alone 18s UDP experiment is permitted')
     if not 2 <= args.duration <= 100:
@@ -293,7 +296,7 @@ async def run(args, debug):
                 if 'result' in msg:
                     break
                 path = msg['path']
-                if gap and not snapshots:
+                if gap and relay and not snapshots:
                     relay.begin()
                 debug['sample'] = len(snapshots)
                 debug['history'].append(path)
@@ -311,6 +314,10 @@ async def run(args, debug):
                 actual = route(path)
                 if actual != expected:
                     raise RuntimeError('route_mismatch')
+                if gap and relay is None and not snapshots:
+                    from rtc_direct_hold import DirectHold
+                    direct=DirectHold(pair,gap,offset)
+                    direct.start()
                 if path.get('connected') and path.get('nominated') is True:
                     pacer.observe_path({'route_id':{'direct':1,'udp':2,'tcp':3}[actual]})
                 snapshot = {k:v for k,v in pacer.snapshot().items() if not k.endswith('_phase')}
@@ -342,13 +349,19 @@ async def run(args, debug):
             debug['capture'] = result
         finally:
             try:
-                closed = await release(pc,audio.transport.transport._connection)
+                try:
+                    if direct:
+                        direct.stop()
+                finally:
+                    closed = await release(pc,audio.transport.transport._connection)
             finally:
                 if hasattr(pc,'video_pacer'):
                     pc.video_pacer.detach(pc)
                 grid.stop()
         result['release'] = closed
         await write(node,{})
+    if direct:
+        result['holds'],result['egress']=direct.report()
     if relay:
         result['turn'] = relay.counts
         if gap:
@@ -373,6 +386,7 @@ def main():
     parser.add_argument('--variant')
     parser.add_argument('--gap',choices=('clean','once','cluster','spaced'))
     parser.add_argument('--condition',choices=('A','B'))
+    parser.add_argument('--offset',type=int,choices=(0,650))
     args = parser.parse_args()
     debug = {}
     try:

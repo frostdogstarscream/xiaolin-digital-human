@@ -18,16 +18,33 @@ def schedule():
             for n,arm in enumerate('ABBA',1)]
 
 
-def check_queue(r,profile):
+def direct_schedule():
+    # Every profile appears once in each phase within both directions.
+    seq=(('clean',0),('once',650),('cluster',0),('spaced',650),
+         ('spaced',0),('cluster',650),('once',0),('clean',650))
+    return [dict(slot=f'H{i*4+n:02}',position=str(n),group=str(i+1),mode=name,seconds='18',
+                 arm=arm,config=arm,offset_ms=str(offset),cutoff=str(4+int(offset!=0)))
+            for i,(name,offset) in enumerate(seq+seq[::-1]) for n,arm in enumerate('ABBA',1)]
+
+
+def check_queue(r,profile,offset=None):
     queue=r['holds']
-    require(queue['pending']==0 and count(queue['seen']) and
-            queue['seen']==queue['delivered']==r['turn']['outbound']>0,'queue')
+    if offset is not None:
+        stream=r['egress']
+        require(count(offset) and offset in (0,650) and count(stream['offset']) and offset==stream['offset'] and 'turn' not in r and
+                stream['detached'] is True and count(stream['sent']) and count(stream['submitted']) and
+                stream['sent']==stream['submitted']==queue['seen'],'egress')
+    else:
+        require('egress' not in r and count(r['turn']['outbound']) and r['turn']['outbound']==queue['seen'],'relay')
+    require(all(count(queue[k])for k in ('seen','delivered','pending')) and queue['pending']==0 and
+            queue['seen']==queue['delivered']>0,'queue')
     events=queue['events']
     require(len(events)==len(PROFILES[profile]),'holds')
     done=0
     for start,e in zip(PROFILES[profile],events):
+        start+=offset or 0
         require(all(number(e[k])for k in ('first','flushed','done')) and
-                e['at']==start and done<=start<=e['first']<=start+60 and
+                count(e['at']) and e['at']==start and done<=start<=e['first']<=start+60 and
                 start+HOLD<=e['flushed']<=start+HOLD+50 and
                 e['flushed']<=e['done']<=start+HOLD+200,'timing')
         require(all(count(e[k]) and e[k]>0 for k in ('held','drained','peak','batches','max_batch')) and
@@ -46,10 +63,10 @@ def delay(previous,current,field):
         return round(1000*(current[field]-previous[field])/n,3)
 
 
-def expect(row,before,high,quiet,arm):
+def expect(row,before,high,quiet,arm,route=2):
     # In the lab both tracks are idle. Reconstruct from recorded inputs,
     # never from the hint read back by the browser.
-    require(row['route_id']==2 and 500<=row['window_ms']<=1800 and
+    require(route in (1,2) and row['route_id']==route and 500<=row['window_ms']<=1800 and
             all(count(row[k]) for k in ('freezeCount','framesDecoded','audio_lost',
                 'video_lost','present_gap_ms','receive_gap_ms')),'observation')
     if not row['framesDecoded']:
@@ -85,7 +102,8 @@ def windows(r,plan):
         if not i:
             require(row is None and g['after']==60,'initial')
             continue
-        wanted,high,quiet,eligible,applied=expect(row,before,high,quiet,plan['arm'])
+        route=1 if 'offset_ms' in plan else 2
+        wanted,high,quiet,eligible,applied=expect(row,before,high,quiet,plan['arm'],route)
         require(g['after']==wanted and row.get('playout_target_ms',wanted)==wanted,'decision')
         if row['framesDecoded']:
             require(row.get('playout_target_ms')==wanted,'missing_update')
@@ -113,14 +131,18 @@ def windows(r,plan):
 
 
 def evaluate(r,plan):
-    result=summarize(r,dict(plan,mode='udp',config='smooth'))
-    events=check_queue(r,plan['mode'])
+    offset=int(plan['offset_ms']) if 'offset_ms' in plan else None
+    cutoff=4 if not offset else 5
+    if offset is not None:
+        require(plan['cutoff']==str(cutoff),'cutoff')
+    result=summarize(r,dict(plan,mode='direct' if offset is not None else 'udp',config='smooth'))
+    events=check_queue(r,plan['mode'],offset)
     timeline=windows(r,plan)
     audio,intervals=review(plan['slot'],r)
     player=presentation(plan['slot'],r)
     require(round(audio['later']/48,2)==result['concealed_later_ms'] and
             player['inbound_drops']==result['dropped'],'playback')
-    first=r['samples'][4]
+    first=r['samples'][cutoff]
     last=r['samples'][-1]
     result.update(holds=len(events),eligible=sum(t['eligible']for t in timeline),
         applied=sum(t['applied']for t in timeline),high=sum(t['after']==120 for t in timeline),
@@ -128,11 +150,11 @@ def evaluate(r,plan):
         later_freezes=last['video']['freezeCount']-first['video']['freezeCount'],
         later_frozen_ms=round(1000*(last['video']['totalFreezesDuration']-first['video']['totalFreezesDuration'])),
         later_concealed_ms=round((last['audio']['concealedSamples']-first['audio']['concealedSamples'])/48,2),
-        later_gap=max(t['present_gap_ms'] for t in timeline[4:]))
+        later_gap=max(t['present_gap_ms'] for t in timeline[cutoff:]))
     for track in ('audio','video'):
         for metric in ('mean','target'):
             field=track+'_'+metric
-            values=[t[field] for t in timeline[4:] if t[field] is not None]
+            values=[t[field] for t in timeline[cutoff:] if t[field] is not None]
             require(values,'no_measurement')
             result['later_'+field]=round(median(values),3)
     return result
@@ -142,13 +164,15 @@ INPUTS={'rtc_gap_shape.py','rtc_gap_pattern.py','rtc_gap_client.cjs','rtc_transp
         'rtc_lab_audit.py','rtc_lab_playout.py','rtc_gap_audit.py'}
 
 
-def audit(lock,folders,dest):
-    plans=schedule()
+def audit(lock,folders,dest,*,direct=False):
+    plans=direct_schedule() if direct else schedule()
     with lock.open(encoding='utf8',newline='') as f:
         require(list(csv.DictReader(f))==plans,'lock')
     files=None
     for folder in folders:
         hashes=json.loads((folder/'plan.json').read_bytes())['files']
+        if direct:
+            require('rtc_direct_hold.py' in hashes,'direct_hook')
         require(INPUTS<=set(hashes) and (files is None or hashes==files),'inputs')
         files=hashes
     data,ids=load_batches(folders,plans)
@@ -160,7 +184,8 @@ def audit(lock,folders,dest):
         if row['state'] in ('measured','partial'):
             r=data[slot]['data']
             hints.extend(windows(r,p))
-            shapes.extend(dict(slot=slot,**t) for t in check_queue(r,p['mode']))
+            shapes.extend(dict(slot=slot,**t) for t in check_queue(
+                r,p['mode'],int(p['offset_ms']) if direct else None))
     runs,pairs=export_tables(runs,data,dest)
     display_table(runs,data,dest)
     export(runs,data,dest)
@@ -175,7 +200,8 @@ if __name__=='__main__':
     parser.add_argument('lock',type=Path)
     parser.add_argument('dest',type=Path)
     parser.add_argument('batches',type=Path,nargs='+')
+    parser.add_argument('--direct',action='store_true')
     args=parser.parse_args()
-    rows,groups=audit(args.lock,args.batches,args.dest)
+    rows,groups=audit(args.lock,args.batches,args.dest,direct=args.direct)
     print(sum(x['state']=='measured'for x in rows),'measured',
           sum(t['state']=='paired' for t in groups),'paired')

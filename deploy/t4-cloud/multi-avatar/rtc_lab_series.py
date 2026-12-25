@@ -16,7 +16,12 @@ from zipfile import ZipFile,ZIP_DEFLATED
 HERE=Path(__file__).resolve().parent
 MEDIA={'card.mp4':'a307863b3e361d1cfcdfbe5ef378806c682cd3db922fb8b295a20c084a027c05',
        'year.pcm':'e225caad1e191c604f15eeee6508c549d7dcf116ee9466e8859c1fbb7c624fba'}
-LABEL={'U':444,'Q':445,'V':446}
+LABEL={'U':444,'Q':445,'V':446,'H':447}
+# Read-only compatibility for the exact earlier source manifests. New runs
+# always require all current worker digests, including on resume.
+LEGACY={'U':'93d8436b70ec78f76fd280ad54f7b6cf597d5ff9a98581cef35f5ed651da6287',
+        'Q':'d1fe93f97b1a1364b9f16213a50e7254e5d886d6d2823823c52f05f3f5e0c523',
+        'V':'d1fe93f97b1a1364b9f16213a50e7254e5d886d6d2823823c52f05f3f5e0c523'}
 BASE=set("""rtc_lab.py rtc_lab_receiver.cjs rtc_lab_turn.py rtc_clock_sender.py rtc_display_audit.py
   rtc_display_probe.cjs rtc_media_clock.py rtc_media_clock.cjs rtc_voice_experiment.py
   rtc_trial_link.py rtc_trial_dataset.py rtc_trial_pressure.py rtc_trial_sequences.py
@@ -39,6 +44,8 @@ def check(ok,reason):
 
 def names(key):
     check(key in LABEL,'unknown series')
+    if key=='H':
+        return BASE|GAPS|{'rtc_direct_hold.py'}
     return BASE|(GAPS if key=='U' else RELAY)
 
 
@@ -47,9 +54,9 @@ def lock(key):
 
 
 def orders(key):
-    if key=='U':
+    if key in ('U','H'):
         import rtc_gap_audit
-        return rtc_gap_audit.schedule()
+        return rtc_gap_audit.direct_schedule() if key=='H' else rtc_gap_audit.schedule()
     import rtc_queue_audit
     return rtc_queue_audit.schedule(retest=key=='V')
 
@@ -96,7 +103,7 @@ def package(card,clip,dest):
 def prepare(key,root=HERE):
     meta=json.loads((root/'manifest.json').read_bytes())
     series=meta['series']
-    check(series in (['U','Q'],['U','Q','V']) and key in series,'registration')
+    check(series in (['U','Q'],['U','Q','V'],['U','Q','V','H']) and key in series,'registration')
     expected={'README.txt','rtc_lab_series.py'}|{lock(s)for s in series}
     for s in series:
         expected.update(names(s))
@@ -109,16 +116,20 @@ def prepare(key,root=HERE):
 
 
 def wire(plan,key):
-    if key=='U':
+    if key in ('U','H'):
         return [[e['slot'],e['mode'],e['arm'],int(e['seconds'])]for e in plan]
     return plan
 
 
 def command(key,item):
     args=[sys.executable,'-B','-X','utf8']
-    if key=='U':
-        return args+['rtc_lab.py','year.pcm','udp','smooth','--duration',item['seconds'],
-                     '--card','card.mp4','--gap',item['mode'],'--condition',item['arm']]
+    if key in ('U','H'):
+        route='direct' if key=='H' else 'udp'
+        job=args+['rtc_lab.py','year.pcm',route,'smooth','--duration',item['seconds'],
+                  '--card','card.mp4','--gap',item['mode'],'--condition',item['arm']]
+        if key=='H':
+            job+=['--offset',item['offset_ms']]
+        return job
     return args+['rtc_pulse_lab.py','year.pcm',item['case'],item['arm'],'--card','card.mp4',
                  '--queue',item['queue']]
 
@@ -156,7 +167,7 @@ def execute(key,item):
     before=gpu()
     start=time.time()
     job=subprocess.run(command(key,item),cwd=HERE,stdin=subprocess.DEVNULL,capture_output=True,
-                       timeout=103 if key=='U' else 145,
+                       timeout=103 if key in ('U','H') else 145,
                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     value=dict(slot=item['slot'],gpu=before,start=round(start,3),elapsed=round(time.time()-start,3),
                rc=job.returncode,stderr=len(job.stderr),data=json.loads(job.stdout))
@@ -218,7 +229,7 @@ def run(key,dest,limit=None):
 
 
 def restore(source,dest,key):
-    check(key in LABEL,'unknown series')
+    check(key in LABEL or key in ('W','I','J'),'unknown series')
     dest.mkdir()
     seen=set()
     with ZipFile(source)as archive:
@@ -241,11 +252,17 @@ def audit(key,records,dest):
     plan,files=prepare(key)
     with tempfile.TemporaryDirectory()as temp:
         folders=batch_dirs(records) if records.is_dir() else restore(records,Path(temp)/'packets',key)
+        if folders:
+            recorded=json.loads((folders[0]/'plan.json').read_bytes())['files']
+            if recorded!=files:
+                digest=sha256(json.dumps(recorded,sort_keys=True).encode()).hexdigest()
+                check(digest==LEGACY.get(key),'unregistered inputs')
+                files=recorded
         check(progress(key,plan,files,folders)>0,'no trials')
         lockfile=HERE/lock(key)
-        if key=='U':
+        if key in ('U','H'):
             from rtc_gap_audit import audit as evaluate
-            runs,groups=evaluate(lockfile,folders,dest)
+            runs,groups=evaluate(lockfile,folders,dest,direct=key=='H')
         else:
             from rtc_queue_audit import audit as evaluate
             runs,_,_,_,groups=evaluate(lockfile,folders,dest,retest=key=='V')

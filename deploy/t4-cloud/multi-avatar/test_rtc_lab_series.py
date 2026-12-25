@@ -9,7 +9,7 @@ import rtc_lab_series as tool
 
 class OfflineSeries(unittest.TestCase):
     def test_only_registered_trials_and_arguments(self):
-        for key,size,inputs in [('U',32,29),('Q',16,37),('V',48,37)]:
+        for key,size,inputs in [('U',32,29),('Q',16,37),('V',48,37),('H',64,30)]:
             plan=tool.orders(key)
             self.assertEqual(len(plan),size)
             self.assertEqual(len(tool.names(key)),inputs)
@@ -20,12 +20,37 @@ class OfflineSeries(unittest.TestCase):
                 self.assertIn('year.pcm',cmd)
                 self.assertIn('card.mp4',cmd)
                 self.assertFalse(any('http' in x or 'ssh' in x for x in cmd))
-                if key=='U':
+                if key=='H':
+                    self.assertIn('direct',cmd)
+                    self.assertEqual(cmd[-6:],['--gap',item['mode'],'--condition',item['arm'],
+                                              '--offset',item['offset_ms']])
+                elif key=='U':
                     self.assertEqual(cmd[-4:],['--gap',item['mode'],'--condition',item['arm']])
                 else:
                     self.assertEqual(cmd[-2:],['--queue',item['queue']])
         with self.assertRaises(ValueError):
             tool.names('X')
+
+    def test_audit_only_uses_exact_registered_legacy_recipe(self):
+        from hashlib import sha256
+        old={'rtc_lab.py':'c'*64}
+        current={'rtc_lab.py':'d'*64}
+        digest=sha256(json.dumps(old,sort_keys=True).encode()).hexdigest()
+        plan=tool.orders('U')
+        with tempfile.TemporaryDirectory()as temp, patch.object(tool,'prepare',return_value=(plan,current)), \
+                patch('rtc_gap_audit.audit',return_value=([{'state':'measured'}],[{'state':'paired'}])) as audit:
+            base=Path(temp)
+            folder=base/'run01'
+            folder.mkdir()
+            (folder/'plan.json').write_text(json.dumps(dict(plan=tool.wire(plan,'U'),files=old)))
+            (folder/'U01.json').write_text(json.dumps(dict(slot='U01',rc=0)))
+            with self.assertRaises(ValueError):
+                tool.audit('U',base,base/'reports')
+            audit.assert_not_called()
+            with patch.dict(tool.LEGACY,{'U':digest}):
+                self.assertTrue(tool.audit('U',base,base/'reports'))
+                with self.assertRaises(ValueError):
+                    tool.progress('U',plan,current,[folder])
 
     def test_partial_batch_cannot_skip_over_a_failure_or_use_different_inputs(self):
         plan=tool.orders('U')
