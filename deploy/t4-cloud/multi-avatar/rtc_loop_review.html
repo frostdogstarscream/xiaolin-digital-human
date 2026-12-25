@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; form-action 'none'">
+<title>传输实验室 · 4090 离线复核</title>
+<style>
+:root{--ink:#142d40;--muted:#546c7c;--navy:#102b40;--bg:#edf2f5;--light:#f4f8fa;--hair:#dbe4ea;--teal:#006d63;--mint:#dff5ef;--bad:#a04020;--heat:#fae9df;--blue:#235f99;--sky:#e5f0fd;--white:#fff;--shadow:0 2px 3px #18384804}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1320px,94%);margin:0 auto}
+header{background:var(--navy);color:white}
+header main{display:flex;align-items:center;gap:25px;min-height:84px;padding:16px 0}
+h1,h2,h3,h4,p{margin:0}
+h1{font-size:22px;letter-spacing:.5px}
+h2{font-size:23px;line-height:1.4;letter-spacing:.25px}
+h3{font-size:17px;line-height:1.5}
+h4{font-size:14px;font-weight:600}
+.small,small{font-size:13px;line-height:1.6;color:var(--muted)}
+header p.small{color:#b7cddd}
+.code,.num{font-family:Consolas,ui-monospace,monospace;letter-spacing:.1px}
+.logo{display:flex;align-items:center;gap:13px}
+.logo svg{width:39px}
+button,select{font:inherit;color:inherit;cursor:pointer;border:1px solid #cbd9e2;padding:8px 13px;background:white;border-radius:8px;min-height:38px;font-size:14px;line-height:1.4;transition:background-color .15s ease}
+button:not(:disabled):hover,select:hover{background:#eff6fc;border-color:var(--blue)}
+button[aria-pressed=true],button.chosen{background:var(--ink);color:white;border-color:var(--ink)}
+button[aria-pressed=true]:hover,button.chosen:hover{background:#274866}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #239aef;outline-offset:3px}
+nav{display:flex;gap:5px;margin-left:auto;align-self:center}
+nav button{font-size:15px;color:#c0d5e4;background:none;padding:10px 17px;border:0}
+nav button[aria-pressed=true],nav button[aria-pressed=true]:hover{color:white;background:#28485e}
+nav button:not(:disabled):hover{color:white;background:#1d3c52}
+section{margin-top:15px}
+.card{background:white;border:1px solid var(--hair);box-shadow:var(--shadow);padding:20px 22px;border-radius:14px;min-width:0}
+.lead{margin:21px 0 10px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+.lead p{margin-top:4px}
+.meta,.row,.rowSpread,.wrap,.chips{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rowSpread{justify-content:space-between}
+.meta{font-size:13px;color:var(--muted);gap:6px 16px;padding:16px 0 0}
+.meta .tag{margin-left:auto}
+.tag,.good,.warn,.a,.b{display:inline-flex;gap:4px;align-items:center;border-radius:6px;padding:3px 9px;line-height:1.5;white-space:nowrap;font-size:13px;font-weight:600;background:var(--light);color:var(--muted)}
+.tag{background:#dae6ee;color:#365872}
+.good,.b{background:var(--mint);color:var(--teal)}
+.warn{background:var(--heat);color:var(--bad)}
+.a{background:var(--sky);color:var(--blue)}
+.caution{color:var(--bad)}
+.success{color:var(--teal)}
+.kpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.kpi article{min-height:112px;display:flex;flex-direction:column;justify-content:space-between;gap:2px;padding:15px 18px}
+.kpi strong{font-size:27px;font-weight:650;line-height:1.5;letter-spacing:-.4px}
+.kpi strong i{font-style:normal;color:var(--muted);font-size:14px;margin-left:6px;letter-spacing:0}
+.two{display:grid;grid-template-columns:minmax(250px,26%) minmax(0,1fr);gap:14px}
+.side{padding:13px}
+.side h3{margin:4px 7px 11px}
+.side button{display:flex;align-items:center;gap:10px;padding:12px;margin:0 0 3px;width:100%;text-align:left;border:1px solid transparent}
+.side button b{font-weight:600;display:block}
+.side button em{font:13px Consolas,monospace;background:#e7eff4;color:#37556b;padding:6px;border-radius:5px}
+.side .on{background:#e1f3f0;border-color:#a3d8ce;color:#005e56}
+.side .on em{background:#07796e;color:white}
+.side p{margin:10px 8px 4px}
+.sub{color:var(--teal);font-size:12px;letter-spacing:1.6px;font-weight:700;margin-bottom:4px}
+.note{border-left:3px solid #81a5ba;color:#486172;background:var(--light);padding:10px 14px;font-size:13px;margin:15px 0 0;border-radius:3px 8px 8px 3px}
+.note.warnbox{border-color:#cb8157;background:#fcf4ef;color:#833516}
+.marginTop{margin-top:15px}
+.line{border-top:1px solid var(--hair);margin:17px 0}
+.track{position:relative;height:20px;flex:1;background:var(--light);border-radius:4px;min-width:0;overflow:hidden}
+.track div{height:100%;background:#487fb9;border-radius:4px}
+.track div.next{background:#138678}
+.bar{display:flex;align-items:center;gap:12px;margin-top:10px}
+.bar>strong{width:105px;text-align:right;font-size:18px}
+.bar>label{width:111px;font-size:14px}
+.strip{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.strip button{min-width:80px;padding:6px 9px}
+.strip .failed{border-color:#d09171;color:var(--bad)}
+.strip .chosen.failed{color:white;background:#9d4422}
+.strip .a,.strip .b{font-size:12px;padding:1px 5px}
+.flow{display:flex;gap:10px;flex-wrap:wrap;margin:13px 0;align-items:stretch}
+.flow article{flex:1;min-width:114px;border-radius:9px;background:var(--light);border:1px solid var(--hair);padding:10px 12px}
+.flow article.broken{background:#fff6f2;border-color:#e7bca7}
+.flow article p{font-weight:600}
+.flow article small{display:block}
+.flow b{display:block;font-weight:600;font-size:17px;margin-top:3px}
+.flow .ordinal{color:var(--muted);font:13px Consolas,monospace;margin-bottom:6px}
+.scroll{overflow-x:auto;max-width:100%;margin:10px 0 4px}
+table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-size:14px}
+td,th{padding:9px 12px;border-bottom:1px solid #e4ebef}
+td:first-child,th:first-child{text-align:left}
+th{color:#506777;background:var(--light);font-size:13px;font-weight:600}
+tr:last-child td{border:0}
+tr.highlight td{background:#edf8f6}
+.summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.summary article{padding:13px;background:var(--light);border-radius:9px}
+.summary strong{display:block;font-size:21px}
+label.select{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
+select{color:var(--ink);max-width:100%}
+.heatline{display:grid;grid-template-columns:80px 1fr 95px;align-items:center;gap:10px;margin-top:8px}
+.heatline .num{text-align:right;font-size:14px}
+.heat{display:flex;gap:3px;min-width:0}
+.heat button{flex:1;min-width:0;min-height:32px;border:1px solid #dce8e8;font:12px Consolas,monospace;padding:0;border-radius:4px;color:#19435b;background:#e2f2f2}
+.heat button.level1{background:#b2d8d6}
+.heat button.level2{background:#fbe0bc;color:#6e340c;border-color:#f6d5a9}
+.heat button.level3{background:#bb4f22;color:white;border-color:#a13f17}
+.heat button.pick{outline:2px solid #143d55;outline-offset:1px;z-index:1}
+.heat .none{background:var(--light);width:100%;padding:5px;text-align:center;font-size:13px;color:var(--muted)}
+.chartBox{overflow:hidden;margin:12px 0 3px;width:100%;background:#f8fbfd;border:1px solid #e3eaee;border-radius:10px;padding:10px 7px}
+.chartBox svg{width:100%;display:block;cursor:crosshair;touch-action:pan-y}
+.range{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center}
+input[type=range]{min-width:0;width:100%;accent-color:#047b71;cursor:pointer}
+.details{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:13px 0}
+.details div{min-width:0;background:#f4f8fa;border-radius:7px;padding:10px}
+.details b{font-weight:600;display:block;font-size:18px;white-space:nowrap}
+details{margin-top:14px;padding:13px 16px;background:#fff;border:1px solid var(--hair);border-radius:10px}
+summary{cursor:pointer;font-weight:600}
+details p{font-size:14px;margin-top:8px;color:var(--muted)}
+#footer{padding:22px 0 35px}
+#notice button{background:none;text-decoration:underline;border:none;padding:0;margin:0;min-height:16px;font-size:13px}
+[hidden]{display:none!important}
+@media(max-width:970px){
+ .kpi{grid-template-columns:repeat(2,minmax(0,1fr))}.two{display:block}
+ .side{margin-bottom:14px;padding:10px}.side h3{margin:0 5px 7px}
+ .side .items{display:flex;gap:5px;flex-wrap:wrap}.side button{width:auto;padding:6px 10px;margin:0}
+ .side em,.side small,.side p{display:none}.details{grid-template-columns:repeat(3,minmax(0,1fr))}
+ header main{gap:9px;flex-wrap:wrap}.heat{gap:2px}.heatline{grid-template-columns:70px 1fr 75px;gap:6px}
+ .heat button{font-size:10px}.tag,.warn,.good{font-size:12px}
+}
+@media(max-width:660px){
+ body{font-size:14px}main{width:94%}header main{padding:12px 0 8px}nav{width:100%;justify-content:space-between;margin:0}
+ nav button{padding:7px;flex:1;font-size:14px}.logo svg{width:34px}h1{font-size:19px}h2{font-size:19px}h3{font-size:16px}
+ header .small{font-size:12px}.lead{margin-top:15px}.meta{font-size:12px;gap:6px 10px;padding-top:12px}
+ .meta .tag{margin-left:0}.kpi{gap:8px}.kpi article,.card{padding:12px;border-radius:10px}
+ .kpi article{min-height:104px}.kpi strong{font-size:22px}.kpi strong i{font-size:12px}
+ small,.small{font-size:12px}.chips{gap:6px}.chips button{padding:6px 9px;font-size:13px}
+ .bar{gap:7px}.bar>strong{width:72px;font-size:15px}.bar>label{width:76px;font-size:12px}
+ .summary{gap:6px}.summary article{padding:9px}.summary strong{font-size:17px}
+ .strip{gap:5px}.strip button{min-width:63px;padding:5px 6px}
+ .heatline{grid-template-columns:66px 1fr 67px;gap:4px}.heatline .num{font-size:12px}
+ .heat{gap:1px}.heatline>button{padding:4px}.heat button{border:none;border-radius:2px;min-height:31px;font-size:0}
+ .details{gap:5px}.details div{padding:7px}.details b{font-size:15px}
+ .flow{gap:6px}.flow article{min-width:120px;padding:9px}
+ th,td{font-size:13px;padding:8px}.note{padding:9px 10px}.line{margin:13px 0}
+ .side .items{gap:4px}.side button{padding:4px 7px;font-size:13px}.side h3{display:none}
+}
+@media(max-width:1160px){
+ .heat{display:grid;grid-template-columns:repeat(10,1fr);gap:3px}
+ .heat .none{grid-column:1/-1}
+ .heat button{font-size:12px;min-height:32px}
+}
+@media(max-width:755px){
+ .heatline{grid-template-columns:auto 1fr;gap:5px 10px;margin:12px 0}
+ .heatline>button{text-align:left;padding:4px 9px}
+ .heatline .num{grid-column:2;grid-row:1;font-size:13px}
+ .heat{grid-column:1/-1;gap:3px}
+ .heat button{border-radius:4px}
+}
+@media screen{
+ .scroll[data-overflow]::before{content:'左右滑动查看完整数据  ↔';display:block;width:fit-content;position:sticky;left:0;margin-bottom:5px;font-size:12px;color:#516979}
+ .scroll[data-pin] :is(th,td):first-child{position:sticky;left:0;box-shadow:2px 0 2px #0c34450e}
+ .scroll[data-pin] td:first-child{background:#fff}
+}
+@media print{nav,.side,.range,#notice button{display:none}.two{display:block}body{background:white}header{background:white;color:#142d40}
+  .card{box-shadow:none;break-inside:avoid}.scroll{overflow:visible}th,td{font-size:10px;padding:4px}*{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<header><main>
+<div class="logo">
+<svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="11" stroke="#608299"/><path d="M7 20h6l4-9 6 18 4-9h6" stroke="#71e6cf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<div><h1>传输实验室</h1><p class="small">WebRTC · 本机回环复核</p></div></div>
+<nav aria-label="报告目录">
+<button data-tab="routes">线路切换</button><button data-tab="media">逐帧分析</button><button data-tab="quality">证据与失败</button>
+</nav></main></header>
+<main>
+<div class="meta"><span>2026.12.25</span><span>RTX 4090</span><span>1080 × 1920 · 输入 50 FPS</span><span>Edge · H.264 / Opus</span><span class="tag">离线实验 · 未发布</span></div>
+<div id="notice" class="small"></div>
+<div id="app"></div>
+<p id="footer" class="small">只含校准素材的数值记录。未接入业务角色、在线模型、麦克风或现场出口。测量不能替代真实回归及真人验收。</p>
+<noscript>请在允许本地脚本的浏览器中打开此文件。文件不需要联网。</noscript>
+</main>
+<script id="numbers" type="application/json">__LOOP_RECORDS__</script>
+<script>
+'use strict';
+
+
+const $=id=>document.getElementById(id), D=JSON.parse($('numbers').textContent);
+const M=['pacing','profile','repeat'], R=['origin','proof'].filter(k=>D.routes[k]?.length);
+const media=M.flatMap(k=>D[k]), routes=R.flatMap(k=>D.routes[k]), all=media.concat(routes);
+const ok=r=>r.state==='measured', sides=['A','B'], byArm=(r,a)=>r.filter(x=>x.arm===a);
+const sum=(a,f)=>a.reduce((s,v)=>s+f(v),0), total=(a,k)=>sum(a,v=>v[k]);
+function med(a,fn){
+ const b=a.map(typeof fn==='string'?x=>x[fn]:fn).filter(Number.isFinite).sort((x,y)=>x-y),n=b.length;
+ return n?(b[n>>1]+b[(n-1)>>1])/2:null;
+}
+const fmt=(n,d=0)=>Number.isFinite(n)?n.toLocaleString('zh-CN',{minimumFractionDigits:d,maximumFractionDigits:d}):'—';
+const s=(n,d=2)=>Number.isFinite(n)?fmt(n/1000,d)+' 秒':'—';
+const short=v=>Number.isFinite(v)?fmt(v,2):'—';
+const labels={measured:'完整',partial:'部分记录',missing:'未执行',invalid:'证据不足',failed:'运行失败'};
+const tiers={direct:'UDP 直连',udp:'TURN/UDP',tcp:'TURN/TCP'};
+const modes={...tiers,rate_only:'仅限速',stall_only:'仅停顿',weak:'叠加弱网'};
+const cases={
+ binding:['两条 UDP 都不通','STUN 能返回映射，但直连与 UDP 中继均收不到数据。'],
+ allocation:['中继分配成功后不通','可以申请 UDP 中继地址，但媒体包无法往返。'],
+ alternate:['绕过不可用的直连','直连数据不通，UDP 中继正常。'],
+ restore:['逐级恢复','先转 UDP 中继，冷却后再尝试直连。'],
+ direct:['恢复直连','从 TCP 中继回到 UDP 直连。'],
+ interrupt:['探测中发声','给出一次有效信号后，第二次回执期间模拟用户开始说话。只验证 B 侧。'],
+ control:['控制连接重连','原直连健康，模拟控制连接重启。'],
+ pinned:['固定 TCP','用户指定 TCP 中继，探测条件不能覆盖该选择。']
+};
+const names={proof:'B4.39 · 换线前核验',origin:'B4.38 · 原控制器',pacing:'B4.33 · 分批发包',profile:'B4.37 · 编码对照',repeat:'B4.37 · TCP 补测'};
+const config={profile:'A 为 Baseline，初值 8 Mbps。B 为 Main，初值 6.8 Mbps。切换编码和码率会共同影响结果。',pacing:'A 使用平滑调度和重复重传合并。B 在 A 的基础上分批发送 TCP 大帧。',repeat:'C10 失败后整组独立补测。仅普通 TURN/TCP，和主批次分开计算。'};
+const iconArm=x=>x.arm?`<span class="${x.arm.toLowerCase()}">${x.arm}</span> `:'';
+const jump=(r,key)=>`<button data-target="${key}" data-id="${r.slot}" class="code">${r.slot} ↗</button>`;
+const tbl=(heads,rows)=>`<div class="scroll" tabindex="0"><table><thead><tr>${heads.map(v=>`<th scope="col">${v}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${v??'—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const kpi=(a,b,unit,c,css='')=>`<article class="card"><h4 class="small">${a}</h4><strong class="${css}">${b}<i>${unit}</i></strong><small>${c}</small></article>`;
+const detail=entries=>`<div class="details">${entries.map(([x,y])=>`<div><small>${x}</small><b>${y}</b></div>`).join('')}</div>`;
+const head=(title,desc,keys,active)=>`<div class="lead"><div><h2>${title}</h2><p class="small">${desc}</p></div><div class="chips">${keys.map(k=>`<button data-batch="${k}" aria-pressed="${k===active}">${names[k]}</button>`).join('')}</div></div>`;
+const badge=r=>ok(r)?`<span class="good">完整</span>`:`<span class="warn">${labels[r.state]}</span>`;
+const pairLabel=r=>r.group==='control'?'单侧验证':!r.group?'专项观察':r.paired?'整组可比':'不参与配对';
+const failureNotes={
+  R08:'最后一次回到 TCP 时，浏览器在选路阶段返回错误。缺少最后一段媒体证据，保留整场失败。',
+  C10:'收集候选期间未得到可用的中继分配。C09–C12 整组不参与比较，另列四场完整补测。'
+};
+function failed(r){
+ return `<p class="note warnbox">${r.slot} · ${labels[r.state]}。${failureNotes[r.slot]||'未满足完整采样要求。缺失项不按零计算。'}</p>`;
+}
+let tab='routes',routeBatch=R.at(-1),selectedRoute=R.at(-1)==='proof'?'P06':'R04',mediaBatch='profile',selectedMedia='C22',second=null,index=null,paint='gap';
+const strip=(rows,id)=>`<div class="strip">${rows.map(r=>`<button aria-pressed="${r.slot===id}" class="${r.slot===id?'chosen ':''}${ok(r)?'':'failed'}" data-slot="${r.slot}">${iconArm(r)}<span class="code">${r.slot}</span>${!ok(r)?' !':''}</button>`).join('')}</div>`;
+function menu(title,items,current,sub){
+ return `<aside class="card side"><h3>${title}</h3><div class="items">${items.map(([key,title,hint],n)=>`<button data-case="${key}" class="${key===current?'on':''}" aria-current="${key===current?'true':'false'}"><em>${String(n+1).padStart(2,'0')}</em><span><b>${title}</b><small>${hint}</small></span></button>`).join('')}</div><p class="small">${sub}</p></aside>`;
+}
+function routeTable(entry){
+ if(!ok(entry))return failed(entry);
+ const probes=entry.legs.flatMap(l=>l.probes.map(p=>({...p,leg:l.leg})));
+ const label={interrupt:'模拟发声',recovered:'冷却结束',direct:'直连',relay:'中继',busy:'忙碌',cooldown:'冷却中'};
+ const reason={confirmed:'往返成功',timeout:'超时',ineligible:'取消',unverified:'未确认',unavailable:'不可用'};
+ const marks=(p,tier)=>{
+  const k='probe_'+tier+'_reason',ms=p['probe_'+tier+'_ms'];
+  return p[k]?`<span class="${p[k]==='confirmed'?'success':'caution'}">${reason[p[k]]} · ${fmt(ms)}</span>`:'—';
+ };
+ const next=p=>p.vote===0?'转直连':p.vote===1?'转 UDP 中继':'保留';
+ const heading=entry.arm?'双向数据回执与原媒体进展':'原控制器的换线信号';
+ return `<div class="flow">${entry.legs.map(l=>`<article class="${l.blocked?'broken':''}"><div class="ordinal">0${l.leg} / ${l.blocked?'阻断':'已连接'}</div><p>${tiers[l.route]}</p>
+ <b class="${l.blocked?'caution':'success'}">${l.blocked?s(l.blocked_ms):fmt(l.fps,2)+' FPS'}</b>
+ ${l.blocked?`<small>无首帧 · ${l.discarded_checks} 次检查</small>`:`<small>首回调 ${l.first} ms</small><small>音频 ${l.audio_packets} 包</small><small>冻结 ${l.freezes} 次</small>`}</article>`).join('')}</div>
+ <p class="small">按编号依次建连。首回调从设置应答后开始计时。每段的 FPS 根据首末采样间的视频提交数计算。</p>
+ ${probes.length?`<h3 class="marginTop">${heading}</h3>`+(entry.arm?tbl(['连接段 / 探测','直连 · ms','UDP 中继 · ms','总耗时 ms','原路提交帧','邻窗音频包','决定'],probes.map(p=>[p.leg+' / '+label[p.label],marks(p,0),marks(p,1),fmt(p.probe_ms),fmt(p.frames),fmt(p.audio_packets),next(p)]))+
+ '<p class="small">A 只查映射或分配，双向核验栏留空。提交帧统计探测期间的变化。邻窗音频包来自包含该探测的相邻采样点，时间范围略长。</p>':
+ tbl(['连接段 / 探测','映射应答数','中继分配数','决定'],probes.map(p=>[p.leg+' / '+label[p.label],p.bindings,p.allocations,next(p)]))):''}`;
+}
+function routeSummary(rows,kind){
+ if(kind==='origin'){
+  return `<h3 class="marginTop">原线路控制记录</h3>${tbl(['位置','状态','连接段','受控阻断','额外失败等待'],rows.map(r=>[r.slot,badge(r),r.legs?.length,r.blocked,s(r.wait,3)]))}
+  <p class="small">为建立测试条件而阻断的前两段不计入额外等待。该批次独立于 B4.39。</p>`;
+ }
+ if(rows[0].group==='control'){
+  return `<h3 class="marginTop">发声后取消升档</h3>${tbl(['位置','状态','双向回复','换线次数','最终线路'],rows.map(r=>[r.slot,badge(r),r.confirmed,r.switches,r.legs?tiers[r.legs.at(-1).route]:'—']))}
+  <p class="small">模拟发声触发取消。未接入麦克风、语音识别和对话模型。</p>`;
+ }
+ const valid=rows.filter(r=>r.paired);
+ if(!valid.length)return '<p class="note warnbox">本条件没有完整的四场对照，保留下方每场记录。</p>';
+ const pool=sides.map(a=>byArm(valid,a)),values=pool.map(a=>med(a,'wait')),max=Math.max(1,...values);
+ return `<div class="line"></div><div class="rowSpread"><h3>释放原线路后的失败等待</h3><span class="tag">场间中位数 · 每侧 ${pool[0].length} 场</span></div>
+ ${values.map((v,i)=>`<div class="bar"><label>${i?'B 双向核验':'A 原探测'}</label><div class="track"><div class="${i?'next':''}" style="width:${v/max*100}%"></div></div><strong>${s(v)}</strong></div>`).join('')}
+ <p class="note">只统计替代线路收不到首帧而超时的时间。结果为零时，仍可能存在正常建连间隙、应用退避或探测耗时。</p>
+ ${tbl(['配对侧','有失败等待','原路探测 ms','探测中提交帧','冻结总次数','换线决定总数'],pool.map((a,i)=>[iconArm(a[0])+(i?'双向核验':'原探测'),a.filter(r=>r.wait>0).length+' / '+a.length,fmt(med(a,'probes')),fmt(med(a,'preserved'),1),total(a,'freezes'),total(a,'switches')]))}
+ <p class="small">探测耗时和探测中提交帧按每场累加后取中位数。冻结按健康媒体段合计。只计算四个位置齐全、条件一致的对照组。</p>`;
+}
+function routesView(){
+ const rows=D.routes[routeBatch],entry=rows.find(r=>r.slot===selectedRoute)||rows[0],key=entry.case;
+ selectedRoute=entry.slot;
+ const valid=rows.filter(ok),cohort=rows.filter(r=>r.case===key),segments=valid.flatMap(r=>r.legs);
+ const casesHere=Object.keys(cases).filter(k=>rows.some(r=>r.case===k)).map(k=>{
+   const a=rows.filter(r=>r.case===k);
+   return [k,cases[k][0],a.filter(ok).length+'/'+a.length+' 场完整'];
+ });
+ const proof=routeBatch==='proof';
+ const count=new Set(valid.filter(r=>r.paired).map(r=>r.group)).size;
+ $('app').innerHTML=head('何时可以切走现有线路？','换线前分别检查地址可用性和真实数据往返。',R.slice().reverse(),routeBatch)+
+ `<section class="kpi">
+ ${kpi('完整场次',valid.length+' / '+rows.length,'',proof?'含单侧发声测试':'正序和逆序各一轮')}
+ ${proof?kpi('四场对照完整组',count,'组','A / B / B / A') : kpi('换线决定',total(valid,'switches'),'次','包括成功和误判')}
+ ${kpi('实际媒体连接',segments.filter(l=>!l.blocked).length,'段','有视频和音频进展','success')}
+ ${kpi('指定阻断',segments.filter(l=>l.blocked).length,'段','按试验条件主动阻断','caution')}
+ </section><section class="two">${menu('选择场景',casesHere,key,'各场测量在同一台机器完成。失败记录单独列示。')}
+ <article class="card"><div class="sub">${names[routeBatch]}</div><h2>${cases[key][0]}</h2><p class="small">${cases[key][1]}</p>
+ ${routeSummary(cohort,routeBatch)}</article></section>
+ <section class="card"><div class="rowSpread"><h3>逐场连接顺序</h3><div>${badge(entry)} <span class="tag">${pairLabel(entry)}</span></div></div>
+ <div class="marginTop">${strip(cohort,entry.slot)}</div>${routeTable(entry)}</section>
+ <details><summary>时间与验收范围</summary><p>30 秒投票间隔和 120 秒冷却使用控制器注入时间。实际媒体、超时、探测耗时均为真实计时。旧媒体的连续计数不能证明用户听感和物理屏幕无中断。</p><p>B4.38 在故障条件下重新建立每段连接。B4.39 从已连接的 TCP 开始，初始选路计数由脚本重放。两批不能直接相减。</p></details>`;
+}
+
+
+const marks=['gap','frozen','audio','loss'];
+const paintLabel={gap:'最大提交间隔',frozen:'浏览器冻结',audio:'音频补偿',loss:'入站丢弃帧'};
+const thresholds={gap:[40,80,120],frozen:[1,120,300],audio:[10,40,100],loss:[1,3,9]};
+const ranges={gap:'ms',frozen:'ms',audio:'ms',loss:'帧'};
+const cache=new Map();
+function inspect(r){
+ if(cache.has(r.slot))return cache.get(r.slot);
+ const win=r.win.map((w,i)=>({i,begin:i?r.win[i-1].at:0,end:w.at,gap:null,frozen:w.frozen_ms,
+  loss:w.dropped,audio:w.concealed/48,pos:null,frames:0,unseen:0,clock:[]}));
+ const info=r.frame.map(([n,pt,now,drops,rtp,offset],i)=>{
+   const before=i?r.frame[i-1]:null;
+   const x={n,ms:pt/1000,t:(pt-r.frame[0][1])/1000,i,gap:i?(pt-before[1])/1000:null,
+           delay:i?(now-before[2])/1000:null,dropped:i?drops-before[3]:null,
+           step:i?n-before[0]:null,clock:offset,rtp:rtp===null?null:rtp/1800};
+   // The frame may have been submitted before window zero or after the last getStats.
+   const ix=r.win.findIndex(w=>x.ms<=w.at);
+   x.bucket=ix;
+   if(ix>=0){
+    const p=win[ix];
+    p.frames++;
+    if(x.step)p.unseen+=x.step-1;
+    if(x.gap!==null&&(p.gap===null||x.gap>p.gap)){p.gap=x.gap;p.pos=i;}
+    if(offset!==null)p.clock.push(Math.abs(offset));
+   }
+   return x;
+ });
+ const longest=info.reduce((a,b)=>b.gap>a.gap?b:a).i;
+ const entry={win,info,longest};
+ cache.set(r.slot,entry);
+ return entry;
+}
+function patchMetric(r){
+ if(!ok(r))return;
+ const {info,longest}=inspect(r);
+ if(index===null)index=longest;
+ index=Math.min(info.length-1,Math.max(0,index));
+ second=info[index].bucket;
+}
+function heatRow(r){
+ const unit=ranges[paint],live=ok(r);
+ return `<div class="heatline"><button data-slot="${r.slot}" aria-pressed="${r.slot===selectedMedia}">${r.arm} ${r.slot}</button><div class="heat">
+ ${live?inspect(r).win.slice(1).map(w=>{
+  const v=w[paint],rank=thresholds[paint].filter(t=>v!==null&&v>=t).length;
+  const text=r.slot+' · 第 '+w.i+' 窗 · '+paintLabel[paint]+' '+fmt(v,1)+' '+unit;
+  return '<button class="level'+rank+(w.i===second&&r.slot===selectedMedia?' pick':'')+'" data-window="'+w.i+'" data-row="'+r.slot+'" title="'+text+'" aria-label="'+text+'">'+w.i+'</button>';
+ }).join(''):`<span class="none">${labels[r.state]} · 无测量</span>`}</div>
+ <span class="num">${live?fmt(({gap:r.max_gap_ms,frozen:r.frozen_ms,audio:r.concealed_later_ms,loss:r.dropped})[paint],paint==='gap'?1:0):'—'} ${unit}</span></div>`;
+}
+function compareMedia(cohort){
+ const aligned=cohort.filter(x=>x.paired);
+ if(!aligned.length)return '<p class="note warnbox">没有完整的四场对照，保留数据但不计算 A/B 差异。</p>';
+ return tbl(['整组对照','场次','解码 FPS','提交 FPS','回调 Hz','冻结次数','冻结 ms','入站丢弃帧','播放器丢帧','补偿 ms','时钟差 P95 ms'],sides.map(a=>{
+  const p=byArm(aligned,a);
+  return [iconArm(p[0]),p.length,...['decode_hz','submit_hz','callback_hz'].map(k=>short(med(p,k))),
+    ...['freezes','frozen_ms','dropped','player_drops'].map(k=>fmt(total(p,k))),
+    short(med(p,'concealed_later_ms')),short(med(p,'clock_abs_p95_ms'))];
+ }))+ '<p class="small">冻结和丢帧按侧合计，其他列取场间中位数。补偿不含首样点。时钟差先逐场取绝对差 P95。不同批次的 A 侧设置不同。</p>';
+}
+function mediaView(){
+ const rows=D[mediaBatch],r=rows.find(v=>v.slot===selectedMedia)||rows[0],cohort=rows.filter(v=>v.mode===r.mode);
+ selectedMedia=r.slot;patchMetric(r);
+ const pool=rows.filter(ok);
+ const which=Object.keys(modes).filter(k=>rows.some(t=>t.mode===k)).map(k=>{
+   const items=pool.filter(t=>t.mode===k);
+   return [k,modes[k],items.length+' 场有效 · 冻结 '+total(items,'freezes')+' 次'];
+ });
+ $('app').innerHTML=head('接近 50 FPS 时，哪一帧停了？','用提交计数、真实回调和入站统计交叉检查。',M,mediaBatch)+
+ `<section class="two">${menu('网络条件',which,r.mode,'限速 6 Mbps，停顿每 6 秒约 300 ms，均施加在本机 TCP 回环中继。')}<article class="card"><div class="sub">${names[mediaBatch]}</div><h2>${modes[r.mode]}</h2><p class="small">${config[mediaBatch]}</p>
+ ${compareMedia(cohort)}<div class="line"></div>
+ <div class="rowSpread"><h3>逐秒比较</h3><label class="select">颜色指标 <select id="scale">${marks.map(k=>'<option value="'+k+'"'+(k===paint?' selected':'')+'>'+paintLabel[k]+'</option>').join('')}</select></label></div>
+ <div id="heat">${cohort.map(heatRow).join('')}</div><p class="small marginTop">点选时间格定位该窗最长提交间隔。由浅至深的分界为 ${thresholds[paint].join(' / ')} ${ranges[paint]}。右侧显示${paint==='gap'?'全场最大间隔':'场次合计'}，初始样点另计。</p>
+ ${cohort.some(x=>!x.paired)?'<p class="note warnbox">有位置未完整测量，整组不计入上表。下方可查看原始状态。</p>':''}</article></section>
+ <section class="card" id="timeline"></section>
+ <details><summary>读懂呈现、冻结与时钟</summary>
+ <p>提交 FPS 取视频帧回调元数据中首末提交序号差，除以提交时间跨度。回调 Hz 按回调次数和回调时钟计算。多个提交可能共用一次回调机会。两者都不能替代对物理屏幕的验收。</p>
+ <p>长间隔是两个观测回调之间的提交时间差。浏览器冻结取入站统计计数器。二者的触发条件和计时边界不同。统计窗按采样结束时间归档，冻结可能在恢复后才计入。</p>
+ <p>时钟差来自校准音频和视频单位进度的插值，正数为音频进度较快，空白表示没有可靠的邻点。它没有测量扬声器、显示屏延迟或真实人物口型。补偿按 48 kHz 样本转换，也不能推断漏字数量。</p>
+ <p>窗口零包含起播前后的计数，常规热图从第一个完整窗口开始。若回调落在末次统计以后，仍可逐帧查看，归为末窗后。播放器丢帧和入站丢弃可能重合，不能相加。</p></details>`;
+ renderFrame(r);measureTables();
+}
+
+
+function renderFrame(r){
+ const box=$('timeline');
+ const title=`<div class="rowSpread"><h3>${iconArm(r)}${r.slot} · ${modes[r.mode]}</h3><div>${badge(r)} <span class="tag">${pairLabel(r)}</span></div></div>`;
+ if(!ok(r)){box.innerHTML=title+failed(r);return;}
+ const {info,longest}=inspect(r);
+ const stops=info.filter(v=>v.gap>120);
+ box.innerHTML=title+detail([['提交 FPS',short(r.submit_hz)],['回调 Hz',short(r.callback_hz)],['最长间隔',fmt(r.max_gap_ms,1)+' ms'],['冻结',r.freezes+' 次'],['播放器丢帧',fmt(r.player_drops)],['首回调',fmt(r.first_ms)+' ms']])+
+ `<div class="rowSpread"><h3>视频提交间隔 <small>ms · 每点对应一次回调</small></h3><div class="row"><button data-frame="${longest}">最长间隔</button><button id="nextGap" ${stops.length?'':'disabled'}>下一处 &gt; 120 ms（${stops.length}）</button></div></div>
+ <div class="chartBox" id="chart"></div><div class="range"><button data-step="-1" aria-label="上一帧">上一帧</button><input id="cursor" type="range" aria-label="回调位置" min="0" max="${info.length-1}" value="${index}"><button data-step="1" aria-label="下一帧">下一帧</button></div>
+ <div id="focus"></div>
+ <div class="line"></div><div class="rowSpread"><h3>最长的五个提交间隔</h3><small>点击提交序号查看原始回调</small></div>
+ ${tbl(['提交序号','相对时间','间隔 ms','回调间隔 ms','提交步数','播放器丢帧增量','相对时钟差 ms'],info.slice(1).sort((a,b)=>b.gap-a.gap).slice(0,5).map(x=>['<button class="code" data-frame="'+x.i+'">#'+x.n+'</button>',s(x.t,3),short(x.gap),short(x.delay),x.step,x.dropped,short(x.clock)]))}
+ <p class="small">共 ${fmt(r.callbacks)} 次视频回调，提交计数增加 ${fmt(r.submissions)}。时钟差可算比例 ${fmt(100*r.clock_coverage,2)}%。播放器丢帧分为首回调前 ${r.initial}、回调间 ${r.between}、末回调后 ${r.after}。</p>`;
+ $('cursor').addEventListener('input',()=>focusFrame(r,Number($('cursor').value)));
+ $('chart').addEventListener('click',event=>{
+   const b=$('graph').getBoundingClientRect(),t=((event.clientX-b.left)-43)/Math.max(1,b.width-54)*info.at(-1).t;
+   const nearest=info.reduce((a,x)=>Math.abs(x.t-t)<Math.abs(a.t-t)?x:a);
+   focusFrame(r,nearest.i);
+ });
+ if(stops.length)$('nextGap').onclick=()=>focusFrame(r,(stops.find(x=>x.i>index)||stops[0]).i);
+ focusFrame(r,index);
+}
+function graph(r){
+ const {info}=inspect(r),frame=info[index],width=Math.floor($('chart').clientWidth)-14;
+ if(width<100)return;
+ const tmax=info.at(-1).t;
+ const yMax=Math.ceil(Math.max(r.max_gap_ms+12,150)/50)*50;
+ const x=t=>43+(width-54)*t/tmax,y=v=>161-v/yMax*146;
+ const point=(x,y,txt,align='middle',color='#526c7f')=>'<text x="'+x+'" y="'+y+'" text-anchor="'+align+'" font-size="11" fill="'+color+'">'+txt+'</text>';
+ const line=(x1,y1,x2,y2,stroke,more='')=>'<line x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'" stroke="'+stroke+'" '+more+'/>';
+ let svg='';
+ const ticks=width<480?4:8;
+ for(let i=0;i<=ticks;i++){
+   const a=tmax*i/ticks;
+   svg+=line(x(a),15,x(a),161,'#e7edf0')+point(x(a),181,fmt(a/1000,1)+'s',i===ticks?'end':'middle');
+ }
+ for(const v of [0,20,120,yMax]){
+   if(v===20&&y(0)-y(20)<12)continue;
+   if(v===120&&y(120)-y(yMax)<12)continue;
+   svg+=line(43,y(v),width-11,y(v),v===120?'#da9c73':'#d7e4ec',v===120?'stroke-dasharray="5 4"':'')+point(34,y(v)+4,v,'end');
+ }
+ const path=info.slice(1).map(q=>'M'+x(q.t).toFixed(1)+',161V'+y(q.gap).toFixed(1)).join(' ');
+ svg+='<path d="'+path+'" fill="none" stroke="#3783a8" stroke-width="1.3" stroke-linejoin="round"/>';
+ for(const q of info.filter(q=>q.gap>120)){
+  svg+='<circle cx="'+x(q.t)+'" cy="'+y(q.gap)+'" r="3" fill="#b74e1f"/>';
+ }
+ svg+=line(x(frame.t),10,x(frame.t),161,'#006659','stroke-width="2"')+
+   '<circle cx="'+x(frame.t)+'" cy="'+y(frame.gap||0)+'" r="4.5" fill="#006659" stroke="white" stroke-width="1.5"/>';
+ $('chart').innerHTML='<svg id="graph" viewBox="0 0 '+width+' 190" role="img" aria-label="视频提交间隔。橙色点超过 120 毫秒，绿色竖线标记当前回调。">'+svg+'</svg>';
+}
+function focusFrame(r,i){
+ const {win,info}=inspect(r);
+ index=Math.max(0,Math.min(info.length-1,i));
+ const p=info[index];
+ second=p.bucket;
+ $('cursor').value=index;
+ $('cursor').setAttribute('aria-valuetext','视频提交 '+p.n+'，相对时间 '+s(p.t,3));
+ document.querySelector('[data-step="-1"]').disabled=index===0;
+ document.querySelector('[data-step="1"]').disabled=index===info.length-1;
+ document.querySelectorAll('[data-window]').forEach(el=>el.classList.toggle('pick',el.dataset.row===r.slot&&Number(el.dataset.window)===second));
+ const w=r.win[second],z=win[second];
+ let content=`<div class="rowSpread marginTop"><h3><span class="code">#${p.n}</span> · ${s(p.t,3)} <small>自首帧提交起</small></h3><span class="tag">第 ${index+1} / ${info.length} 次回调</span></div>`+
+  detail([['提交间隔 ms',short(p.gap)],['回调间隔 ms',short(p.delay)],['提交步数',fmt(p.step)],['RTP 帧步数',short(p.rtp)],['丢帧增量',fmt(p.dropped)],['时钟差 ms',short(p.clock)]]);
+ if(w){
+  content+=`<h4>${second?'第 '+second+' 个采样窗':'初始样点'} <small>${s(z.begin-info[0].ms,3)} 至 ${s(z.end-info[0].ms,3)} · 自首帧提交起</small></h4>`+
+   detail([['解码帧',fmt(w.decoded)],['入站丢弃',fmt(w.dropped)],['冻结 ms',fmt(w.frozen_ms)],['补偿 ms',short(w.concealed/48)],['音频缓冲 ms',short(w.buffer_ms)],['视频目标 Mbps',short(w.target/1e6)]])+
+   `<p class="small">窗口内有 ${z.frames} 次回调。音频补偿包括 ${short(w.silent/48)} ms 静音样本和 ${short(w.other/48)} ms 其他样本。视频 / 音频丢包增量 ${w.video_loss} / ${w.audio_loss}。</p>`;
+ }else content+='<p class="note">本帧晚于最后一次入站采样，没有对应的完整统计窗口。</p>';
+ $('focus').innerHTML=content;
+ graph(r);
+}
+
+
+const sourceOf=id=>M.find(k=>D[k].some(r=>r.slot===id))||R.find(k=>D.routes[k].some(r=>r.slot===id));
+function qualityView(){
+ const valid=media.filter(ok),zeros=all.filter(r=>!ok(r)),hits=routes.filter(ok);
+ const bodies=M.concat(R).map(key=>{
+  const set=M.includes(key)?D[key]:D.routes[key];
+  return [names[key],set.length,set.filter(ok).length,set.filter(x=>!ok(x)).length,
+    ['origin'].includes(key)?'专项观察':new Set(set.filter(r=>r.paired).map(r=>r.group)).size,
+    jump(set[0],key)];
+ });
+ $('app').innerHTML=head('每个位置都保留','从锁定计划和原始记录重新计算，逐表核对后生成。',[])+
+ `<section class="kpi">
+ ${kpi('全部位置',all.length,'场','主试验、补测与专项分别计数')}
+ ${kpi('可复核回调',fmt(total(valid,'callbacks')),'次','按视频提交序号对齐','success')}
+ ${kpi('可复核线路',hits.length,'场',fmt(sum(hits,r=>r.legs.length))+' 个连接段')}
+ ${kpi('失败或不完整',zeros.length,'场','逐条保留下方','caution')}</section>
+ <section class="card"><h3>覆盖范围</h3>${tbl(['批次','计划位置','完整','其他','可配对组','首场'],bodies)}
+ <p class="small">每组有 A/B/B/A 四场。B4.39 另外保留两场 B 侧发声测试。补测单列，不抵扣原始失败。</p></section>
+ <section class="card"><h3>逐条复查</h3>${zeros.length?tbl(['位置','批次','场景','状态','配对'],zeros.map(r=>[jump(r,sourceOf(r.slot)),names[sourceOf(r.slot)],r.case?cases[r.case][0]:modes[r.mode],badge(r),pairLabel(r)])):'<p>暂无不完整位置。</p>'}
+ ${zeros.map(failed).join('')}</section>
+ <section class="card"><h3>使用范围</h3>
+ <p class="marginTop">发送、接收和临时中继都在一台 4090 上。这里可以核查在可重复的单方向限速、停顿和媒体阻断下，浏览器收到什么，以及控制器如何决定。</p>
+ <p class="marginTop">现场出口、模型长尾、物理屏幕、真实人物的画质和口型、唤醒与完整听感需要独立核验。正式发布与角色迁移仍保留人工验收关卡。</p>
+ <p class="note">本页离线运行，只含数值、位置和固定分类。没有原始录音、视频、凭据、候选地址或可触发服务的操作。</p></section>`;
+}
+function measureTables(){
+ document.querySelectorAll('.scroll').forEach(box=>{
+  const extra=box.scrollWidth>box.clientWidth+3;
+  box.toggleAttribute('data-overflow',extra);
+  box.toggleAttribute('data-pin',extra&&box.querySelector('th')?.offsetWidth<box.clientWidth*.41);
+  if(extra)box.setAttribute('aria-label','可左右滚动的数据表');
+  else box.removeAttribute('aria-label');
+ });
+}
+function draw(){
+ document.querySelectorAll('[data-tab]').forEach(t=>t.setAttribute('aria-pressed',t.dataset.tab===tab));
+ const bad=all.filter(r=>!ok(r));
+ $('notice').innerHTML=bad.length?'<p style="margin-top:9px">保留 '+bad.length+' 个失败或不完整位置 · <button data-tab="quality">查看原因与配对范围</button></p>':'';
+ if(tab==='quality')qualityView();
+ if(tab==='routes')routesView();
+ if(tab==='media')mediaView();
+ else measureTables();
+}
+function select(key,id){
+ const isMedia=M.includes(key);
+ tab=isMedia?'media':'routes';
+ if(isMedia){
+  mediaBatch=key;selectedMedia=id;second=index=null;
+ }else{
+  routeBatch=key;selectedRoute=id;
+ }
+ draw();
+}
+const coEntry=()=>D[mediaBatch].find(r=>r.slot===selectedMedia);
+const coRoute=()=>D.routes[routeBatch].find(r=>r.slot===selectedRoute);
+document.addEventListener('click',event=>{
+ const b=event.target.closest('button');
+ if(!b||b.disabled)return;
+ const t=b.dataset;
+ if(t.tab){
+  tab=t.tab;draw();window.scrollTo(0,0);
+ }else if(t.target){
+  select(t.target,t.id);window.scrollTo(0,0);
+ }else if(t.batch){
+   const key=t.batch;
+   if(M.includes(key)){
+    const mode=coEntry()?.mode;
+    select(key,(D[key].find(r=>r.mode===mode)||D[key][0]).slot);
+   }else{
+    const mode=coRoute()?.case;
+    select(key,(D.routes[key].find(r=>r.case===mode)||D.routes[key][0]).slot);
+   }
+ }else if(t.case){
+   if(tab==='media')select(mediaBatch,D[mediaBatch].find(r=>r.mode===t.case).slot);
+   else select(routeBatch,D.routes[routeBatch].find(r=>r.case===t.case).slot);
+ }else if(t.slot){
+   select(sourceOf(t.slot),t.slot);
+ }else if(t.window){
+   const r=D[mediaBatch].find(c=>c.slot===t.row),{win,info}=inspect(r);
+   const i=Number(t.window);
+   selectedMedia=r.slot;
+   index=win[i].pos??info.findIndex(t=>t.bucket===i);
+   if(index<0)index=info.reduce((a,p)=>Math.abs(p.ms-win[i].end)<Math.abs(a.ms-win[i].end)?p:a).i;
+   mediaView();
+ }else if(t.step||t.frame!==undefined){
+   focusFrame(coEntry(),t.step?index+Number(t.step):Number(t.frame));
+ }
+});
+document.addEventListener('change',event=>{
+ if(event.target.id==='scale'){paint=event.target.value;mediaView();}
+});
+window.addEventListener('resize',()=>{measureTables();if(tab==='media'&&$('chart'))graph(coEntry());});
+draw();
+
+</script>
+</body>
+</html>
