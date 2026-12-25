@@ -59,11 +59,17 @@ async def run(mode,data):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=[d+'-'+a for d in ('forward','reverse') for a in WAITS])
-    mode=parser.parse_args().mode
+    parser.add_argument('--selector',action='store_true',help='Private Windows lab loop')
+    args=parser.parse_args()
+    mode=args.mode
     data=dict(scenario=mode,arm=mode[-1],steps=[],python=sys.version.split()[0],
              aiortc=version('aiortc'),aioice=version('aioice'),av=version('av'))
     try:
-        asyncio.run(asyncio.wait_for(run(mode,data),106))
+        if args.selector:
+            from rtc_loop_worker import run_isolated
+            run_isolated(asyncio.wait_for(run(mode,data),106),data)
+        else:
+            asyncio.run(asyncio.wait_for(run(mode,data),106))
     except Exception as exc:
         import traceback
         data.update(error=type(exc).__name__,

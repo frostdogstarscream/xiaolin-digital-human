@@ -25,6 +25,11 @@ async def browser(driver=None):
     modules = Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules'
     if (modules/'playwright').is_dir():
         env['NODE_PATH'] = str(modules)
+    if sys.platform=='win32' and isinstance(asyncio.get_running_loop(),asyncio.SelectorEventLoop):
+        from rtc_loop_worker import browser as selector_browser
+        async with selector_browser(driver or Path(__file__).with_suffix('.cjs'),env) as node:
+            yield node
+        return
     node = await asyncio.create_subprocess_exec('node',str(driver or Path(__file__).with_suffix('.cjs')),
         stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,
         limit=8*1024*1024,env=env,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
@@ -41,6 +46,8 @@ async def browser(driver=None):
 
 
 async def request(node,action,**data):
+    if hasattr(node,'request'):
+        return await node.request(dict(action=action,**data))
     await write(node,dict(action=action,**data))
     return await read(node)
 

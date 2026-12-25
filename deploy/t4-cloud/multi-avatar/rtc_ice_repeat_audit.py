@@ -38,7 +38,9 @@ def eligible(obs):
             and obs['tcp']['accepts']==obs['tcp']['retired'])
 
 
-def verify(data,mode):
+def verify(data,mode,*,selector=False):
+    if selector or 'loopFaults' in data or 'backend' in data:
+        require(data.get('backend')=='selector' and data.get('loopFaults')==[],'fixture')
     require(data['scenario']==mode and data['arm']==mode[-1] and data['released'] is True and
             data['scriptErrors']==data['external']==0,'environment')
     plan=design(mode)
@@ -73,9 +75,10 @@ def verify(data,mode):
 FILES=('rtc_ice_lab.py','rtc_ice_lab.cjs','rtc_ice_audit.py','rtc_ice_repeat.py','rtc_ice_repeat_audit.py')
 
 
-def audit(lock,folders,dest):
+def audit(lock,folders,dest,*,selector=False):
     rows,events,pairs=[],[],[]
-    for p,packet in read_batches(lock,folders,schedule(),FILES):
+    inputs=FILES+('rtc_loop_worker.py',) if selector else FILES
+    for p,packet in read_batches(lock,folders,schedule(),inputs):
         row=dict(p,state='missing')
         rows.append(row)
         if not packet:
@@ -90,7 +93,9 @@ def audit(lock,folders,dest):
             require('RTX 4090' in gpu and count(use) and use<=25 and count(free) and free>=8192,'hardware')
             require(packet['stderr']==0 and number(packet['start']) and number(packet['elapsed']),'worker')
             row.update(gpu=gpu,use=use,free=free,**{k:data[k] for k in ('browser','python','aiortc','av','aioice')})
-            records=verify(data,p['case'])
+            records=verify(data,p['case'],selector=selector)
+            if selector:
+                row.update(backend=data['backend'],loop_faults=len(data['loopFaults']))
             events.extend(dict(p,**r) for r in records)
             fresh=[r for r in records if r['attempt']==1]
             trials={(r['n'],r['attempt']):r for r in records}
@@ -131,7 +136,8 @@ if __name__=='__main__':
     cli.add_argument('lock',type=Path)
     cli.add_argument('dest',type=Path)
     cli.add_argument('batches',nargs='+',type=Path)
+    cli.add_argument('--selector',action='store_true')
     args=cli.parse_args()
-    cases,checks,groups=audit(args.lock,args.batches,args.dest)
+    cases,checks,groups=audit(args.lock,args.batches,args.dest,selector=args.selector)
     print(sum(r['state']=='measured'for r in cases),'measured,',len(checks),'gathers,',
           sum(r['state']=='paired'for r in groups),'paired')

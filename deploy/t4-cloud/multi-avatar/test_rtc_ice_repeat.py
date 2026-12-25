@@ -30,6 +30,15 @@ class Repeat(unittest.TestCase):
             self.assertEqual(len(rows),68)
             self.assertEqual(sum(r['state']=='candidate' for r in rows),62)
 
+    def test_supplement_needs_private_loop_and_zero_faults(self):
+        old=batch('forward-B')
+        for invalid in (old,dict(old,backend='selector'),dict(old,backend='default',loopFaults=[]),
+                        dict(old,backend='selector',loopFaults=[{'code':10054}])):
+            with self.assertRaises(ValueError):
+                verify(invalid,'forward-B',selector=True)
+        self.assertEqual(verify(old,'forward-B'),verify(dict(old,backend='selector',loopFaults=[]),
+                                                       'forward-B',selector=True))
+
     def test_no_retry_when_unconfirmed_busy_or_forbidden(self):
         obs=example(True)
         self.assertTrue(eligible(obs))
