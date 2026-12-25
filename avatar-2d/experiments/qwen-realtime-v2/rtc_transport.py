@@ -35,6 +35,7 @@ class TransportPolicy:
     media_clock: bool = False
     playout_meter: bool = False
     send_time: str = ''
+    repair_burst: str = ''
 
     @classmethod
     def resolve(cls, *, bundle_host, studio, root=Path('/formal'), env=None):
@@ -65,6 +66,12 @@ class TransportPolicy:
         clock = env.get('AVATAR_RTC_MEDIA_CLOCK','') if trial=='b3' else ''
         playout = env.get('AVATAR_RTC_PLAYOUT_METER','') if trial=='b3' else ''
         send_time = env.get('AVATAR_RTC_SEND_TIME','') if trial=='b3' else ''
+        burst = env.get('AVATAR_RTC_REPAIR_BURST','') if trial=='b3' else ''
+        if burst and (burst not in ('observe','yield') or env.get('AVATAR_RTC_SLICE')!='1'
+                      or main or recovery or meter or playout or clock or rates or start or buffer
+                      or any(env.get(k)=='1' for k in (
+                          'AVATAR_RTC_SMALL','AVATAR_RTC_YIELD','AVATAR_RTC_TX_TRACE'))):
+            raise ValueError('Isolate the repair burst trial')
         if send_time and (send_time not in ('observe','pace') or rates!='1'):
             raise ValueError('Send-time trial requires the isolated encoder rate trace')
         if playout and (playout!='1' or env.get('AVATAR_RTC_SLICE')!='1' or main or recovery or meter
@@ -106,7 +113,7 @@ class TransportPolicy:
                    relay_recovery=bool(recovery), stats_timeout=bool(watch),
                    standby_release=bool(release),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
-                   playout_meter=bool(playout), send_time=send_time,
+                   playout_meter=bool(playout), send_time=send_time, repair_burst=burst,
                    yield_repeats=trial=='b3' and env.get('AVATAR_RTC_YIELD')=='1')
 
     def history(self, sender_module, *, dedicated):
@@ -123,6 +130,7 @@ class TransportPolicy:
                     **({'slice_tcp': True} if self.slice_tcp else {}),
                     **({'small_tcp': True} if self.small_tcp else {}),
                     **({'relay_start': '5m'} if self.relay_start else {}),
+                    **({'repair_burst': self.repair_burst} if self.repair_burst else {}),
                     **({'repair_meter': True} if self.repair_meter else {}),
                     **({'rate_meter': True} if self.rate_meter else {}),
                     **({'send_time': self.send_time} if self.send_time else {}),
@@ -341,6 +349,7 @@ async def negotiate_media(pc,player,sdp,preparation=None, *, policy=None):
                            slice_tcp=policy.slice_tcp, small_tcp=policy.small_tcp, startup=startup,
                            repair_meter=policy.repair_meter, rate_meter=policy.rate_meter,
                            media_clock=policy.media_clock, send_time=policy.send_time,
+                           repair_burst=policy.repair_burst,
                            extensions=getattr(video, '_headerExtensions', ()) if policy.send_time else (),
                            trace_sends=policy.trace_sends, yield_repeats=policy.yield_repeats)
     answer = await pc.createAnswer()
@@ -584,6 +593,60 @@ class PacedSendTime:
         return packet[:pos] + now.to_bytes(3, 'big') + packet[pos+3:]
 
 
+class RepairBurst:
+    """An opt-in scheduling checkpoint for tight TCP-relay NACK bursts.
+
+    Observe completed retransmit calls on history hits, not wire deliveries.
+    Never queue or discard a request. The same cadence test runs in both
+    arms. Reporting a window does not break a burst.
+    """
+    def __init__(self, mode):
+        if mode not in ("observe", "yield"):
+            raise ValueError("Unknown repair burst trial")
+        self.enabled = mode == "yield"
+        self.last = None
+        self.count = 0
+        self.reset()
+
+    def clear(self):
+        self.last = None
+        self.count = 0
+
+    def complete(self, now, until):
+        self.completed += 1
+        if now >= until:
+            self.clear()
+            return False
+        self.confirmed += 1
+        if self.last is None or not 0 <= now - self.last < .001:
+            self.count = 0
+        self.last = now
+        self.count += 1
+        if self.count < 8:
+            return False
+        self.clear()
+        self.groups += 1
+        return self.enabled
+
+    async def checkpoint(self, pacer):
+        self.checkpoints += 1
+        before = pacer.clock()
+        try:
+            await pacer.sleep(0)
+        finally:
+            self.wait_us += max(0, round((pacer.clock() - before) * 1_000_000))
+
+    def reset(self):
+        self.completed = self.confirmed = self.groups = self.checkpoints = self.wait_us = 0
+
+    def snapshot(self):
+        row = dict(rtx_burst_enabled=int(self.enabled), rtx_burst_calls=self.completed,
+                   rtx_burst_tcp=self.confirmed, rtx_burst_groups=self.groups,
+                   rtx_burst_yields=self.checkpoints, rtx_burst_us=self.wait_us)
+        self.reset()
+        return row
+
+
 class VideoPacer:
     """Pace only the original video SSRC, without queuing frames or touching PTS."""
 
@@ -597,6 +660,7 @@ class VideoPacer:
         self.tx = None
         self.yield_repeats = False
         self.repair_meter = False
+        self.repair_burst = None
         self.slice_tcp = self.slicing = False
         self.small_tcp = self.small_frame = False
         self.startup = None
@@ -620,6 +684,7 @@ class VideoPacer:
             encoder.release(3)
         self.startup = None
         self.rate_probe = self.media_clock = self.send_time = None
+        self.repair_burst = None
         for owner, name, existed, original, installed in reversed(self._hooks):
             if vars(owner).get(name) is installed:
                 if existed:
@@ -633,7 +698,7 @@ class VideoPacer:
     @classmethod
     def install(cls, pc, sender, *, enabled=True, smooth=False, coalesce=False, fine=False, trace_sends=False,
                 yield_repeats=False, slice_tcp=False, small_tcp=False, startup=False, repair_meter=False,
-                rate_meter=False, media_clock=False, send_time='', extensions=()):
+                rate_meter=False, media_clock=False, send_time='', extensions=(), repair_burst=''):
         # aiortc 1.14 has no public pacing API. Scope this to one DTLS
         # transport after BUNDLE has selected it. Never patch a global class.
         transport = sender.transport
@@ -686,6 +751,8 @@ class VideoPacer:
             from aiortc.rtcrtpsender import RTP_HISTORY_SIZE
             # One slot per history entry. Suppress only immediate repeats for
             # the very same video packet, never its first RTX or a wrapped seq.
+            if repair_burst and coalesce and pacer.slice_tcp:
+                pacer.repair_burst = RepairBurst(repair_burst)
             recent = {} if coalesce else None
             pressure_start = None
             pressure_count = 0
@@ -738,6 +805,9 @@ class VideoPacer:
                         return
                     result = await retransmit(seq)
                     recent[slot] = (packet, now)
+                    burst = pacer.repair_burst
+                    if burst is not None and burst.complete(pacer.clock(), pacer.tcp_until):
+                        await burst.checkpoint(pacer)
                     return result
                 return await retransmit(seq)
             pacer._hook(sender, "_retransmit", observe_nack)
@@ -754,7 +824,10 @@ class VideoPacer:
                 and (encoder := self.startup()) is not None):
             encoder.release(3)
         if self.slice_tcp:
-            self.tcp_until = self.clock() + 1.8 if row.get('route_id') == 3 else 0.
+            current = self.clock()
+            if self.repair_burst and (current >= self.tcp_until or row.get('route_id') != 3):
+                self.repair_burst.clear()
+            self.tcp_until = current + 1.8 if row.get('route_id') == 3 else 0.
         if not (self.yield_repeats or self.repair_meter):
             return
         self.feedback_until = self.repeat_delay = 0.
@@ -786,6 +859,8 @@ class VideoPacer:
             row['nack_rtt_skips'] = self.yielded
             row['nack_rtt_guard_ms'] = (round(self.repeat_delay * 1000)
                                         if self.clock() < self.feedback_until else 0)
+        if self.repair_burst:
+            row.update(self.repair_burst.snapshot())
         if self.repair_meter:
             # Counts refer to requests for a packet identity in the history,
             # never to delivered bytes or simulated alternate-arm throughput.
