@@ -1,0 +1,5 @@
+slot,state,initial,later,first4,tail,silent,other,received,percent,peak_gap,peak_gap_second,last_gap,buffer_peak_ms,feedback_after_ms,first4_bytes,concealmentEvents,insertedSamplesForDeceleration,removedSamplesForAcceleration
+S09,observed,0,1920,1920,0,360,1560,672000,0.2857,0,0,0,53.0,5051.295,4229518,1,975,0
+S10,observed,0,2400,2400,0,840,1560,672000,0.3571,1,3,0,56.0,5007.786,3750570,1,941,0
+S11,observed,0,1440,1440,0,0,1440,672960,0.214,1,1,1,54.0,5012.519,3757694,1,1363,0
+S12,observed,0,1920,1920,0,360,1560,672000,0.2857,1,5,0,66.8,5028.651,4178588,1,1527,0

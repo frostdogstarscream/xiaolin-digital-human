@@ -1,0 +1,5 @@
+slot,group,position,mode,seconds,arm,config
+S09,3,1,tcp,14,A,baseline
+S10,3,2,tcp,14,B,main
+S11,3,3,tcp,14,B,main
+S12,3,4,tcp,14,A,baseline

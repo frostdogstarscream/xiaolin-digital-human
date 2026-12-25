@@ -1,0 +1,5 @@
+state,slot,inbound_drops,player_total,player_drops,initial,between,after,callbacks,submissions,without_callback,refresh_gaps,rtp_excess,rtp_unknown,long_intervals
+observed,S09,0,701,1,1,0,0,652,698,47,0,0,0,0
+observed,S10,0,701,1,0,1,0,661,699,39,0,0,0,0
+observed,S11,0,700,1,1,0,0,656,698,43,0,0,0,0
+observed,S12,0,699,1,1,0,0,658,697,40,0,0,0,0
