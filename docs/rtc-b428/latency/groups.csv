@@ -1,0 +1,5 @@
+kind,batch,mode,arm,position,count,over3s,flagged,slower,sound_median,sound_p95,stop_median,stop_p95,model_median,model_p95,render_median,render_p95,after_notice_median,after_notice_p95,create_median,create_p95,after_create_median,after_create_p95,residual_median,residual_p95
+position,rtc-b428,memory,A,1,1,0,0,,2670,2670,682,682,1562,1562,225,225,199,199,474,474,1088,1088,2,2
+position,rtc-b428,memory,A,2,5,0,0,,1990,2321,736,767,808,1084,221,252,299,406,154,425,654,722,0,2
+position,rtc-b428,memory,B,1,1,0,0,,1799,1799,684,684,656,656,231,231,228,228,196,196,459,459,0,0
+position,rtc-b428,memory,B,2,5,0,1,,2020,2200,729,781,827,1008,258,272,235,335,167,495,562,706,0,1

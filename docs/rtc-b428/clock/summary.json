@@ -1,0 +1,48 @@
+{
+  "anchor_ms": 1798124379935,
+  "period_ms": 300700,
+  "radius_ms": 10000,
+  "slots": [
+    "F02",
+    "F03"
+  ],
+  "total_windows": 3117,
+  "excluded": {},
+  "missing_slots": [],
+  "near": {
+    "windows": 200,
+    "cycles": 10,
+    "covered_centers": 10,
+    "observed_seconds": 200.005,
+    "burst_cycles": 0,
+    "burst_windows": 0,
+    "gaps_140ms": 1,
+    "missing_gap": 0,
+    "missing_freeze": 0,
+    "missing_duration": 0,
+    "video_lost": 0,
+    "audio_lost": 0,
+    "freezeCount": 0,
+    "freeze_ms": 0,
+    "video_lost_per_min": 0.0,
+    "audio_lost_per_min": 0.0
+  },
+  "other": {
+    "windows": 2917,
+    "cycles": 13,
+    "covered_centers": 0,
+    "observed_seconds": 2917.011,
+    "burst_cycles": 3,
+    "burst_windows": 14,
+    "gaps_140ms": 44,
+    "missing_gap": 0,
+    "missing_freeze": 0,
+    "missing_duration": 0,
+    "video_lost": 4399,
+    "audio_lost": 207,
+    "freezeCount": 16,
+    "freeze_ms": 4223,
+    "video_lost_per_min": 90.483,
+    "audio_lost_per_min": 4.258
+  }
+}

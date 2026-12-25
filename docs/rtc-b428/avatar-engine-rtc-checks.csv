@@ -1,0 +1,3 @@
+run,slot,scenario,min_observations,exit_code,complete_summary,summary_count,reason,trial_idle,site_idle,site,snapshot
+84edae04d553-memory,F02,memory,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
+88ae2ecd6207-memory,F03,memory,6,0,1,6,,True,True,5e6518d2d099,aae7b59d6bf734b9
