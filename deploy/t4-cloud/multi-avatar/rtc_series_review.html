@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; connect-src 'none'; form-action 'none'">
+<title>4090 传输实验室 · 停顿与线路恢复</title>
+<style>
+:root{--ink:#142d40;--muted:#526878;--navy:#102b40;--bg:#eef3f5;--light:#f4f8fa;--hair:#d9e3e8;--green:#006c61;--mint:#ddf5ed;--red:#a03c1c;--heat:#fcebe3;--blue:#235e9c;--sky:#e5effb;--white:#fff}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+main,.band{width:min(1336px,94vw);margin:auto}
+header{background:var(--navy);color:white}
+h1,h2,h3,h4,p{margin:0}h1{font-size:23px;line-height:1.35}h2{font-size:22px}h3{font-size:17px}h4{font-size:15px}
+small,.small{font-size:13px;line-height:1.6;color:var(--muted)}
+.band,.row,nav,.info,.tools,.switch,.step{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.band{min-height:86px;padding:16px 0;gap:16px}
+.brand{display:flex;align-items:center;gap:12px}
+.badge{font-weight:650;font-size:13px;color:#9be9d6;border:1px solid #43847e;padding:3px 10px;border-radius:30px}
+.count{margin-left:auto;color:#d0e4ee;font-size:14px}
+nav{gap:8px;padding:16px 0}
+button,select,input{font:inherit;color:inherit}
+button,select{cursor:pointer;border:1px solid var(--hair);background:white;border-radius:7px;padding:7px 13px;min-height:39px;max-width:100%}
+button:hover{border-color:var(--green);color:var(--green)}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,.scroll:focus-visible{outline:3px solid #c97a23;outline-offset:2px}
+button[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:white}
+button:disabled{opacity:.35;cursor:default}
+nav button{font-weight:600;padding:9px 17px;min-height:44px}
+nav span{color:var(--muted);font-size:13px;margin-left:auto}
+.panel{background:var(--white);border:1px solid var(--hair);border-radius:13px;padding:20px 23px;margin-bottom:15px;min-width:0;break-inside:avoid}
+.row,.step{justify-content:space-between}
+.info{color:var(--muted);font-size:14px;gap:8px;margin-top:5px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
+.card{padding:14px 17px;background:var(--light);border-radius:10px;min-width:0;display:grid;gap:3px;align-content:start}
+.card strong{font-size:clamp(21px,2.15vw,32px);line-height:1.35;letter-spacing:-.5px;font-weight:650}
+.card strong em{font-size:16px;font-style:normal;color:var(--muted);margin:0 8px}
+.card label{font-size:14px;font-weight:600}
+.bad{color:var(--red)}.good{color:var(--green)}.blue{color:var(--blue)}
+.tip{padding:11px 15px;background:#f6f9fc;border-inline-start:3px solid #537999;font-size:14px;border-radius:0 6px 6px 0}
+.tip.warn{background:#fff5ed;border-color:#cb784a}
+.tag{font:600 13px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;padding:3px 9px;border-radius:5px;background:var(--sky);color:var(--blue);white-space:nowrap;display:inline-block}
+.tag.b{color:var(--green);background:var(--mint)}
+.tag.alert{color:var(--red);background:var(--heat)}
+.title{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.scroll{overflow-x:auto;max-width:100%;margin:14px 0 9px;scrollbar-color:#aabbc5 transparent}
+table{width:100%;white-space:nowrap;text-align:right;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid #e4ebef;padding:8px 10px}
+th{background:var(--light);font-weight:600;color:#466070;font-size:13px}
+th:first-child,td:first-child{text-align:left}
+td:first-child{font-weight:600}
+tr.focus{background:#ecf6f5}tbody tr:hover{background:#f6f9fb}
+td button{font-size:13px;min-height:32px;padding:4px 10px;white-space:nowrap}
+tr.focus td:first-child{box-shadow:inset 3px 0 var(--green)}
+.tools{gap:7px}
+.tools label{font-size:13px;color:var(--muted)}
+select{padding:6px 9px}
+.mini{display:flex;align-items:center;gap:10px;justify-content:flex-end}
+.mini b{font-weight:600;min-width:40px}.mini i{width:min(11vw,125px);background:#edf2f5;display:block;height:8px;border-radius:3px;overflow:hidden}
+.mini u{height:100%;display:block;background:#5484b1;border-radius:3px}
+.mini u.b{background:#238475}
+.detail{border-top:1px solid var(--hair);padding-top:16px;margin-top:16px}
+.switch{gap:7px}.switch button{font-size:14px;padding:7px 12px}
+.switch button[aria-pressed=true]{background:var(--green);border-color:var(--green)}
+.switch .tag{margin-left:auto}
+.stats{display:grid;grid-template-columns:repeat(6,1fr);margin:16px 0;gap:12px}
+.stat{border-left:2px solid var(--hair);padding-left:12px;min-width:0}
+.stat b{display:block;font-size:19px;line-height:1.4}
+.legend{display:flex;align-items:center;gap:13px;flex-wrap:wrap;color:var(--muted);font-size:13px}
+.legend span:before{content:"";display:inline-block;width:9px;height:9px;background:currentColor;border-radius:2px;margin-right:5px}
+.sub{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0 8px;justify-content:space-between}
+.chart{display:block;width:100%;height:162px;background:#f5f9fb;border-radius:8px;cursor:crosshair}
+.chart:focus-visible{outline:2px solid var(--green)}
+.controls{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;margin:10px 0}
+input[type=range]{width:100%;min-width:20px;accent-color:var(--green);cursor:pointer}
+.controls button{min-height:35px;padding:4px 11px;font-size:14px}
+.read{display:flex;align-items:baseline;gap:8px 22px;flex-wrap:wrap;padding:10px 14px;background:#f2f7f8;border-radius:7px;font-size:14px}
+.read b{margin-left:6px}
+details{margin-top:16px;overflow-wrap:anywhere}summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--green)}
+details p{margin:9px 0}
+.line{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.line>div{background:var(--light);padding:12px 14px;border-radius:7px;flex:1;min-width:165px}
+.line .signal{background:var(--heat)}.line .decide{background:var(--mint)}
+.icegrid{display:grid;gap:3px;grid-template-columns:repeat(auto-fill,minmax(32px,1fr));margin:12px 0;max-height:230px;overflow:auto;padding:4px}
+.icegrid button{font-size:12px;border-radius:4px;min-height:30px;padding:3px;background:var(--mint);color:#135f54;border-color:transparent}
+.icegrid .alert{background:var(--heat);color:var(--red)}.icegrid button[aria-pressed=true]{outline:2px solid var(--navy)}
+footer{padding:2px 0 24px}footer details{margin:0 0 12px}
+@media(max-width:940px){.stats{grid-template-columns:repeat(3,1fr)}.cards{grid-template-columns:repeat(2,1fr)}.count,nav span{margin-left:0}nav span{display:none}.band{gap:7px 12px}.panel{padding:17px}.card strong{font-size:26px}}
+@media(max-width:620px){main,.band{width:94%}body{font-size:14px}.band{min-height:0;gap:8px}.brand svg{width:28px}.brand{gap:7px}h1{font-size:18px}h2{font-size:19px}h3{font-size:16px}.count{width:100%;font-size:13px}.badge{font-size:12px}.panel{padding:14px;margin-bottom:10px}.cards{gap:8px;margin:12px 0}.card{padding:11px}.card strong{font-size:21px}.card strong em{font-size:14px;margin:0 4px}.card label{font-size:13px}nav{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px 0}nav button{font-size:14px;padding:8px;min-height:41px}.stats{grid-template-columns:repeat(2,1fr)}.stat b{font-size:17px}.info{font-size:13px}button,select{padding:7px 9px}.tools,.switch{gap:5px}.switch button{padding:6px 8px}.switch .tag{margin-left:0}.line>div{min-width:116px}.tip{font-size:13px;padding:10px}.read{gap:5px 14px;font-size:13px}.chart{height:130px}.mini i{width:48px}.controls{gap:7px}}
+@media(max-width:360px){.brand svg{display:none}.card strong{font-size:19px}.card{padding:8px}.stats{gap:9px}}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,.scroll:focus-visible{outline:3px solid #007d82;outline-offset:3px}.scroll{scrollbar-gutter:stable}#detail{scroll-margin-top:14px}
+@media print{nav,.controls,.tools{display:none}.scroll{overflow:visible}table{white-space:normal;font-size:10px}th,td{padding:3px}.panel{break-inside:auto;padding:10px}.card{border:1px solid #ddd}header,.band{color:var(--ink)}.badge,.count{color:var(--green)}.stats,.cards{break-inside:avoid}}
+.legend .violet{color:#8246a3}.legend .ink{color:#394b55}
+#buffers{height:184px;margin-top:10px}#sample{font-variant-numeric:tabular-nums}.controls input{min-width:0;width:100%;margin:0}
+@media(max-width:620px){nav button[data-tab=cost]{grid-column:1/-1}}
+.tablemode{display:none}
+@media screen and (max-width:940px){
+ .tablemode{display:block;padding:4px 8px;font-size:13px;min-height:33px;margin-top:9px}
+ .tablemode+.scroll{margin-top:6px}
+ .scroll.stack table,.scroll.stack tbody,.scroll.stack tr{display:block;white-space:normal}
+ .scroll.stack thead{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+ .scroll.stack tr{border:1px solid var(--hair);border-radius:8px;padding:4px 10px;margin-bottom:10px}
+ .scroll.stack td{display:flex;gap:10px;align-items:center;justify-content:space-between;box-shadow:none;max-width:none;position:static;background:none;font-size:14px;padding:6px 0}
+ .scroll.stack td:before{content:attr(data-column);color:var(--muted);font-size:13px;text-align:left;max-width:53%;font-weight:400}
+ .scroll.stack td:last-child{border:none}
+ .scroll.stack .mini{flex:0 1 44%}
+ .scroll.stack .mini i{min-width:26px}
+
+ .scroll table{border-collapse:separate;border-spacing:0}
+ th:first-child,td:first-child{position:sticky;left:0;max-width:112px;white-space:normal;z-index:1;box-shadow:2px 0 3px -2px #6e858d}
+ td:first-child{background:#fff}tr.focus td:first-child{background:#ecf6f5}
+ .scrollnote{display:block;margin:0 0 8px}
+}
+@media(min-width:941px),print{.scrollnote{display:none}}
+</style>
+</head>
+<body>
+<header><div class="band">
+<div class="brand"><svg viewBox="0 0 40 40" width="35" height="35" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#21546b"/><path d="M7 23h6l4-12 6 18 4-11h6" fill="none" stroke="#91eed6" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/></svg><h1>传输实验室 · 4090</h1></div>
+<span class="badge">离线复核</span><span id="count" class="count"></span>
+</div></header>
+<main>
+<nav aria-label="分析项目" id="nav"></nav>
+<p class="small scrollnote">宽表可左右滑动，也可分行查看每项数值。</p>
+<section class="panel" id="summary" aria-label="概况"></section>
+<section class="panel" id="compare" aria-label="对照与分组"></section>
+<section class="panel" id="detail" aria-label="试验明细"></section>
+<footer class="small">
+<details><summary>原始证据与核对口径</summary><div id="proof"></div></details>
+<p>本页主对照均为 4090 本机回环，素材为校准图和既有音频，浏览器静音。此次没有访问在线模型或真实角色。另列的历史对话仅作时序对照。浏览器提交、回调及媒体时钟都不能代替屏幕帧率、听感和真人口型验收。</p>
+</footer>
+</main>
+<script id="data" type="application/json">__AUDITED__</script>
+<script>
+'use strict';
+const {series:db,history:timing}=JSON.parse(document.getElementById('data').textContent);
+const $=id=>document.getElementById(id);
+const keys=Object.keys(db);
+const cases={wake:'短暂唤醒',speech:'短暂开口',between:'两轮间更改设置',visibility:'页面可见性改变',quiet:'静候直连',quiet_udp:'静候 UDP 中继'};
+const paths={tcp:'TURN/TCP',udp:'TURN/UDP',direct:'UDP 直连'};
+const modes={clean:'正常',once:'单次',cluster:'密集',spaced:'间隔'};
+const purposes={natural:'正常',once:'单次中断',continual:'连续中断',normal:'正序',reverse:'逆序',media:'带媒体'};
+const status={measured:'完整',partial:'部分数据',invalid:'未通过核对',failed:'执行失败',missing:'无结果'};
+const phases={none:'无事件',answer:'等待回执中',between:'两轮之间'};
+const tabs={hold:'画面停顿',pulse:'待机换线',queue:'中继收包',ice:'建链重试',cost:'诊断开销'};
+const cfg={hold:['H','U','N'],pulse:['Y','V','W'],queue:['Q'],ice:['I','J','K'],cost:['S']};
+const named={S:'S · 监控开销',N:'N · 直连 48 秒',Y:'Y · 独立复测',H:'H · UDP 直连',U:'U · TURN/UDP',W:'W · 原始队列',V:'V · 扩容后复查',Q:'Q · 收包对照',I:'I · 首轮采集',J:'J · 重试对照',K:'K · 清理复测'};
+const descriptions={S:'B4.53 监控开销对照',N:'B4.52 缓冲恢复与 B4.54 时间拆分',Y:'B4.49 接收诊断复测',I:'B4.41 线路采集',J:'B4.42 首次重试实验',K:'B4.42 清理修正后复测',W:'B4.43 活动撤销',U:'B4.44 UDP 中继停顿',Q:'B4.45 中继首段入站核对',V:'B4.46 待机复验',H:'B4.47 直连停顿'};
+const fmt=(v,n=2)=>v==null?'—':v.toLocaleString('zh-CN',{maximumFractionDigits:n});
+const sum=(a,k)=>a.reduce((s,x)=>s+x[k],0);
+function mid(a,k){let v=a.map(x=>x[k]).filter(Number.isFinite).sort((x,y)=>x-y),i=v.length>>1;return !v.length?null:v.length%2?v[i]:(v[i]+v[i-1])/2}
+const cnt=(a,p)=>a.filter(p).length;
+const tag=(s,c='')=>'<span class="tag '+c+'">'+s+'</span>';
+const card=(t,v,s,c='')=>'<div class="card"><label>'+t+'</label><strong class="'+c+'">'+v+'</strong><small>'+s+'</small></div>';
+const arrow=(a,b)=>fmt(a)+'<em>→</em>'+fmt(b);
+const alert=n=>n>0?'<b class="bad">'+fmt(n)+'</b>':fmt(n);
+const pair=(a,b)=>fmt(a)+' → '+fmt(b);
+const tip=(s,warn=false)=>'<div class="tip'+(warn?' warn':'')+'">'+s+'</div>';
+const info=s=>'<p class="info">'+s+'</p>';
+const stat=(k,v)=>'<div class="stat"><small>'+k+'</small><b>'+v+'</b></div>';
+const read=x=>'<div class="read">'+x.map(([k,v])=>'<span>'+k+'<b>'+v+'</b></span>').join('')+'</div>';
+const title=(text,right='')=>'<div class="row"><h3>'+text+'</h3>'+right+'</div>';
+const btn=(s,att='',current)=>'<button type="button" '+att+(current===undefined?'':' aria-pressed="'+current+'"')+'>'+s+'</button>';
+const opt=(s,v,value)=>'<option value="'+v+'"'+(v==value?' selected':'')+'>'+s+'</option>';
+const select=(id,label,options)=>'<label for="'+id+'">'+label+'</label><select id="'+id+'">'+options+'</select>';
+const report=(name,headers,body)=>'<button type="button" class="tablemode" aria-label="'+name+'按行显示" aria-pressed="false">分行看全部数值</button><div class="scroll" tabindex="0" role="region" aria-label="'+name+'"><table><thead><tr>'+headers.map(x=>'<th scope="col">'+x+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+const tr=(values,focus=false)=>'<tr'+(focus?' class="focus"':'')+'>'+values.map(x=>'<td>'+x+'</td>').join('')+'</tr>';
+const mini=(count,max,b=false)=>'<div class="mini"><i><u class="'+(b?'b':'')+'" style="width:'+(max?100*count/max:0)+'%"></u></i><b>'+fmt(count)+'</b></div>';
+const complete=x=>x.state==='measured';
+const comparable=x=>complete(x)&&x.paired;
+const ab=rows=>['A','B'].map(a=>rows.filter(x=>x.arm===a));
+const items=key=>db[key].records;
+const pathsOf=rs=>rs.flatMap(x=>x.paths);
+let tab='hold',key,shift=0,slot,frame=0;
+const part=()=>items(key).filter(x=>tab!=='hold'||x.shift===shift);
+function go(t,k){
+  tab=t;key=k||cfg[t].find(k=>db[k]);shift=0;
+  let initial=part().find(x=>(tab==='hold'||tab==='cost')?x.mode==='cluster'&&x.arm==='B':tab==='pulse'?x.case==='wake'&&x.arm==='B':tab==='queue'?x.paths?.some(p=>p.video_missing):x.state==='failed'||x.items.some(p=>p.state==='before_accept'));
+  slot=(initial||part()[0]).slot;
+  $('nav').innerHTML=Object.entries(tabs).filter(([k])=>cfg[k].some(s=>db[s])).map(([k,v])=>btn(v,'data-tab="'+k+'"',tab===k)).join('')+'<span>4090 本机回环 · 2026 年 12 月 25 日</span>';
+  refresh();
+}
+function summary(label,text,cards,note){
+  let opts=cfg[tab].filter(s=>db[s]).map(s=>opt(named[s],s,key));
+  let controls=opts.length>1?select('batch','记录',opts.join('')):tag(named[key]);
+  if(key==='H')controls+=select('phase','故障时序',opt('原时刻',0,shift)+opt('后移 650 ms',650,shift));
+  $('summary').innerHTML='<div class="row"><h2>'+label+'</h2><div class="tools">'+controls+'</div></div>'+info(text)+'<div class="cards">'+cards+'</div>'+note;
+}
+function refresh(){
+  window.onresize=null;
+  let rows=part(),picked=rows.find(x=>x.slot===slot);
+  if(!picked){picked=rows[0];slot=picked.slot}
+  if(tab==='hold')holds(rows,picked);
+  if(tab==='cost')costs(rows,picked);
+  if(tab==='pulse')pulses(rows,picked);
+  if(tab==='queue')queue(rows,picked);
+  if(tab==='ice')gather(rows,picked);
+  details(rows,picked);
+}
+function groupSelect(rows,picked){
+  let groups=rows.filter((x,i)=>i%4===0);
+  return '<div class="tools">'+select('group','逐组查看',groups.map((x,i)=>opt(x.slot+' – '+rows[i*4+3].slot+' · '+(modes[x.mode]||cases[x.case]),x.slot,rows.find(r=>r.group===picked.group).slot)).join(''))+'</div>';
+}
+function details(rows,x){
+  let group=tab==='ice'?[x]:rows.filter(r=>r.group===x.group);
+  let active=tab==='ice'?named[key]:(modes[x.mode]||cases[x.case])+' · 第 '+x.group+' 组';
+  let code=tab==='ice'?x.slot:x.slot+' '+x.arm;
+  let ctrl=tab==='ice'?'<div class="tools">'+select('trial','试验编号',rows.map(y=>opt(y.slot+' · '+status[y.state],y.slot,x.slot)).join(''))+'</div>':groupSelect(rows,x);
+  let suffix=tab==='ice'?tag(status[x.state],complete(x)?'b':'alert'):tag(x.paired?'四场可比':'未配对',x.paired?'b':'alert');
+  let picker=group.map(y=>btn(y.slot+(y.arm?' · '+y.arm:''),'data-pick="'+y.slot+'"',y===x)).join('');
+  let inner=tab==='ice'?iceDetail(x):!complete(x)?explainStop(x):(tab==='hold'||tab==='cost')?holdDetail(x):mediaDetail(x);
+  $('detail').innerHTML=title('逐场核对 · '+active,ctrl)+'<div class="switch detail">'+picker+suffix+'</div><div id="view" aria-label="'+code+'">'+inner+'</div>';
+  if(tab==='ice')icePick(x);
+  else if(complete(x)&&(tab==='hold'||tab==='cost'))connectFrames(x);
+  else if(complete(x)&&tab==='queue')queuePick(x);
+}
+function pick(s,move=false){
+  slot=s;
+  refresh();
+  if(move)$('detail').scrollIntoView({block:'start'});
+  let b=$('detail').querySelector('button[aria-pressed=true]');
+  if(b)b.focus({preventScroll:true});
+}
+
+function explainStop(x){
+  let note=tip('本场'+status[x.state]+'。下列片段只用于定位中止位置，整组未纳入主对照。',true);
+  return note+(x.stops||[]).map(p=>'<div class="sub"><h4>中止时 · 浏览器接收阶段</h4></div>'+
+    read([['线路',paths[p.route]],['首帧',p.first!=null?p.first+' ms':'—'],['接收分类',x.diagnosis||'未细分'],['已收统计',p.samples],['中继提交',fmt(p.submitted)],['转发器收到',fmt(p.seen)],['发送连接',p.released?'已关闭':'未核实']])+
+    info('转发器计数只覆盖中止前的片段，不能据此判断浏览器最终收包、冻结或错误根因。')).join('')
+}
+function previous(){
+  const a=timing.all;
+  const group=(label,r)=>tr([label,r.runs,r.freezes,r.earlier,r.current,r.none,r.unknown,r.prior_diff]);
+  const wait=(label,r)=>tr([label,r.events,r.sessions,r.receive,r.present,r.before,r.after,r.consumed]);
+  return '<details><summary>真实对话里，这个条件来得及触发吗</summary><p>另取历史 4090 千问 Flash 的 '+a.runs+' 场 UDP 记录。'+a.freezes+' 次冻结里，只有 '+a.earlier+' 次在之前 6 个采样窗口出现过信号。在每次都允许调节的回放中，进入冻结窗口前两套提示已有差异的共 '+a.prior_diff+' 次。</p>'+
+    report('已有千问 Flash 记录',['范围','场次','冻结','先前有信号','同窗才有','未见信号','缺测','此前提示不同'],
+      group('制定条件时参考',timing.design)+group('其他历史记录',timing.other)+group('合计',a))+
+    info('最后一列为交叉计数，不能理解为已避免的冻结。这里用以往记录回放判断时机，不能改变已经发生的播放，也没有复原真实空闲状态。历史场次不计入上方本机回环总数。')+
+    '<h4>收到相隔至少 220 ms 的两帧后，画面是否也有长间隔</h4>'+
+    report('同一对帧的接收和呈现',['呈现间隔','帧对数','涉及场数','接收间隔','呈现间隔','前帧等待','后帧等待','等待减少'],
+      wait('超过 120 ms',timing.receipt.long)+wait('至多 120 ms',timing.receipt.short))+
+    info('仅看相邻两次回调间提交序号加一的样本。时间单位为毫秒，各列分别取中位数。等待为呈现时刻减接收时刻，包括解码和排队。多等待也会增加响应延迟，不宜直接用作缓冲设置。')+'</details>'
+}
+function progressBlock(x){
+  if(!x.changes)return '';
+  return '<div class="sub"><h4>同一帧，接收前后慢了多少</h4><div class="tools">'+
+    select('timelinePick','计算方式',opt('保留全部回调','changes','changes')+opt('同一时刻只取末帧','last','changes'))+
+    '</div></div><div id="progressRows"></div>'+
+    info('单位为毫秒。以本场第 2–3 窗为基准，前五项时间为正表示比基准晚，最后一列为正表示音频更领先。每个区间只用同一组声画匹配的帧，按预计显示时刻归入窗口。收到后的等待包含解码和显示调度。不能用相对变化判断实际首声或屏幕时延。');
+}
+function progressPick(x,locate){
+  if(!x.changes)return;
+  const select=$('timelinePick');
+  function display(){
+    const data=x[select.value];
+    $('progressRows').innerHTML=report('单场进度变化',
+      ['窗口','有效 / 总数','发端读帧','到达','收到后','画面','声音','音频领先变化'],
+      data.map(r=>tr([btn((r.end-1)+'–'+r.end,'data-time="'+r.end+'"'),r.paired+' / '+r.callbacks,
+        ...(['grid','receive','wait','video','audio','lead'].map(k=>fmt(r[k])))])).join(''));
+    for(const b of $('progressRows').querySelectorAll('[data-time]')){
+      b.onclick=()=>locate(x.timeline[+b.dataset.time-1].end);
+    }
+  }
+  select.onchange=display;
+  display();
+}
+function progressSummary(a,b){
+  if(key!=='N'||!a.length)return '';
+  let frame=(seq,j)=>seq.map(x=>x.changes[j]);
+  const data=a[0].changes.slice(1).map((s,i)=>{
+    let left=frame(a,i+1),right=frame(b,i+1);
+    const compare=k=>pair(...[left,right].map(rows=>rows.every(v=>v.status==='ok')?mid(rows,k):null));
+    return tr([(s.end-1)+'–'+s.end,...['receive','wait','video','audio','lead'].map(compare)]);
+  }).join('');
+  return '<details><summary>重复停顿后，画面主要在哪一段变慢</summary>'+
+    report('重复组进度变化',['窗口','到达','收到后','画面','声音','音频领先变化'],data)+
+    info('A → B。比较每场相对第 2–3 窗的进度差，再在组内取中位数。每侧 '+a.length+' 场。正数为推迟，最后一列为音频更领先的量，均为毫秒。各列独立取中位数，不能直接相加。逐场明细可切换同一预计显示时刻只取最后一次回调。')+'</details>';
+}
+function costs(rows,picked){
+  const [a,b]=ab(rows.filter(comparable));
+  const packets=xs=>xs.flatMap(e=>e.timeline);
+  const aa=packets(a),bb=packets(b);
+  const incr=bb.length?sum(bb,'extra')/bb.length:null;
+  summary('多记录一组诊断，要付出多少开销',
+    '两侧都使用分级缓冲、相同的接收监控和每秒一次的采样。A 关闭额外诊断，B 开启。各 '+a.length+' 场进入配对。'+
+    (a.length*2<rows.length?'未配对场次单独列出。':''),
+    card('统计读取次数',arrow(sum(a,'readings'),sum(b,'readings')),'两侧均含每场第一次基线读数')+
+    card('反馈窗口数',arrow(aa.length,bb.length),'每两个相邻读数生成一个窗口')+
+    card('额外字节 / 次',fmt(mid(bb,'extra')),'B 每条消息去掉新增字段前后的差值中位数')+
+    card('额外速率 · kbit/s',fmt(incr==null?null:incr*.008,3),'按一秒一条的平均额外字节估算'),
+    tip('这里只测序列化后的反馈内容。没有发往业务服务，不含网络封装、重传或服务端写盘。诊断默认关闭。对照间的媒体差异保留原值，不据此推断真实交互性能。'));
+  const compare=(xs,ys,k)=>pair(mid(xs,k),mid(ys,k));
+  let grouped=rows.filter((e,i)=>i%4===0).map((first,i)=>{
+    const group=rows.slice(4*i,4*i+4),[l,r]=ab(group);
+    let med=k=>compare(l,r,k);
+    return tr([first.slot+'–'+group[3].slot,modes[first.mode],
+      ...(first.paired?[med('first_ms'),med('decode_hz'),med('submit_hz'),med('callback_hz'),
+        pair(sum(l,'freezes'),sum(r,'freezes')),pair(sum(l,'concealed_ms'),sum(r,'concealed_ms')),
+        med('clock_abs_p95_ms')]:['未配对','—','—','—','—','—','—']),
+      btn('逐场','data-open="'+group[1].slot+'"')],first.group===picked.group);
+  }).join('');
+  let payload=rows.map(x=>tr([x.slot,modes[x.mode],x.arm==='B'?'开':'关',
+    ...(complete(x)?[x.readings,fmt(x.feedback_bytes),fmt(x.extra_bytes),fmt(x.peak_bytes)]:[status[x.state],'—','—','—']),
+    btn('定位','data-open="'+x.slot+'"')],x===picked)).join('');
+  $('compare').innerHTML=title('同一缓冲策略，分别关闭和开启记录','<div class="legend"><span class="blue">A 关闭</span><span class="good">B 开启</span></div>')+
+   report('监控对照',['场次','条件','首帧','解码 / 秒','提交 / 秒','回调 / 秒','冻结次数','补偿合计','时钟差 P95','明细'],grouped)+
+   info('A → B。每组各两场。冻结和音频补偿按组相加，其余取每场值的中位数，时长单位为毫秒。')+
+   '<details><summary>各场反馈次数和消息大小</summary>'+report('逐场开销',['场次','条件','诊断','读取次数','总字节','额外字节','最大单条','明细'],payload)+'</details>';
+}
+function queueSummary(sets){
+  if(key!=='N')return '';
+  let body=sets.map(([m,a,b])=>{
+    if(!a.length)return tr([modes[m],'—','—','—','—','—','—','—','—']);
+    const counts=k=>pair(sum(a.map(e=>e.recovery),k),sum(b.map(e=>e.recovery),k));
+    const wait=(xs,n,track)=>{let seq=xs.map(x=>x.timeline[n-1]);return seq.every(t=>t[track]!=null)?mid(seq,track):null};
+    const compare=(n,k)=>pair(wait(a,n,k+'_mean'),wait(b,n,k+'_mean'));
+    return tr([modes[m],counts('right_censored'),counts('relapsed'),counts('end_ok'),
+               compare(18,'audio'),compare(18,'video'),compare(48,'audio'),compare(48,'video'),counts('final30_freezes')]);
+  }).join('');
+  return '<div class="sub"><h4>第 48 秒，两轨是否已稳定</h4>'+tag('A → B')+'</div>'+
+    report('缓冲恢复',['条件','尚未确认','曾再次超限','末尾稳定','18 秒音频','18 秒视频','48 秒音频','48 秒视频','后 30 秒冻结'],body)+
+    info('每组均以计划停顿结束后的完整窗口判断。连续三窗提示首尾均为 60 ms、两轨实测均值均不超过 100 ms、有解码、无新增丢包、冻结或音频补偿，才确认恢复。前四列按场数，缓冲取每场该窗口均值的中位数，末列为次数之和。未确认的场次不估计需要多久。');
+}
+function bufferDetails(x){
+  const r=x.recovery, t=x.timeline;
+  let label=r?'提示和两轨实际等待 · '+x.duration+' 秒':'提示与两轨实际等待';
+  const at=y=>y==null?'未确认':y===0?'始终 60 ms':fmt(y/1000,3)+' s';
+  let note=r?read([['提示回落',at(r.returned_ms)],['起算窗口',r.first_window],['连续三窗确认',at(r.verified_ms)],
+    ['确认后超限',r.right_censored?'—':r.relapsed?'有':'无'],['最后三窗',r.end_ok?'稳定':'未满足'],['缺测窗口',r.missing]]):'';
+  let how=r?'下方深绿色线段为已连续三窗满足条件的窗口。选中窗口可定位到该秒内最长呈现间隔。':
+    key==='S'?'反馈字节包含监控内容和消息字段，额外字节按同一条消息去掉新增列前后的差值计算。':'本批观察到第 18 秒。切换记录到 N 可查看独立的 48 秒直连试验。';
+  return '<div class="sub"><h4>'+label+' · ms</h4><div class="legend"><span class="blue">视频</span><span class="violet">音频</span><span class="ink">提示</span></div></div>'+
+    note+'<svg id="buffers" class="chart" role="img" aria-label="逐秒音视频实际平均缓冲与控制器提示，按下方滑块可读数"></svg>'+
+    '<div class="controls"><label for="second">窗口</label><input type="range" min="1" max="'+t.length+'" id="second">'+btn('定位回调','id="jumpWindow"')+'</div>'+
+    '<div id="sample" aria-live="polite"></div>'+info('每点代表一秒内已输出媒体的平均等待。虚线是窗口末端的提示。实际等待、浏览器目标和浏览器最低目标分别列出，均以毫秒计。空值表示没有有效样本。'+how);
+}
+function bindBuffers(x,locate){
+  let list=x.timeline, n=list.length, current=n;
+  let el=$('buffers'),slider=$('second');
+  const top=Math.max(150,Math.ceil(Math.max(...list.flatMap(t=>[t.audio_mean??0,t.video_mean??0]))/100)*100);
+  function draw(){
+    let w=el.clientWidth,h=el.clientHeight;
+    if(!w||!h)return;
+    const at=s=>36+(s-1)*(w-53)/(n-1);
+    const y=v=>9+(h-38)*(1-v/top);
+    const line=(a,b,c,d,color,opt='')=>'<line x1="'+a+'" y1="'+b+'" x2="'+c+'" y2="'+d+'" stroke="'+color+'" '+opt+'/>';
+    const text=(a,b,t,anchor)=>'<text x="'+a+'" y="'+b+'" text-anchor="'+anchor+'" fill="#476271" font-size="11">'+t+'</text>';
+    let content=[0,100,top].map(v=>line(32,y(v),w-9,y(v),v===100?'#b4c6d1':'#dce5eb')+text(27,y(v)+4,v,'end')).join('');
+    let interval=n>18?(w<500?8:4):(w<500?6:2);
+    for(let i=1;i<=n;i++)if(i===1||i%interval===0)content+=text(at(i),h-6,i+'s','middle');
+    for(let t of list){
+      let s=t.second;
+      if(t.streak>=3)content+=line(at(s-1),h-24,at(s),h-24,'#007663','stroke-width="3"');
+    }
+    for(const [k,c]of [['audio_mean','#8246a3'],['video_mean','#165eae'],['after','#394b55']]){
+      let d='',prev=null;
+      for(let t of list){
+        const v=t[k];
+        if(v!=null){
+          d+=prev==null?'M'+at(t.second)+' '+y(v):k==='after'?'H'+at(t.second)+'V'+y(v):'L'+at(t.second)+' '+y(v);
+        }
+        prev=v;
+      }
+      content+='<path fill="none" stroke="'+c+'" stroke-width="2" '+(k==='after'?'stroke-dasharray="5 4"':'')+' d="'+d+'"/>';
+      if(list[current-1][k]!=null)content+='<circle cx="'+at(current)+'" cy="'+y(list[current-1][k])+'" r="3.5" fill="'+c+'"/>';
+    }
+    el.innerHTML=content+line(at(current),4,at(current),h-25,'#5c7486','stroke-dasharray="2 2"');
+    el.onclick=e=>show(1+Math.round((e.clientX-el.getBoundingClientRect().left-36)*(n-1)/(w-53)));
+  }
+  function show(i){
+    current=Math.max(1,Math.min(i,n));
+    slider.value=current;
+    let t=list[current-1];
+    $('sample').innerHTML=read([['第 '+current+' 窗',fmt(t.end/1000,3)+' s'],['提示',t.before+' → '+t.after],
+      ['实际音频',fmt(t.audio_mean)],['实际视频',fmt(t.video_mean)],['目标音频',fmt(t.audio_target)],['目标视频',fmt(t.video_target)],
+      ['最低音频目标',fmt(t.audio_minimum)],['最低视频目标',fmt(t.video_minimum)],['音频补偿',fmt(t.conceal)],['冻结',fmt(t.frozen)],...(key==='S'?[['反馈字节',fmt(t.payload)],['额外字节',fmt(t.extra)]]:[])]);
+    slider.setAttribute('aria-valuetext','第 '+current+' 秒，音频 '+fmt(t.audio_mean)+' 毫秒，视频 '+fmt(t.video_mean)+' 毫秒');
+    draw();
+  }
+  slider.oninput=()=>show(+slider.value);
+  $('jumpWindow').onclick=()=>locate(list[current-1].end);
+  show(current);
+  return {draw,show};
+}
+function holds(rows,picked){
+  const valid=rows.filter(comparable);
+  const repeated=valid.filter(x=>['cluster','spaced'].includes(x.mode));
+  const [a,b]=ab(repeated),cut=rows[0].cut;
+  const stats=k=>arrow(sum(a,k),sum(b,k));
+  const n=rows.length-valid.length;
+  summary('首次停顿后，画面和声音怎样变化',
+    '仅统计当前线路与时序。下列四项取密集、间隔两种重复停顿，在第 '+cut+' 秒采样后对照。A 和 B 各 '+a.length+' 场。'+(n?'剔除未配对的 '+n+' 场。':''),
+    card('后段冻结总时长 · ms',stats('later_frozen_ms'),'A 分级调整 → B 满足条件时提前升高')+
+    card('后段冻结次数',stats('later_freezes'),'浏览器入站累计值之差')+
+    card('后段音频补偿 · ms',stats('later_concealed_ms'),'48 kHz 采样点折算，需同时看全段')+
+    card('全段时钟绝对差 · ms',arrow(mid(a,'clock_abs_p95_ms'),mid(b,'clock_abs_p95_ms')),'各场 P95 的中位数，不能代表口型'),
+    tip('两组初值均为 60 ms。A 逐级升到 90 或 120 ms，B 仅在信号满足条件时提前给音视频两轨 120 ms 的建议。首段和后段分开统计，不能用后段改善抵消首次冻结。'+(shift?'本次故障横跨第 4 秒，按登记将分界推后 1 秒。':''),true));
+  let sets=Object.keys(modes).map(m=>[m,...ab(valid.filter(x=>x.mode===m))]);
+  let max= Math.max(1,...sets.flatMap(([,l,r])=>[sum(l,'later_frozen_ms'),sum(r,'later_frozen_ms')]));
+  let body=sets.map(([m,l,r])=>{
+    let target=rows.find(x=>x.mode===m&&x.arm==='B');
+    let open=btn('逐场','data-open="'+target.slot+'" aria-label="查看'+modes[m]+'条件"');
+    if(!l.length)return tr([modes[m],0,'—','—','—','—','—','—',open],picked.mode===m);
+    const cmp=k=>pair(sum(l,k),sum(r,k)),med=k=>pair(mid(l,k),mid(r,k));
+    return tr([modes[m],l.length,mini(sum(l,'later_frozen_ms'),max),mini(sum(r,'later_frozen_ms'),max,true),
+      med('later_gap'),cmp('later_concealed_ms'),cmp('concealed_ms'),cmp('frozen_ms'),open],picked.mode===m)
+  }).join('');
+  let speed=sets.map(([m,l,r])=>{
+    const med=k=>pair(mid(l,k),mid(r,k)),sum2=k=>l.length?pair(sum(l,k),sum(r,k)):'—';
+    return tr([modes[m],med('first_ms'),med('decode_hz'),med('submit_hz'),med('callback_hz'),sum2('player'),sum2('loss_audio'),sum2('loss_video'),sum2('applied')])
+  }).join('');
+  let groups=rows.filter((x,i)=>i%4===0).map((x,i)=>{
+    let set=rows.slice(i*4,i*4+4),[l,r]=ab(set), c=k=>pair(sum(l,k),sum(r,k));
+    return tr([x.slot+'–'+set[3].slot,modes[x.mode],...(x.paired?[c('later_freezes'),c('later_frozen_ms'),c('later_concealed_ms'),c('frozen_ms'),c('concealed_ms')]:['不配对','—','—','—','—']),btn('逐场','data-open="'+x.slot+'"')],x.group===picked.group)
+  }).join('');
+  $('compare').innerHTML=title('同条件比较','<div class="legend"><span class="blue">A 分级调整</span><span class="good">B 提前调整</span></div>')+
+    report('按停顿模式比较',['条件','每侧场数','A 后段冻结','B 后段冻结','后段最大间隔','后段补偿','全段补偿','全段冻结','明细'],body)+
+    info('时间单位为毫秒。箭头表示 A → B，最大间隔为各场中位数，其余时间为合计。逐场核对可切换正序和逆序。')+
+    queueSummary(sets)+progressSummary(a,b)+previous()+'<details><summary>逐组对照与画面速率</summary>'+report('按组比较',['场次','条件','后段次数','后段冻结','后段补偿','全段冻结','全段补偿','明细'],groups)+
+    report('速率与损失',['条件','首帧 ms','解码 / 秒','提交 / 秒','回调 / 秒','播放器丢帧','音频丢包','视频丢包','额外调整'],speed)+info('首帧和速率取各场中位数，丢帧、丢包和额外调整取合计。')+'</details>';
+}
+function holdDetail(x){
+  const metrics=stat('后段冻结 · ms',alert(x.later_frozen_ms))+stat('后段补偿 · ms',fmt(x.later_concealed_ms))+stat('视频提交 / 秒',fmt(x.submit_hz,3))+
+    stat('画面回调 / 秒',fmt(x.callback_hz,3))+stat('播放器丢帧',alert(x.player))+stat('时钟绝对差 P95 · ms',fmt(x.clock_abs_p95_ms));
+  const tbl=x.timeline.map(t=>tr([btn(t.second+' s','data-end="'+t.end+'" aria-label="定位至第 '+t.second+' 秒"'),t.before+' → '+t.after,t.applied?tag('额外调节','b'):t.eligible?'满足条件':'—',
+    fmt(t.receive_gap_ms),fmt(t.present_gap_ms),alert(t.frozen),fmt(t.conceal),
+    fmt(t.audio_mean)+' / '+fmt(t.video_mean),fmt(t.audio_target)+' / '+fmt(t.video_target),t.adjust],t.second===x.cut)).join('');
+  const hold=x.queue.map((t,i)=>tr([i+1,t.at,t.first,t.flushed,t.done,fmt(t.peak/1024,1),fmt(t.held)])).join('');
+  return '<div class="stats">'+metrics+'</div>'+
+    '<div class="sub"><h4>每次回调的呈现间隔 · 最大 '+fmt(x.max_gap_ms)+' ms</h4><div class="legend"><span class="blue">常规间隔</span><span class="bad">≥ 100 ms</span><span class="good">选中回调</span></div></div>'+
+    '<svg id="chart" class="chart" role="img" aria-label="逐次呈现间隔，浅橙标注计划停顿，虚线表示前后段分界"></svg>'+
+    '<div class="controls">'+btn('上一次','id="prev"')+'<input type="range" min="0" max="'+(x.frames.length-1)+'" aria-label="选择画面回调" id="cursor">'+btn('下一次','id="next"')+'</div>'+
+    '<div aria-live="polite" id="frame"></div><p class="small" style="margin-top:8px">浅橙背景为计划暂停区间，虚线为第 '+x.cut+' 秒采样。发送端按收到首采样通知起算，区间只作近似定位。红色长间隔用于查找，不计作冻结次数。每次回调可能跨过多个提交帧。</p>'+
+    bufferDetails(x)+progressBlock(x)+'<div class="sub"><h4>逐秒接收与补偿</h4><div class="tools">'+btn('最长间隔','id="longest"')+btn('后段最长','id="later"')+btn('最大补偿','id="conceal"')+'</div></div>'+
+    '<details id="windows"><summary>查看 '+x.duration+' 个采样窗口和故障队列</summary>'+
+    report('采样窗口',['秒','提示 ms','判定','接收间隔','呈现间隔','冻结','补偿','实际音 / 视','目标音 / 视','插入减移除'],tbl)+
+    info('点击秒数定位到窗口内最长的呈现间隔。时长以毫秒计。缓冲取该窗口均值，插入与移除以采样点计。高亮行是早段结束。')+
+    (hold?report('队列',['暂停','计划 ms','首包 ms','开始排空 ms','排完 ms','峰值 KiB','暂存包数'],hold):info('正常场次没有主动暂停。'))+
+    info('共 '+x.callbacks+' 次回调，首尾之间提交 '+x.submissions+' 帧，未逐个回调 '+x.without_callback+' 帧。播放器在首回调前、观测内、末回调后分别丢 '+[x.initial,x.between,x.after].join(' / ')+' 帧，入站报告丢 '+x.dropped+' 帧。')+'</details>';
+}
+function connectFrames(x){
+  let f=x.frames,last=f.length-1,origin=f[0][1],span=f[last][1]-origin;
+  const rel=i=>f[i][1]/1000;
+  const gap=i=>i?(f[i][1]-f[i-1][1])/1000:0;
+  const edge=x.timeline[x.cut-1].end;
+  let highest=Math.max(1,...f.map((_,i)=>gap(i)));
+  function longest(after=-Infinity,end=Infinity){
+    let found=-1;
+    f.forEach((_,i)=>{if(i&&rel(i)>after&&rel(i)<=end&&(found<0||gap(i)>gap(found)))found=i});
+    return found<0?f.findIndex(a=>a[1]/1000>=end):found;
+  }
+  function draw(){
+    let el=$('chart'),w=el.clientWidth,h=el.clientHeight;
+    if(!w||!h)return;
+    let px=t=>6+(t*1000-origin)/span*(w-12);
+    let py=y=>h-22-y*(h-42)/highest;
+    let labels='';
+    for(let t=0;t<=x.duration;t+=x.duration===48?(w<500?8:3):w<500?3:1)labels+='<text x="'+px(t*1000)+'" y="'+(h-5)+'" text-anchor="'+(t===0?'start':t===x.duration?'end':'middle')+'" font-size="11" fill="#536979">'+t+'s</text>';
+    let hold=x.queue.map(t=>'<rect x="'+px(t.at)+'" width="'+Math.max(2,px(t.at+250)-px(t.at))+'" height="'+(h-20)+'" fill="#fae2ce"/>').join('');
+    let lines=['',''];
+    for(let i=1;i<f.length;i++){
+      let v=gap(i);
+      lines[v>=100?1:0]+='M'+px(rel(i)).toFixed(2)+' '+(h-21)+'V'+py(v).toFixed(2);
+    }
+    el.innerHTML=hold+'<path d="'+lines[0]+'" stroke="#6099bd"/><path d="'+lines[1]+'" stroke="#af4720" stroke-width="2"/>'+
+    '<path stroke="#604e42" stroke-dasharray="3 3" d="M'+px(edge)+' 0V'+(h-21)+'"/>'+
+    labels+
+    '<path d="M'+px(rel(frame))+' 4V'+(h-21)+'" stroke="#007763" stroke-width="2.5"/><circle cx="'+px(rel(frame))+'" cy="'+py(gap(frame))+'" r="4" fill="#007763"/>';
+    el.onclick=event=>{
+      let at=(event.clientX-el.getBoundingClientRect().left-6)/(w-12)*span+origin;
+      let nearest=0;
+      f.forEach((e,i)=>{if(Math.abs(e[1]-at)<Math.abs(f[nearest][1]-at))nearest=i});
+      set(nearest)
+    };
+  }
+  function set(i){
+    frame=Math.min(Math.max(0,i),last);
+    let y=f[frame], z=f[frame-1];
+    $('cursor').value=frame;
+    $('prev').disabled=!frame;$('next').disabled=frame===last;
+    $('frame').innerHTML=read([['回调',(frame+1)+' / '+f.length],['呈现',fmt(rel(frame))+' ms'],['间隔',z?fmt(gap(frame))+' ms':'—'],
+      ['提交序号',y[0]],['跨提交',z?y[0]-z[0]:'—'],['回调间隔',z?fmt((y[2]-z[2])/1000)+' ms':'—'],['累计丢帧',y[3]],['时钟差',y[4]==null?'未配对':fmt(y[4])+' ms']]);
+    draw()
+  }
+  $('prev').onclick=()=>set(frame-1);$('next').onclick=()=>set(frame+1);
+  $('cursor').oninput=e=>set(+e.target.value);
+  $('longest').onclick=()=>set(longest());
+  $('later').onclick=()=>set(longest(edge));
+  function locate(end){
+    let pos=x.timeline.findIndex(t=>t.end===end);
+    buffers.show(pos+1);
+    set(longest(pos?x.timeline[pos-1].end:0,end))
+  }
+  $('conceal').onclick=()=>locate(x.timeline.reduce((a,b)=>a.conceal>=b.conceal?a:b).end);
+  document.querySelectorAll('[data-end]').forEach(b=>b.onclick=()=>locate(+b.dataset.end));
+  const buffers=bindBuffers(x,locate);
+  progressPick(x,locate);
+  window.onresize=()=>{draw();buffers.draw()};
+  set(longest())
+}
+function pulses(rows,picked){
+  const ok=rows.filter(comparable),legs=pathsOf(ok),probes=ok.flatMap(x=>x.steps);
+  const events=ok.filter(r=>r.pulse_vote!=null),[a,b]=ab(events);
+  const fixed=key!=='W';
+  const rc=legs.filter(l=>l.route!=='direct');
+  const losses=sum(legs,'video_loss');
+  summary('唤醒或开口时，旧的换线决定是否失效',
+    '同一批次内比较 A 轮询与 B 事件撤销。'+ok.length+' 场可比，'+events.length+' 场注入短暂活动。先用 TURN/TCP，确认线路后再重建媒体。'+(fixed?'临时中继接收队列为 1 MiB。':'保留原始临时队列。'),
+    card('活动后仍沿用原决定',arrow(sum(a,'pulse_vote'),sum(b,'pulse_vote')),'A → B，每侧 '+a.length+' 场')+
+    card('处理中撤销',fmt(sum(b,'cancelled')),'两轮间清零单独统计')+
+    card('双向确认',cnt(probes,p=>p.result==='confirmed')+' / '+probes.length,'其余为未取得资格的探测')+
+    card('浏览器视频丢包',fmt(losses),cnt(legs,l=>l.video_loss>0)+' / '+legs.length+' 段受影响',losses?'bad':''),
+    (rows.length!==ok.length?'<div class="line">'+rows.filter(x=>!complete(x)).map(x=>btn(x.slot+' '+status[x.state]+' · 核对原记录','class="bad" data-open="'+x.slot+'"')).join('')+'<span class="small">同组共 '+(rows.length-ok.length)+' 场未进入主对照</span></div>':'')+
+    tip((fixed?'各中继段另核对入站原视频包，稳定段少收 '+sum(rc,'video_missing')+' 个，末段少收 '+sum(rc,'video_tail_missing')+' 个。':'这批试验没有安装逐包探针。浏览器报告丢包的段仍保留，可在“中继收包”里单独核查收包试验。')+(key==='Y'?' Y 是另一次完整顺序的复测，沿用 V 的场次编号，原失败未替换。':'')+' 控制事件由浏览器注入，未测试真实话音。',!!losses));
+  const body=Object.entries(cases).map(([c,label])=>{
+    let list=rows.filter(r=>r.case===c),group=list.filter(comparable),[l,r]=ab(group),active=group[0]?.pulse_vote!=null;
+    let route=group[0]?.paths[1].route;
+    return tr([label,route?paths[route]:'—',l.length,pair(mid(l,'final_vote'),mid(r,'final_vote')),
+      group.length?(active?pair(sum(l,'pulse_vote'),sum(r,'pulse_vote')):'无事件'):'未配对',group.length?sum(r,'cancelled'):'—',
+      group.length?pair(sum(pathsOf(l),'video_loss'),sum(pathsOf(r),'video_loss')):'—',
+      btn('逐场','data-open="'+list[1].slot+'" aria-label="查看'+label+'换线"')],picked.case===c)
+  }).join('');
+  $('compare').innerHTML=title('六种状态下的线路恢复',tag('A 轮询 → B 事件撤销'))+
+    report('唤醒和开口',['状态','目标线路','每侧场数','切换轮次中位','沿用原决定','B 处理中撤销','视频丢包','明细'],body)+
+    info('两轮间的变化会让 B 重新计数。正常待机无事件，切换轮次中位数不含未配对组。媒体重建有间隙。')
+}
+function queue(rows,picked){
+  const good=rows.filter(comparable),[a,b]=ab(good).map(s=>pathsOf(s).filter(l=>l.route!=='direct'));
+  const sums=k=>arrow(sum(a,k),sum(b,k));
+  const count=l=>cnt(l,x=>x.video_missing>0);
+  const lost=[...a,...b].flatMap(t=>t.frames).filter(f=>f[5]>0);
+  const mismatch=cnt([...a,...b],p=>p.video_loss!==p.video_missing);
+  summary('短时收包缺口来自哪里',
+    '固定事件撤销控制器，只改变临时中继接收原始数据包的 UDP 套接字。A 使用初值 64 KiB，B 设为 1 MiB。直连不经过此探针。',
+    card('原视频包少收',sums('video_missing'),'A → B，末尾 300 ms 另计')+
+    card('浏览器报告视频丢包',sums('video_loss'),mismatch+' 段与实测缺口不一致')+
+    card('受影响中继段',arrow(count(a),count(b)),'每侧 '+a.length+' 段，未合并直连')+
+    card('末尾少收',sums('video_tail_missing'),'末段仅用于排查在途影响'),
+    tip('出现少收的 '+lost.length+' 个视频单元中，'+cnt(lost,f=>f[2]>65536)+' 个提交量超过 64 KiB。这里定位的是本机测试转发器，不能据此判定现场 TURN/TCP 的拥塞原因。',true));
+  let max=Math.max(1,sum(a,'video_missing'),sum(b,'video_missing'));
+  let body=['tcp','udp'].flatMap(route=>[a,b].map((ts,i)=>{
+    let s=ts.filter(v=>v.route===route);
+    return tr([paths[route],tag(i?'B · 1 MiB':'A · 64 KiB',i?'b':''),s.length,fmt(sum(s,'video_submitted')),mini(sum(s,'video_missing'),max,i),fmt(sum(s,'video_loss')),
+      fmt(sum(s,'video_initial')),fmt(sum(s,'video_second')),fmt(sum(s,'audio_missing'))])
+  })).join('');
+  $('compare').innerHTML=title('中继到达与浏览器报告',tag('单个临时套接字'))+
+    report('队列对照',['线路','队列','段数','非尾部提交','少收','浏览器丢包','前 250 ms','1.75–2.25 s','音频少收'],body)+
+    info('按原视频包计数，分时列只显示两个定位窗口。选择下方场次可逐单元核对。')
+}
+function mediaDetail(x){
+  let steps=x.steps.map(p=>'<div class="'+(p.switch?'decide':p.result==='ineligible'?'signal':'')+'"><b>第 '+p.position+' 轮 · '+(p.switch?'决定切换':p.result==='ineligible'?'撤销':'双向确认')+'</b><p>'+phases[p.phase]+' '+(p.us?fmt(p.us)+' μs':'')+'</p><small>探测 '+fmt(p.probe_ms)+' ms · 原路推进 '+p.frames+' 帧</small></div>').join('');
+  let summary=x.pulse_vote==null?'无活动':x.pulse_vote?'沿用原决定':'撤销旧决定';
+  let legs=x.paths.map(p=>tr([paths[p.route],fmt(p.first),fmt(p.fps,3),fmt(p.span/1000,3),alert(p.video_loss),alert(p.audio_loss),alert(p.freezes),alert(p.dropped),fmt(p.later/48),fmt(p.close)])).join('');
+  let ext=x.paths.filter(y=>y.actual).map(p=>tr([paths[p.route],fmt(p.actual/1024),fmt(p.video_submitted),alert(p.video_missing),alert(p.video_tail_missing),alert(p.audio_missing),alert(p.repair_missing)])).join('');
+  return '<div class="sub"><h4>'+paths[x.paths[0].route]+' → '+paths[x.paths[1].route]+'</h4>'+tag(summary,x.pulse_vote?'alert':'b')+'</div>'+
+    '<div class="line">'+steps+'</div>'+report('实际媒体',['线路','首帧 ms','提交 / 秒','观测秒','视频丢包','音频丢包','冻结','丢帧','补偿 ms','释放 ms'],legs)+
+    info('每次投票核验两端响应。补偿从首采样后开始统计，首帧按每段媒体自己的时间原点计。')+
+    (ext?report('中继接收',['中继段','实际 KiB','视频提交','视频少收','尾部少收','音频少收','重传少收'],ext):'')+
+    (tab==='queue'?'<div id="unit"></div>':'')
+}
+function queuePick(x){
+  const legs=x.paths.filter(p=>p.frames);
+  let selected=legs.find(l=>l.video_missing)||legs[0];
+  function choose(p){
+    let frames=p.frames;
+    let peak=frames.reduce((at,f,i)=>f[5]>frames[at][5]||(f[5]===frames[at][5]&&f[2]>frames[at][2])?i:at,0);
+    $('unit').innerHTML='<div class="sub"><h4>非尾部视频单元</h4><div class="tools">'+legs.map(l=>btn(paths[l.route],'data-leg="'+l.leg+'"',p===l)).join('')+'</div></div>'+
+      '<div class="controls">'+btn('上一个','id="prv"')+'<input type="range" aria-label="选择视频单元" min="0" max="'+(frames.length-1)+'" id="unitIndex">'+btn('下一个','id="nxt"')+'</div><div id="packet" aria-live="polite"></div>'+
+      '<div class="line">'+btn('少收最多或提交量最大','id="peak"')+frames.map((f,i)=>f[5]?btn('单元 '+f[0]+' · 缺 '+f[5],'data-index="'+i+'"'):'').join('')+'</div>';
+    let current=peak;
+    function set(n){
+      let f=frames[n];current=n;
+      $('packet').innerHTML=read([['单元',f[0]],['相对时刻',fmt(f[1]/1000)+' ms'],['提交量',fmt(f[2]/1024)+' KiB'],['提交包',f[3]],['收到',f[4]],['少收',alert(f[5])],['最大等待',fmt(f[6])+' μs']]);
+      $('unitIndex').value=n;
+      $('prv').disabled=n===0;$('nxt').disabled=n===frames.length-1;
+    }
+    document.querySelectorAll('[data-leg]').forEach(b=>b.onclick=()=>choose(legs.find(l=>l.leg===+b.dataset.leg)));
+    document.querySelectorAll('[data-index]').forEach(b=>b.onclick=()=>set(+b.dataset.index));
+    $('unitIndex').oninput=e=>set(+e.target.value);
+    $('prv').onclick=()=>set(current-1);$('nxt').onclick=()=>set(current+1);
+    $('peak').onclick=()=>set(peak);
+    set(peak)
+  }
+  choose(selected)
+}
+function gather(rows,picked){
+  const stats=rows.flatMap(r=>r.items);
+  let misses=cnt(stats,j=>j.state==='before_accept'),forced=cnt(stats,j=>j.state==='retired');
+  let failed=rows.filter(x=>!complete(x));
+  summary('采集失败发生在哪一步',
+    '保留所有已返回的采集记录，包含未完成场次。J 与 K 使用相同的场次编号，分开计算。K 只改变离线进程的事件循环与清理方式。',
+    card('场次完整',cnt(rows,complete)+' / '+rows.length,'中断场次不删除')+
+    card('采集记录',fmt(stats.length),'包括重复采集和主动中止')+
+    card('接入之前未成功',fmt(misses),'未观察到接收端接入',misses?'bad':'')+
+    card('计划中止',fmt(forced),'用于验证保护逻辑'),
+    tip((failed.length?'未完成清理的场次有 '+failed.map(r=>r.slot).join('、')+'。':'本批没有清理失败。')+' 看到 701 不能只凭错误码判断根因。新一批没再出现也不能排除偶发问题。',!!(failed.length||misses)));
+  let body=rows.map(x=>{
+    let c=x.items;
+    return tr([x.slot,tag(status[x.state],complete(x)?'b':'alert'),c.length,cnt(c,j=>j.state==='candidate'),cnt(c,j=>j.state==='retired'),
+      alert(cnt(c,j=>j.state==='before_accept')),cnt(c,j=>j.attempt>1),fmt(mid(c,'ms')),btn('查看','data-open="'+x.slot+'" aria-label="查看 '+x.slot+'"')],x===picked)
+  }).join('');
+  $('compare').innerHTML=title('逐场采集',tag(descriptions[key]))+report('采集结果',['场次','状态','记录','得到候选','计划中止','接入前异常','第 2 次','耗时中位 ms','明细'],body)
+}
+function iceDetail(x){
+  return '<div class="sub"><h4>每次采集</h4><div class="legend"><span class="good">得到候选</span><span class="bad">中止或异常</span></div></div>'+
+    '<div class="icegrid">'+x.items.map((j,i)=>btn(i+1,'data-event="'+i+'" aria-label="采集记录 '+(i+1)+'" class="'+(j.state==='candidate'?'':'alert')+'"',false)).join('')+'</div>'+
+    '<div aria-live="polite" id="record"></div>'+info(key==='I'?'记录按发生顺序排列。':'记录按发生顺序排列，重试单独占一格。等待和采集耗时分别记录。');
+}
+function icePick(x){
+  function detail(i){
+    let v=x.items[i];if(!v)return;
+    const which={candidate:'得到候选',retired:'按计划中止',before_accept:'接入前异常'};
+    $('record').innerHTML=read([['序号',i+1],['条件',purposes[v.purpose]],['类型',paths[v.kind]],['尝试',v.attempt],['等待',v.wait+' ms'],['耗时',v.ms+' ms'],['接入',v.accepts],['分配',v.allocations],['结果',which[v.state]]]);
+    document.querySelectorAll('[data-event]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.event===i))
+  }
+  document.querySelectorAll('[data-event]').forEach(b=>b.onclick=()=>detail(+b.dataset.event));
+  let n=x.items.findIndex(j=>j.state==='before_accept');
+  detail(n>=0?n:Math.max(0,x.items.findIndex(j=>j.state==='retired')))
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');
+  if(!b)return;
+  if(b.classList.contains('tablemode')){
+    const wrap=b.nextElementSibling, enabled=wrap.classList.toggle('stack');
+    if(enabled){
+      const columns=Array.from(wrap.querySelectorAll('th'),c=>c.textContent);
+      for(const row of wrap.querySelectorAll('tbody tr')){
+        Array.from(row.cells).forEach((cell,i)=>cell.dataset.column=columns[i]);
+      }
+    }
+    b.setAttribute('aria-pressed',String(enabled));
+    b.textContent=enabled?'恢复横向对照':'分行看全部数值';
+    wrap.scrollLeft=0;
+    return;
+  }
+  if(b.dataset.tab){go(b.dataset.tab);$('nav').querySelector('button[aria-pressed=true]').focus({preventScroll:true})}
+  if(b.dataset.pick)pick(b.dataset.pick);
+  if(b.dataset.open)pick(b.dataset.open,true)
+});
+document.addEventListener('change',e=>{
+  let o=e.target,v=o.value;
+  if(o.id==='batch'){go(tab,v);$('batch').focus({preventScroll:true})}
+  if(o.id==='phase'){
+    shift=+v;
+    let current=items(key).find(x=>x.slot===slot);
+    let matches=part().filter(x=>x.mode===current.mode&&x.arm===current.arm);
+    slot=matches.find(x=>(x.group<=8)=== (current.group<=8))?.slot||matches[0].slot;
+    refresh();$('phase').focus({preventScroll:true})
+  }
+  if(o.id==='group'||o.id==='trial'){slot=v;refresh();$(o.id).focus({preventScroll:true})}
+});
+let records=keys.flatMap(k=>items(k));
+$('count').textContent=keys.length+' 批 · '+records.length+' 场 · '+cnt(records,complete)+' 场完整 · '+sum(Object.values(db),'tables')+' 张原表';
+$('proof').innerHTML=info('逐批从原记录复算，和登记表逐项核对。下列摘要对应各批压缩包的 SHA-256，不包含密钥、地址和媒体内容。')+
+  keys.map(k=>{
+    let x=db[k],unpaired=x.records.filter(r=>r.paired===false),bad=x.records.filter(r=>r.state!=='measured');
+    return '<p><b>'+descriptions[k]+'</b> · '+cnt(x.records,complete)+' / '+x.records.length+' 场完整 · '+x.tables+' 张表'+(x.matched?' · '+x.matched+' 组配对':'')+
+      (unpaired.length?' · 未配对 '+unpaired.map(r=>r.slot).join('、'):'')+(bad.length?' · 未完成 '+bad.map(r=>r.slot).join('、'):'')+'<br><code>'+x.digest+'</code></p>'
+  }).join('');
+go('hold');
+</script>
+</body>
+</html>
