@@ -35,6 +35,7 @@ class Endpoint:
 class Client:
     def __init__(self):
         self.pairs = []
+        self.opened = threading.Condition()
         self.active = True
         self.events = []
 
@@ -50,7 +51,9 @@ class Client:
         a.settimeout(5)
         b.settimeout(5)
         ep = Endpoint(a)
-        self.pairs.append((ep, b))
+        with self.opened:
+            self.pairs.append((ep, b))
+            self.opened.notify_all()
         return ep
 
 
@@ -120,6 +123,12 @@ class ControlTests(unittest.TestCase):
                 for _ in range(16):
                     with socket.create_connection(srv.server_address, timeout=5) as c:
                         c.sendall(b"probe")
+                # TCP connect can return while the last connection is still
+                # queued in the OS. Do not stop accept() before all clients
+                # have reached open_channel. No handler is held open here.
+                with client.opened:
+                    self.assertTrue(client.opened.wait_for(lambda: len(client.pairs) >= 16, timeout=5),
+                                    "control server did not accept every client")
             finally:
                 srv.shutdown()
                 thread.join(timeout=3)
