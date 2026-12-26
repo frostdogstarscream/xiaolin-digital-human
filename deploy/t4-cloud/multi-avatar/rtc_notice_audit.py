@@ -1,4 +1,4 @@
-"""Read-only verification of B4.175 receipts and sanitized comparison tables.
+"""Read-only verification of B4.175 and B4.177 receipts and sanitized comparison tables.
 
 This checks an already finished local trial. No worker or network is started.
 """
@@ -12,17 +12,18 @@ import rtc_notice_lab as lab
 from rtc_lab_audit import require
 
 PIN = '3c9b9e9d5c2f07584294aa3dc5744c6d44b48b97ab689894aef4d44f0b4529a3'
+REPEAT_PIN = '2babaef5215a0fd6a83e82ae147b2bda8598374ba5d92c4acd973b1a5942cca7'
 
 
-def artifacts(root):
+def artifacts(root,recheck=False):
     raw = (root/'kit.zip').read_bytes()
-    require(sha256(raw).hexdigest()==PIN,'Bundle')
+    require(sha256(raw).hexdigest()==(REPEAT_PIN if recheck else PIN),'Bundle')
     with ZipFile(root/'kit.zip') as archive:
-        require(sorted(archive.namelist())==sorted(lab.names()+['pins.json']),'File list')
+        require(sorted(archive.namelist())==sorted(lab.names(recheck)+['pins.json']),'File list')
         pins = json.loads(archive.read('pins.json'))
-        require(sorted(pins)==lab.names() and all(
+        require(sorted(pins)==lab.names(recheck) and all(
             sha256(archive.read(k)).hexdigest()==v for k,v in pins.items()),'Files')
-    require(json.loads((root/'plan.json').read_bytes())==lab.plan(),'Schedule')
+    require(json.loads((root/'plan.json').read_bytes())==lab.plan(recheck),'Schedule')
     return pins
 
 
@@ -155,10 +156,79 @@ def startup(source):
     return data
 
 
+def verify_probe(item,n):
+    policy = item['policy']
+    probe = n.get('probe')
+    row = dict(probe_result='off' if policy=='A' else 'unused',probe_index=None,
+               first_ms=None,again_ms=None,second_ms=None,logical_cost_ms=None,
+               first_pair=None,second_pair=None,extra_reads=0,confirmed=0)
+    if probe is None:
+        return row
+    require(policy=='B','Unexpected extra read')
+    i = probe['index']
+    require(type(i) is int and 0<=i<len(n['reads']),'Recheck index')
+    read = n['reads'][i]
+    first = probe['first']
+    outcome = probe['outcome']
+    require(outcome in ('cancel','unconfirmed','changed','stalled','confirmed'),'Outcome')
+    require(lab.native(first,'tcp') and first['issues']==['pair'] and
+            first['detail']['pair']=='in-progress' and lab.live(first['detail']) and
+            read['at']<=first['end']<=read['at']+31,'First report')
+    cost = read['end']-read['at']
+    row.update(probe_result=outcome,probe_index=i,first_pair=first['detail']['pair'],
+               first_ms=first['end'],logical_cost_ms=cost)
+    second = probe.get('second')
+    if second is None:
+        require(outcome=='cancel' and 'again' not in probe,'Missing repeat')
+    else:
+        again = probe['again']
+        require(first['end']+97<=again<=read['at']+156 and
+                again<=second['end']<=read['end'],'Repeat time')
+        issues = lab.native(second,'tcp')
+        row.update(extra_reads=1,again_ms=again,second_ms=second['end'],
+                   second_pair=second['detail']['pair'])
+        if outcome=='confirmed':
+            delta = probe['delta']
+            require(not issues and lab.live(second['detail']) and second['end']-read['at']<=180
+                    and len(delta)==8 and all(type(x) is int and x>0 for x in delta),'Repeat proof')
+            row.update(confirmed=1)
+            for k,v in zip(('audio_bytes','audio_packets','video_bytes','video_packets',
+                            'decoded','presented','audio_clock','video_clock'),delta):
+                row['extra_'+k] = v
+    chosen = second if row['confirmed'] else first
+    require(all(read[k]==chosen[k] for k in ('detail','issues','relay')),'Selected report')
+    if not row['confirmed']:
+        require('delta' not in probe,'Credited failure')
+    return row
+
+
+def recheck_groups(rows):
+    plan = lab.plan(True)
+    require([{k:r.get(k) for k in plan[0]} for r in rows]==plan,'Recheck order')
+    for start in range(2,18,4):
+        block = rows[start:start+4]
+        a,b = [[r for r in block if r['policy']==k] for k in ('A','B')]
+        yield dict(series=block[0]['series'],delay=block[0]['delay'],
+                   slots=' '.join(r['slot'] for r in block),
+                   order=''.join(r['policy'] for r in block),
+                   a_retained=sum(r['retained'] for r in a),
+                   b_retained=sum(r['retained'] for r in b),
+                   a_extended=sum(r['extended'] for r in a),
+                   b_extended=sum(r['extended'] for r in b),
+                   repeats=sum(r['extra_reads'] for r in b),
+                   confirmed=sum(r['confirmed'] for r in b),
+                   max_read_ms=max((r['logical_cost_ms'] for r in b
+                                    if r['logical_cost_ms'] is not None),default=None),
+                   a_checking=sum(r['native_flags'] for r in a),
+                   b_checking=sum(r['native_flags'] for r in b),
+                   min_submit_hz=min(r['submit_hz'] for r in block),
+                   audio_peak_ms=max(r['concealed_ms'] for r in block))
+
+
 def replay(root,item,pins):
     name = item['slot']
     claim = json.loads((root/(name+'.claim')).read_bytes())
-    require(claim['slot']==name and claim['pin']==PIN,'Receipt ownership')
+    require(claim['slot']==name and claim['pin']==(REPEAT_PIN if 'policy' in item else PIN),'Receipt ownership')
     raw = (root/(name+'.json')).read_bytes()
     source = json.loads(raw)
     lab.kit.screening(source)
@@ -173,11 +243,13 @@ def replay(root,item,pins):
                over120=r['display']['present_over120'],callback_over120=r['display']['callback_over120'],
                bytes_sent=r['sender'][-1]['rate_bytes'],visible_transitions=len(r['notice']['transitions']),
                sha256=sha256(raw).hexdigest())
+    if 'policy' in item:
+        row.update(verify_probe(item,r['notice']))
     return row,list(windows(item,r)),startup(source)
 
 
 def groups(rows):
-    require([{k:r[k] for k in lab.plan()[0]} for r in rows]==lab.plan(),'Incomplete order')
+    require([{k:r.get(k) for k in lab.plan()[0]} for r in rows]==lab.plan(),'Incomplete order')
     for s in range(8,40,4):
         block = rows[s:s+4]
         yield dict(series=block[0]['series'],mode=block[0]['mode'],
@@ -195,22 +267,23 @@ def groups(rows):
                    peak_audio_ms=max(r['concealed_ms'] for r in block))
 
 
-def audit(root):
-    pins = artifacts(root)
+def audit(root,recheck=False):
+    pins = artifacts(root,recheck)
+    pattern = 'RR*.' if recheck else 'W*.'
     rows,points,early = [],[],[]
-    expected = {r['slot'] for r in lab.plan()}
+    expected = {r['slot'] for r in lab.plan(recheck)}
     for suffix in ('claim','json'):
-        require({p.stem for p in root.glob('W*.'+suffix)}==expected,'Positions')
-    for item in lab.plan():
+        require({p.stem for p in root.glob(pattern+suffix)}==expected,'Positions')
+    for item in lab.plan(recheck):
         row,w,e = replay(root,item,pins)
         early.append(e)
         rows.append(row)
         points.extend(w)
-    return {'positions':rows,'groups':list(groups(rows)),'reports':points,'startup':early}
+    return {'positions':rows,'groups':list(recheck_groups(rows) if recheck else groups(rows)),'reports':points,'startup':early}
 
 
-def export(root,dest):
-    tables = audit(root)
+def export(root,dest,recheck=False):
+    tables = audit(root,recheck)
     dest.mkdir(exist_ok=False)
     for name,rows in tables.items():
         keys = list(dict.fromkeys(k for row in rows for k in row))
@@ -225,5 +298,6 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('receipts',type=Path)
     parser.add_argument('dest',type=Path)
+    parser.add_argument('--recheck',action='store_true')
     args = parser.parse_args()
-    export(args.receipts,args.dest)
+    export(args.receipts,args.dest,args.recheck)

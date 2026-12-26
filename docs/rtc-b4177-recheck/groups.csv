@@ -1,0 +1,5 @@
+series,delay,slots,order,a_retained,b_retained,a_extended,b_extended,repeats,confirmed,max_read_ms,a_checking,b_checking,min_submit_hz,audio_peak_ms
+early1,300,RR02 RR03 RR04 RR05,ABBA,0,0,0,0,2,0,104,9,8,40.194,2172.5
+late1,2400,RR06 RR07 RR08 RR09,BAAB,0,1,1,2,1,0,104,7,8,41.654,2170.0
+early2,300,RR10 RR11 RR12 RR13,BAAB,0,1,0,1,2,1,105,5,6,37.363,2020.0
+late2,2400,RR14 RR15 RR16 RR17,ABBA,0,0,1,1,2,0,104,7,5,41.404,2000.0
