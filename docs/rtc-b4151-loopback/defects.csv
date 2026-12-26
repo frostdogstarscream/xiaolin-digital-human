@@ -1,0 +1,2 @@
+slot,right_index,reason,units,source_step_ms,read_step_ms,prior_ms,next_ms
+J006,545,source_tie,1,0.0,8.1,10.0,20.0

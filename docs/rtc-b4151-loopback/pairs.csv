@@ -1,0 +1,17 @@
+group,mode,first,last,state,fault,axis
+1,direct,J007,J010,incomplete,clean,cadence
+2,udp,J011,J014,incomplete,both,cadence
+3,tcp,J015,J018,incomplete,clean,cadence
+4,tcp,J019,J022,incomplete,both,cadence
+5,rate_only,J023,J026,incomplete,clean,cadence
+6,rate_only,J027,J030,incomplete,both,cadence
+7,weak,J031,J034,incomplete,clean,cadence
+8,weak,J035,J038,incomplete,both,cadence
+9,weak,J039,J042,incomplete,both,cadence
+10,weak,J043,J046,incomplete,clean,cadence
+11,rate_only,J047,J050,incomplete,both,cadence
+12,rate_only,J051,J054,incomplete,clean,cadence
+13,tcp,J055,J058,incomplete,both,cadence
+14,tcp,J059,J062,incomplete,clean,cadence
+15,udp,J063,J066,incomplete,both,cadence
+16,direct,J067,J070,incomplete,clean,cadence
