@@ -1,0 +1,2 @@
+run,slot,scenario,min_observations,exit_code,complete_summary,summary_count,reason,trial_idle,site_idle,site,snapshot
+fc2071468d01-extended,W03,extended,6,1,0,,incomplete,True,True,5e6518d2d099,aae7b59d6bf734b9

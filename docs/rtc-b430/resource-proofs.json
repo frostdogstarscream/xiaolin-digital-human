@@ -1,0 +1,50 @@
+{
+  "W03": {
+    "samples": 1,
+    "span_ms": 0,
+    "longest_gap_ms": null,
+    "connected_samples": 0,
+    "standby_samples": 0,
+    "error_samples": 0,
+    "missing_error_status": 0,
+    "max_read_ms": 1061,
+    "standby_span_ms": null,
+    "disconnected_or_missing_during_session": 0,
+    "mic_stalls": 0,
+    "missing_mic_count": 0,
+    "standby_provider_samples": 0,
+    "missing_provider_status": 0,
+    "missing_wake_status": 0,
+    "mic_standby_delta": null,
+    "gpu0_used_mib": {
+      "missing": 0,
+      "high": 969,
+      "low": 969
+    },
+    "gpu0_util": {
+      "missing": 0,
+      "high": 0,
+      "low": 0
+    },
+    "container_mib": {
+      "missing": 0,
+      "high": 1218.56,
+      "low": 1218.56
+    },
+    "audio_queue": {
+      "missing": 0,
+      "high": 0,
+      "low": 0
+    },
+    "model_connects": {
+      "missing": 0,
+      "high": 0,
+      "low": 0
+    },
+    "wake_detections": {
+      "missing": 0,
+      "high": 0,
+      "low": 0
+    }
+  }
+}

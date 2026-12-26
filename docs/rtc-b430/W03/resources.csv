@@ -1,0 +1,2 @@
+elapsed_ms,session_present,rtc_connected,provider_connected,wake_listening,voice_awake,mic_bytes,audio_queue,model_connects,wake_checks,wake_detections,render_error,gpu0_used_mib,gpu0_util,container_mib,read_ms
+40,0,0,0,0,0,0,0,0,0,0,0,969,0,1218.56,1061

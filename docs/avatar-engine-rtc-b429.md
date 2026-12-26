@@ -26,6 +26,6 @@
 
 - [欢迎音频](rtc-b429/avatar-engine-rtc-wake.csv)中 O20–O24 在检查时已有 16–17 个声音读数，第二次声音分别在播放通知后 172、265、720、745、688 毫秒。
 - [O25](rtc-b429/avatar-engine-rtc-late.csv) 在 1289 毫秒检查时为零，第二次声音在 2025 毫秒才到。追加观察结束时已回到等待并有运行错误。该场存在迟到和唤醒未完成两个问题。
-- [会话生命周期](rtc-b429/avatar-engine-rtc-lifecycle.csv)的开启与关闭均为 26，[控制转发](rtc-b429/control.csv)共 375 开、375 关。6 场缺完整结束摘要，保留各自的部分媒体记录。未观测区间不补零，不重复运行原编号。
+- [会话生命周期](rtc-b429/avatar-engine-rtc-lifecycle.csv)的开启与关闭均为 26，[控制转发](rtc-b429/control.csv)共 378 开、378 关。6 场缺完整结束摘要，保留各自的部分媒体记录。未观测区间不补零，不重复运行原编号。
 
 保留[逐场原判](rtc-b429/avatar-engine-rtc-runs.csv)、[异常窗口](rtc-b429/freeze-windows.csv)和[首声拆分](rtc-b429/latency/segments.csv)。撤回验证进程即可还原，开关继续关闭。先查唤醒后模型建连，再单列后续复验。
