@@ -1,0 +1,17 @@
+device,index,scenario,delivered_after,captured_after,tied,newest_capture_ms
+dev,0,session,0,0,0,
+dev,1,role,0,0,0,
+dev,2,control,0,0,0,
+dev,3,track,0,0,0,
+dev,4,missing,0,0,0,
+dev,5,identity,15,5,0,86
+dev,6,late,0,0,0,
+dev,7,stopped,28,17,0,322
+4090,0,session,0,0,0,
+4090,1,role,0,0,0,
+4090,2,control,0,0,0,
+4090,3,track,0,0,0,
+4090,4,missing,0,0,0,
+4090,5,identity,16,4,0,78
+4090,6,late,0,0,0,
+4090,7,stopped,28,18,0,345
