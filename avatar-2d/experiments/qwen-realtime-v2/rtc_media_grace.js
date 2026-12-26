@@ -11,7 +11,11 @@ function only(rows, test){
   return list.length===1?list[0]:null;
 }
 function capture(stats, video, at){
-  const rows=Array.from(stats.values());
+  const rows=[];
+  for(const [key,row] of stats.entries()){
+    if((row.type==='transport'||row.type==='inbound-rtp')&&key!==row.id)return null;
+    rows.push(row);
+  }
   const t=only(rows,x=>x.type==='transport');
   if(t?.dtlsState!=='connected' || !id(t.selectedCandidatePairId))return null;
   const pair=stats.get(t.selectedCandidatePairId);
@@ -21,7 +25,12 @@ function capture(stats, video, at){
   const a=inbound('audio'), v=inbound('video');
   if(!a||!v||a.transportId!==t.id||v.transportId!==t.id)return null;
   const path=[t.id,pair.id,pair.localCandidateId,pair.remoteCandidateId,a.id,v.id];
-  if(!path.every(id)||new Set(path).size!==path.length)return null;
+  // Re-selection of the same candidate pair still breaks continuity.
+  // Keep compatibility with reports consistently omitting this counter.
+  const changes=t.selectedCandidatePairChanges;
+  if(!path.every(id)||new Set(path).size!==path.length||
+     (pair.transportId!==undefined&&pair.transportId!==t.id)||
+     (changes!==undefined&&!value(changes)))return null;
   const q=video.getVideoPlaybackQuality();
   if(!value(q.totalVideoFrames)||!value(q.droppedVideoFrames))return null;
   const counts=[a.bytesReceived,a.packetsReceived,v.bytesReceived,v.packetsReceived,v.framesDecoded,
@@ -33,7 +42,7 @@ function capture(stats, video, at){
   const sources=[a,v];
   if(!sources.every(x=>value(x.ssrc)&&x.ssrc<=0xffffffff&&
       Number.isFinite(x.timestamp)&&x.timestamp>=0))return null;
-  return {at,path:[...path,...sources.map(x=>x.ssrc)],
+  return {at,path:[...path,changes,...sources.map(x=>x.ssrc)],
           counts:[...counts,...sources.map(x=>x.timestamp)]};
 }
 function progress(a,b){

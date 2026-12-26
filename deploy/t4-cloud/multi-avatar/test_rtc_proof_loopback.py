@@ -20,6 +20,24 @@ class TestLoopChecks(unittest.TestCase):
             self.assertIn((tier,'transient',True), jobs)
             self.assertIn((tier,'transient',False), jobs)
 
+    def test_optional_selection_cases_require_a_real_mutation(self):
+        jobs = list(cases(True))
+        self.assertEqual(len(set(jobs)), 20)
+        untouched = fixture()
+        untouched['reads'][0]['modified'] = True
+        self.assertEqual(verify(untouched), 'unexpected selection change')
+        for mode in ('serial', 'missing'):
+            for tier in (0, 1):
+                self.assertIn((tier, mode, True), jobs)
+            row = fixture(mode, ok=False)
+            self.assertEqual(verify(row), 'selection')
+            row['reads'][0]['modified'] = False
+            row['reads'][1]['modified'] = True
+            self.assertEqual(verify(row), '')
+            self.assertEqual(verify(dict(row, ok=True)), 'decision')
+            row['reads'][1]['nativeOK'] = False
+            self.assertEqual(verify(row), 'ambiguous')
+
     def test_require_rejection_of_corrupt_report(self):
         for field in ('clock','bytes','alias','type'):
             self.assertEqual(verify(fixture(field,ok=False)), '')

@@ -332,3 +332,22 @@ test('a real transient state with static positive counters may settle on a newer
   assert.equal(result.pc.closed,1);
   assert.equal(result.sent.length,2);
 });
+
+test('reselecting the same pair during a post-echo retry cannot earn a vote',async t=>{
+  for(const [first,second] of [[1,3],[4,1],[1,undefined],[undefined,2],[3,3],[0,0],[undefined,undefined]]){
+    const r=await sequence(t,n=>changed(
+      ['t',{selectedCandidatePairChanges:n===1?first:second}],
+      ['p',{state:n===1?'in-progress':'succeeded',timestamp:n*63}]));
+    assert.equal(await r.pending,first===second);
+    assert.equal(r.reads,2);
+    assert.equal(r.pc.closed,1);
+  }
+});
+
+test('invalid selection counters cannot authorize direct or relay paths',()=>{
+  for(const tier of [0,1])for(const value of [true,'1',1.2,null,NaN,-1,Infinity,Number.MAX_SAFE_INTEGER+1]){
+    const data=stats(tier);
+    data.get('t').selectedCandidatePairChanges=value;
+    assert.equal(proof.selected(data,tier,{address:'127.0.0.1',port:30111}),false);
+  }
+});

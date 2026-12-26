@@ -13,13 +13,16 @@ sys.path.insert(0, str(GW))
 from rtc_path_proof import StandbyProof
 
 
-def cases():
+def cases(reselection=False):
     for tier in (0, 1):
         for refresh in (False, True):
             yield tier, 'natural', refresh
         for mode in ('transient', 'clock', 'bytes', 'alias', 'type'):
             yield tier, mode, True
         yield tier, 'transient', False
+        if reselection:
+            yield tier, 'serial', True
+            yield tier, 'missing', True
 
 
 def verify(row):
@@ -28,6 +31,12 @@ def verify(row):
         return 'scope'
     if not 1 <= len(reads) <= 4 or not all(r['active'] for r in reads):
         return 'connectivity'
+    if row['mode'] in ('serial', 'missing') and (
+            not row['refresh'] or len(reads) != 2 or reads[0].get('modified') is not False
+            or reads[1].get('modified') is not True):
+        return 'selection'
+    if row['mode'] not in ('serial', 'missing') and any(r.get('modified') for r in reads):
+        return 'unexpected selection change'
     if row['mode'] == 'natural':
         # A first-only miss is an observed outcome, never silently counted as a switch.
         expected = len(reads) > 0 and reads[-1]['nativeOK']

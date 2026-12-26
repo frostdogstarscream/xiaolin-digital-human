@@ -26,7 +26,23 @@ async function run({mode,server,refresh}){
     if(i&&mode==='type')changed.bytesReceived=String(first.bytesReceived);
     const copy=new Map(data);
     copy.set(p.id,changed);
-    snapshots.push({nativeOK:p.state==='succeeded',attemptOK:changed.state==='succeeded',
+    if(mode==='serial'||mode==='missing'){
+      if(!Number.isSafeInteger(tx.selectedCandidatePairChanges))throw Error('no selection count');
+      if(i){
+        const t={...tx};
+        if(mode==='serial')t.selectedCandidatePairChanges+=2;
+        else delete t.selectedCandidatePairChanges;
+        copy.set(tx.id,t);
+      }
+    }
+    // RTCStatsReport.values() and new Map(report) may materialize
+    // different objects for the same record. Compare field values.
+    const seen=copy.get(tx.id);
+    const modified=seen.selectedCandidatePairChanges!==tx.selectedCandidatePairChanges;
+    if(seen.id!==tx.id||seen.selectedCandidatePairId!==tx.selectedCandidatePairId||
+       (i&&mode==='serial'&&seen.selectedCandidatePairChanges!==tx.selectedCandidatePairChanges+2)||
+       (i&&mode==='missing'&&'selectedCandidatePairChanges' in seen))throw Error('selection fixture');
+    snapshots.push({modified,nativeOK:p.state==='succeeded',attemptOK:changed.state==='succeeded',
       delta:Math.round(p.timestamp-first.timestamp),active:p.nominated===true&&
         tx.dtlsState==='connected'&&p.bytesSent>1&&p.bytesReceived>1});
     return mode==='natural'?data:copy;

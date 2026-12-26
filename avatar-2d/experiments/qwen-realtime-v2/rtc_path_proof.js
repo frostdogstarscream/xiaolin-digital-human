@@ -43,6 +43,10 @@ function candidate(stats,tier,peer){
   if(transports.length!==1)return;
   const [transport,t]=transports[0];
   if(!belongs(t,transport,'transport',transport)||t.dtlsState!=='connected')return;
+  // A pair may have been selected again between polls. An absent
+  // optional count can only match another absent count.
+  const changes=t.selectedCandidatePairChanges;
+  if(changes!==undefined&&!byteCount(changes))return;
   const id=t.selectedCandidatePairId,pair=stats.get(id);
   if(!belongs(pair,id,'candidate-pair',transport)||pair.nominated!==true)return;
   const {localCandidateId:l,remoteCandidateId:r,bytesSent,bytesReceived,timestamp}=pair;
@@ -57,11 +61,11 @@ function candidate(stats,tier,peer){
   const matches=tier===1?local.candidateType==='relay'&&local.relayProtocol==='udp':
       tier===0&&!local.relayProtocol&&['host','srflx','prflx'].includes(local.candidateType);
   // Never retain a mutable RTCStats entry. Only this probe sees its evidence.
-  if(matches)return {ids,kind:local.candidateType,state:pair.state,bytesSent,bytesReceived,timestamp};
+  if(matches)return {ids,changes,kind:local.candidateType,state:pair.state,bytesSent,bytesReceived,timestamp};
 }
 
 function consistent(old,path){
-  return path.ids.every((v,i)=>v===old.ids[i])&&path.kind===old.kind&&
+  return path.ids.every((v,i)=>v===old.ids[i])&&path.kind===old.kind&&path.changes===old.changes&&
     path.bytesSent>=old.bytesSent&&path.bytesReceived>=old.bytesReceived&&
     (old.timestamp===undefined||path.timestamp>old.timestamp);
 }

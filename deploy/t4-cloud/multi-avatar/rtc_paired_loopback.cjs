@@ -8,7 +8,9 @@ function assets(){
     path.resolve(__dirname,'../../../avatar-2d/experiments/qwen-realtime-v2',name),'utf8'
   ).replace(/\r\n/g,'\n'));
 }
-function plan(){
+function plan(reselection=false){
+  if(reselection)return [['B','serial'],['B','late-serial'],
+    ...[...'ABBA'].map(arm=>[arm,'recovery']),['B','late-serial'],['B','serial']];
   return [['B','short'],['B','initial-loss'],['B','late-loss'],['B','timeout'],
     ['B','input'],['B','role'],['B','control'],['B','hard-cap'],
     ...[...'ABBA'].map(arm=>[arm,'recovery']),
@@ -37,11 +39,19 @@ async function run([arm,scenario]){
     // one field in a local snapshot, never data returned by the browser.
     const late=scenario.startsWith('late-');
     const key=late?scenario.slice(5):scenario;
-    if(!['ssrc','clock'].includes(key)||(late?action===null:reads<2))return read();
+    if(!['ssrc','clock','serial'].includes(key)||(late?action===null:reads<2))return read();
     return read().then(stats=>{
       const view=new Map(stats);
       const kind=(key==='ssrc')!==late?'audio':'video';
       for(const [id,sample]of stats){
+        if(key==='serial'){
+          if(sample.type==='transport'&&sample.selectedCandidatePairId&&
+             Number.isSafeInteger(sample.selectedCandidatePairChanges)){
+            view.set(id,{...sample,selectedCandidatePairChanges:sample.selectedCandidatePairChanges+2});
+            touched++;
+          }
+          continue;
+        }
         if(sample.type!=='inbound-rtp'||sample.kind!==kind)continue;
         const replacement=key==='ssrc'?{ssrc:(sample.ssrc+1)>>>0}:{timestamp:0};
         view.set(id,{...sample,...replacement});touched++;
@@ -60,7 +70,7 @@ async function run([arm,scenario]){
     if(scenario==='initial-loss'){
       video.srcObject.getAudioTracks()[0].enabled=false;
       action=at();
-    }else if(['late-loss','input','role','control','timeout','late-ssrc','late-clock'].includes(scenario)){
+    }else if(['late-loss','input','role','control','timeout','late-ssrc','late-clock','late-serial'].includes(scenario)){
       await delay(6400-at());action=at();
       if(scenario==='late-loss')video.srcObject.getVideoTracks()[0].stop();
       if(scenario==='input'){q.micDb=-20;deadline.input();}
@@ -83,8 +93,8 @@ function evaluate(row){
   const issues=[];
   const probes=arm==='B'&&!['short','initial-loss'].includes(scenario);
   if(!live||stray||micRequests!==0)issues.push('isolation');
-  const early=['ssrc','clock'].includes(scenario);
-  const fault=early||['late-ssrc','late-clock'].includes(scenario);
+  const early=['ssrc','clock','serial'].includes(scenario);
+  const fault=early||['late-ssrc','late-clock','late-serial'].includes(scenario);
   if(row.touched!==Number(fault))issues.push('snapshot');
   if(probes ? !(first>=4940&&first<5250&&(early?reads===2:reads>=3&&reads<=17)) : reads!==0)issues.push('probes');
   if(frames<25)issues.push('no motion');
@@ -101,14 +111,14 @@ function evaluate(row){
   }
   return issues;
 }
-async function exercise(sources){
+async function exercise(sources,reselection=false){
   const {chromium}=require('playwright');
   const browser=await chromium.launch({channel:'msedge',headless:true,
     args:['--disable-background-networking','--no-first-run','--mute-audio','--autoplay-policy=no-user-gesture-required']});
   let requests=0;
   const rows=[];
   try{
-    for(const item of plan()){
+    for(const item of plan(reselection)){
       const page=await browser.newPage();
       try{
         await page.route('**/*',r=>{requests++;return r.abort();});
@@ -130,8 +140,8 @@ async function exercise(sources){
     return {version:browser.version(),requests,rows};
   }finally{await browser.close();}
 }
-async function report(sources){
-  const r=await exercise(sources);
+async function report(sources,reselection=false){
+  const r=await exercise(sources,reselection);
   console.log(JSON.stringify(r));
   if(r.requests||r.rows.some(v=>v.issues.length))process.exitCode=2;
 }

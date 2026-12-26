@@ -714,3 +714,32 @@ test('ambiguous source identity, timestamps and invalid receiver counters keep t
     change(b,'disconnected');await b.advance(6000);assert.equal(b.pc.closed,1);
   }
 });
+
+test('media grace cannot bridge a changed selection count on an unchanged ICE pair',async()=>{
+  for(const early of [true,false])for(const [a,z]of [[1,3],[3,1],[2,undefined],[undefined,4],[1,1]]){
+    const b=await standby(),original=b.pc.getStats;
+    b.pc.getStats=async()=>{
+      const map=await original();
+      map.get('t').selectedCandidatePairChanges=b.reads()<(early?2:5)?a:z;
+      return map;
+    };
+    change(b,'disconnected');
+    await b.advance(early?5999:6300);assert.equal(b.pc.closed,0);
+    await b.advance(early?1:620);assert.equal(b.pc.closed,Number(a!==z));
+    if(a===z)change(b,'connected');
+  }
+});
+
+test('invalid transport counters and conflicting pair bindings do not extend a deadline',async()=>{
+  for(const damage of [
+    ...[null,'2',true,-2,Infinity,1.5,NaN,Number.MAX_SAFE_INTEGER+1].map(value=>
+      s=>s.get('t').selectedCandidatePairChanges=value),
+    s=>s.get('pair').transportId='other',
+    s=>{s.set('other',s.get('t'));s.delete('t');},
+    s=>{s.set('previous',s.get('video'));s.delete('video');}
+  ]){
+    const b=await standby(),original=b.pc.getStats;
+    b.pc.getStats=async()=>{const map=await original();damage(map);return map;};
+    change(b,'disconnected');await b.advance(6000);assert.equal(b.pc.closed,1);
+  }
+});
