@@ -26,6 +26,20 @@ class FixedCardReports(unittest.TestCase):
         self.assertNotIn('B_first_offset_ms',result)
         self.assertIn('A_first_offset_ms',result)
 
+    def test_concealment_and_video_freezes_are_separate(self):
+        block=sample()
+        block[1].update(audio_concealedSamples=0,video_freezeMs=0,video_bytesReceived=630,video_framesDecoded=2)
+        block[2].update(audio_concealedSamples=2880,video_freezeMs=0,video_bytesReceived=1370,video_framesDecoded=8)
+        result=q.compare(block)
+        self.assertEqual(result['B_audio_concealed_ms'],60)
+        self.assertEqual(result['B_video_freezeMs'],0)
+        self.assertEqual(result['B_video_bytes_per_decoded'],200)
+        self.assertEqual(result['B_peak_gap_ms'],3)
+        for item in block:
+            item['video_framesDecoded']=0
+        with self.assertRaisesRegex(ValueError,'frames'):
+            q.compare(block)
+
     def test_missing_or_drifted_stops_comparison(self):
         b=sample()
         b[2]['eligible']=0

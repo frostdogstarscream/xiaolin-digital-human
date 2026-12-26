@@ -14,12 +14,12 @@ MANIFEST = 'bf5993f6c9df4191baffcfa945b9484b7c7565c1afb7efbbff708e6ec313ba94'
 BASE = ('slot', 'phase', 'group', 'position', 'route', 'arm')
 TOTALS = ('intact_heads','intact_tails','fragments','unmatched','video_freezeCount','video_freezeMs',
           'video_framesDropped','video_packetsLost','audio_packetsLost','audio_concealedSamples',
-          'audio_silentConcealedSamples','stall_count','stall_ms')
+          'audio_silentConcealedSamples','stall_count','stall_ms','video_bytesReceived','video_framesDecoded')
 MEDIANS = ('window_fps','callback_fps','gap_p95_ms','max_gap_ms','tap_drift_ms',
            'first_offset_ms','end_change_ms','enqueue_us')
 PUBLIC = BASE + ('gate','issue','eligible','duration_ms','callbacks','missed_callbacks','presented',
                  'tap_reads','tap_span_ms','tap_interval_max_ms','false_match','matched_heads','matched_tails',
-                 'video_framesDecoded','video_bytesReceived','audio_bytesReceived','audio_totalSamplesReceived',
+                 'audio_bytesReceived','audio_totalSamplesReceived',
                  'gateway_samples','model_attempts','external_tcp','turn_tcp_attempts','forward_errors',
                  'longest_miss') + TOTALS + MEDIANS
 
@@ -127,7 +127,15 @@ def compare(rows):
             a,b=[r[name] for r in pair]
             if a is not None and b is not None:
                 line[arm+'_'+name]=median([a,b])
-    for k in TOTALS+MEDIANS:
+        # The counter snapshots surround, but do not exactly share, the
+        # presentation window. Avoid inferring a bitrate or encoder QP from it.
+        frames=line[arm+'_video_framesDecoded']
+        require(frames>0, 'frames')
+        line[arm+'_video_bytes_per_decoded']=round(line[arm+'_video_bytesReceived']/frames,6)
+        # 48 kHz Opus. Keep this separate from native browser video freezes.
+        line[arm+'_audio_concealed_ms']=round(line[arm+'_audio_concealedSamples']/48,6)
+        line[arm+'_peak_gap_ms']=max(r['max_gap_ms'] for r in pair)
+    for k in TOTALS+MEDIANS+('video_bytes_per_decoded','audio_concealed_ms','peak_gap_ms'):
         if 'A_'+k in line and 'B_'+k in line:
             line['delta_'+k]=round(line['B_'+k]-line['A_'+k],6)
     return line
