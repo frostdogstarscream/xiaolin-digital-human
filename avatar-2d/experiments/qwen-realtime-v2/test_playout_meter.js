@@ -250,11 +250,13 @@ test('missing counters, failed reads and invalid timestamps never look like meas
   pc.stats=counts(4,3,1);
   await tick();
   assert.deepEqual(continuity(rows.at(-1)),[4,1,200,0]);
+  const sent=rows.length;
   pc.stats=counts(5,3,1,{timestamp:NaN});
   await tick();
   pc.stats=counts(6,3,1);
   await tick();
-  assert.equal(rows.at(-1).freeze_first,undefined);
+  // Neither side of the invalid timestamp can form a measured window.
+  assert.equal(rows.length,sent);
   pc.stats=counts(7,3,1);
   await tick();
   assert.deepEqual(continuity(rows.at(-1)),[7,0,0,0]);

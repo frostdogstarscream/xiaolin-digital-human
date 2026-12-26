@@ -24,7 +24,8 @@
     if(b.rtt_ms!=null)out.rtt_ms=b.rtt_ms;
     for(const kind of ['video','audio']){
       const x=a[kind],y=b[kind];
-      if(!x||!y||x.id!==y.id||x.ssrc!==y.ssrc){
+      if(!x||!y||!x.id||x.id!==y.id||!Number.isSafeInteger(x.ssrc)||x.ssrc<0||
+         x.ssrc!==y.ssrc||!Number.isFinite(x.timestamp)||!Number.isFinite(y.timestamp)){
         if(kind==='video')return null;
         continue;
       }
@@ -43,9 +44,13 @@
         for(const k of ['framesReceived','framesDecoded','framesDropped','keyFramesDecoded','nackCount','pliCount','freezeCount'])put(k,diff(k));
         put('decoded_fps',diff('framesDecoded')*1000/ms);
         put('freeze_ms',diff('totalFreezesDuration')*1000);
-        if(b.audio?.estimatedPlayoutTimestamp>0 && y.estimatedPlayoutTimestamp>0)
-          put('av_estimate_ms',Math.abs(b.audio.estimatedPlayoutTimestamp-y.estimatedPlayoutTimestamp));
         put('presented_fps',(b.presented-a.presented)*1000/ms);
+      }else{
+        // Only compare playout timestamps after both tracks have cleared
+        // the identity and time checks. A replacement has no baseline yet.
+        const audio=y.estimatedPlayoutTimestamp,video=b.video.estimatedPlayoutTimestamp;
+        if(Number.isFinite(audio)&&Number.isFinite(video)&&audio>0&&video>0)
+          put('av_estimate_ms',Math.abs(audio-video));
       }
     }
     return out;
@@ -427,7 +432,7 @@
             delayLabel=residualLabel(delayed.observe(same?row:null,meterSequence));
           }catch{delayed.reset();}
         }
-        if(!row){label.textContent='';return;}
+        if(!row){freezeCheckpoint=null;label.textContent='';return;}
         const videoStatus=row.framesDecoded===0?(row.video_received==null?'未解码':row.video_received?'收到包但未解码':'未收到视频'):'';
         label.textContent=['解码 '+(row.decoded_fps??'—')+' fps',displayLabel(rates),
           '往返 '+(row.rtt_ms??'—')+' ms','视频丢包 '+(row.video_lost??'—'),videoStatus,delayLabel].filter(Boolean).join(' · ');

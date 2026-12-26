@@ -376,3 +376,17 @@ test('confirmed teardown bypasses only planned idle reconnects and never crosses
     assert.deepEqual(setup(active).state(),[0,0,1]);
   }
 });
+
+test('a missing clock cannot raise the playout hint or carry congestion through the gap',()=>{
+  const pc={},tracks=['audio','video'].map(kind=>({track:{kind},jitterBufferTarget:null}));
+  for(const receiver of tracks)bindReceiver(pc,receiver,60,true);
+  const tick=window_ms=>{
+    observeBuffer(pc,{window_ms,framesDecoded:48,freezeCount:1},true,true);
+    return tracks.map(r=>r.jitterBufferTarget);
+  };
+  assert.deepEqual(tick(NaN),[60,60]);
+  assert.deepEqual(tick(1000),[90,90]);
+  assert.deepEqual(tick(undefined),[90,90]);
+  assert.deepEqual(tick(1000),[90,90]);
+  assert.deepEqual(tick(1000),[120,120]);
+});

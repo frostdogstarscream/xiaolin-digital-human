@@ -116,3 +116,60 @@ test('hidden and paused frames never recover; rebind the original track pair bef
   assert.equal(reconnects,1);
   stop();
 });
+
+test('a missing timestamp cannot poison the next valid recovery window',()=>{
+  const plan=recoveryPlan(true);
+  const prior=sample(1),curr=sample(2);
+  curr.video.framesDecoded=prior.video.framesDecoded;
+  delete curr.video.timestamp;
+  const row=measure(prior,curr);
+  plan.observe(row,1000,true);
+  const series=[2,3,4].map(n=>{
+    const r={window_ms:1000,framesDecoded:0};
+    plan.observe(r,n*1000,true);
+    return r;
+  });
+  assert.equal(series.at(-1).recover_stream,1);
+  assert.equal(row,null);
+});
+
+test('stale or unidentified video counters cannot generate a stall or a rate',()=>{
+  for(const bad of [undefined,null,NaN,Infinity,'1000']){
+    const a=sample(1),b=sample(2);
+    a.video.timestamp=bad;
+    assert.equal(measure(a,b),null);
+  }
+  for(const [key,value]of [['id',undefined],['id',''],['ssrc',undefined],['ssrc',-1]]){
+    const a=sample(1),b=sample(2);
+    a.video[key]=b.video[key]=value;
+    assert.equal(measure(a,b),null);
+  }
+});
+
+test('estimates are specific to a stable audio and video pair',()=>{
+  const a=sample(1),b=sample(2);
+  b.video.estimatedPlayoutTimestamp=1000;
+  b.audio.estimatedPlayoutTimestamp=1024;
+  assert.equal(measure(a,b).av_estimate_ms,24);
+  for(const change of [v=>v.audio.ssrc++,v=>v.audio.id='replacement',v=>delete v.audio,
+                       v=>delete v.audio.timestamp,v=>v.audio.estimatedPlayoutTimestamp='1000']){
+    const previous=sample(1);
+    change(previous);
+    if(previous.audio?.estimatedPlayoutTimestamp)b.audio.estimatedPlayoutTimestamp='1024';
+    const row=measure(previous,b);
+    assert.equal(row?.decoded_fps,50);
+    assert.equal(row.av_estimate_ms,undefined);
+  }
+});
+
+test('a corrupt interval never survives a reset as a non-finite stall counter',()=>{
+  for(const window_ms of [undefined, null, NaN, Infinity, '1000']){
+    const plan=recoveryPlan(true);
+    const bad={window_ms,framesDecoded:0};
+    plan.observe(bad,0,true);
+    assert.deepEqual(bad,{window_ms,framesDecoded:0});
+    const good={window_ms:1000,framesDecoded:0};
+    plan.observe(good,1000,true);
+    assert.equal(good.stall_ms,1000);
+  }
+});

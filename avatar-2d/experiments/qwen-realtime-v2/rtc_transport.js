@@ -264,7 +264,8 @@ function waitForCandidates(pc,retry,relayOnly=false){
     let stalled=0,reboundAt=null,lastReconnect=-Infinity;
     function reset(){stalled=0;reboundAt=null;}
     function observe(row,now,idle,retryAfter=-Infinity){
-      if(!row||!Number.isFinite(row.framesDecoded)||row.window_ms<500||row.window_ms>1800){
+      if(!row||!Number.isFinite(row.framesDecoded)||!Number.isFinite(row.window_ms)||
+         row.window_ms<500||row.window_ms>1800){
         reset();return;
       }
       row.can_refresh=1;
@@ -330,7 +331,7 @@ function receiverHint(pc){
 function observeBuffer(pc,row,quiet,graded=false,udpBurst=false){
   const pair=pairs.get(pc);
   if(!pair?.active||!row)return;
-  if(row.window_ms<500||row.window_ms>1800||!(row.framesDecoded>0)){
+  if(!Number.isFinite(row.window_ms)||row.window_ms<500||row.window_ms>1800||!(row.framesDecoded>0)){
     pair.high=pair.quiet=pair.relief=pair.slowTcp=0;
     return;
   }
