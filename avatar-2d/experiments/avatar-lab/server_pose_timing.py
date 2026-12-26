@@ -95,8 +95,18 @@ def threads_for(number):
     return THREADS[number]
 
 
-async def compare_pair(predictor, number, clips=None):
-    threads = threads_for(number)
+def settings(number, compare_ort):
+    setting = threads_for(number)
+    if type(compare_ort) is not bool:
+        raise ValueError('Expected a single pool experiment')
+    base = dict(trial=number, threads=setting, arm='A' if setting == 2 else 'B')
+    if compare_ort:
+        base.update(threads=2, ort_threads=4 if setting == 4 else 0)
+    return base
+
+
+async def compare_pair(predictor, number, clips=None, *, compare_ort=False):
+    profile = settings(number, compare_ort)
     a, b = fixtures() if clips is None else clips
     check_fixtures(a, b)
     queue = SerialQueue(predictor)
@@ -110,7 +120,7 @@ async def compare_pair(predictor, number, clips=None):
     sessions = await compare(queue, a, 2, visitor=TimedVisitor, factory=stream_routes,
                              offset=2*number, other_clip=b)
     for row in sessions:
-        row.update(trial=number, threads=threads, arm='A' if threads == 2 else 'B')
+        row.update(profile)
     return sessions
 
 
@@ -126,25 +136,34 @@ def resources(worker):
     return cpu, peak
 
 
-async def measure(root, number, clips=None, *, replay=None):
-    threads = threads_for(number)
-    worker = await PoseWorker.start(root, cpu_threads=threads)
+async def measure(root, number, clips=None, *, replay=None, compare_ort=False):
+    profile = settings(number, compare_ort)
+    threads = profile['threads']
+    worker = await PoseWorker.start(root, cpu_threads=threads, limit_ort=bool(profile.get('ort_threads')))
     try:
+        if compare_ort:
+            actual = worker.info.get('ort_threads')
+            require(type(actual) is int and actual == profile['ort_threads']
+                    and worker.info.get('threads') == 2, 'wrong CPU settings')
         before, _ = resources(worker)
         if replay is None:
-            trial = compare_pair(CrossLoop(worker), number, clips)
+            trial = compare_pair(CrossLoop(worker), number, clips, compare_ort=compare_ort)
             rows = await asyncio.to_thread(run_media_loop, asyncio.wait_for(trial, 60))
         else:
             require(clips is None, 'remote input must be generated')
             rows = await replay(number, worker)
         after, peak = resources(worker)
         require(len(rows) == 4 and after >= before and peak > 0, 'incomplete trial')
+        for row in rows:
+            require(all(type(row[k]) is type(v) and row[k] == v for k, v in profile.items()),
+                    'unexpected trial or worker profile')
     finally:
         await worker.close()
         require(worker.closed and not worker.readers
                 and worker.process.returncode == 0, 'worker exit')
     require(worker.sent == 16, 'worker requests')
-    return dict(trial=number, threads=threads, peak_wset_bytes=peak,
+    extra = dict(ort_threads=profile['ort_threads']) if compare_ort else {}
+    return dict(trial=number, threads=threads, peak_wset_bytes=peak, **extra,
                 cpu_ms=round((after-before)*1000, 2), loaded_ms=worker.info['loaded_ms'],
                 requests=worker.sent, sessions=rows)
 
@@ -158,7 +177,7 @@ async def main(args):
         clips = tuple(p.read_bytes() for p in args.synthetic_pair)
         check_fixtures(*clips)
     for i in range(len(THREADS)):
-        data = await measure(args.root, i, clips)
+        data = await measure(args.root, i, clips, compare_ort=args.compare_ort)
         print(json.dumps(data, allow_nan=False), flush=True)
 
 
@@ -166,4 +185,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('--synthetic-pair', type=Path, nargs=2)
+    parser.add_argument('--compare-ort', action='store_true',
+                        help='Compare the ONNX pool only. Do not change PyTorch.')
     asyncio.run(main(parser.parse_args()))

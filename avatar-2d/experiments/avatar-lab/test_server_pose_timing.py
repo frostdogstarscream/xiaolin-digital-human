@@ -82,3 +82,35 @@ class Timings(IsolatedAsyncioTestCase):
                 self.assertEqual(queue.baselines[sha256(clip).digest()], [len(clip)])
             with self.assertRaises(ValueError):
                 await compare_pair(predictor, 1, (clips[0][:64000], clips[1][:64000]))
+
+    def test_settings_change_only_one_pool(self):
+        from server_pose_timing import settings
+        trials = [settings(i, True) for i in range(8)]
+        self.assertEqual([s['threads'] for s in trials], [2]*8)
+        self.assertEqual([s['ort_threads'] for s in trials], [0, 4, 4, 0, 4, 0, 0, 4])
+        self.assertEqual([s['arm'] for s in trials], list('ABBABAAB'))
+        self.assertEqual(settings(1, False), dict(trial=1, threads=4, arm='B'))
+        with self.assertRaises(ValueError):
+            settings(0, 1)
+
+    async def test_replay_profile_and_cleanup(self):
+        from types import SimpleNamespace
+        from server_pose_timing import measure, settings
+        for effective, response, ok in [(4, True, True), (0, True, False), (4, False, False)]:
+            worker = SimpleNamespace(closed=True, readers=set(), sent=16, close=AsyncMock(),
+                                     process=SimpleNamespace(returncode=0),
+                                     info=dict(ort_threads=effective, threads=2, loaded_ms=4))
+            rows = [settings(1, response)] * 4
+            with patch('server_pose_timing.PoseWorker.start', new_callable=AsyncMock) as acquire, \
+                 patch('server_pose_timing.resources', side_effect=[(1, 100), (2, 110)]):
+                acquire.return_value = worker
+                replay = AsyncMock(return_value=rows)
+                if ok:
+                    trials = await measure(None, 1, replay=replay, compare_ort=True)
+                    self.assertEqual((trials['threads'], trials['ort_threads']), (2, 4))
+                    self.assertEqual(trials['cpu_ms'], 1000)
+                else:
+                    with self.assertRaises((ValueError, RuntimeError, KeyError)):
+                        await measure(None, 1, replay=replay, compare_ort=True)
+                acquire.assert_awaited_once_with(None, cpu_threads=2, limit_ort=True)
+                worker.close.assert_awaited_once()
