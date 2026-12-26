@@ -9,6 +9,7 @@ from rtc_outage_audit import observation_summary, trace
 from rtc_path_trial_audit import inspect
 from rtc_refresh_audit import sample, stayed
 from rtc_standby_fixture import clean
+from rtc_standby_turn import confirm
 
 
 PLAN = "c9817da007254ab9926987628b187fff62870c7a3fc03ecb4a339daf46d5b9f7"
@@ -126,7 +127,8 @@ def proof(events, plan, route):
 def validate_session(row, observations):
     stage = row['slot'][1]
     start, end = observations['id'], observations['after']
-    require(start['slot'] == row['slot'] and start['fixture'] == FIXTURES[stage], 'fixture')
+    require(start['slot'] == row['slot'], 'fixture')
+    connections = confirm(start, observations['pre'], observations['post'], stage, FIXTURES[stage])
     site = start['site']['site']
     for snapshot in (start['site'], end['site']):
         require(snapshot['site'] == site and re.fullmatch('[0-9a-f]{12}', site)
@@ -168,7 +170,7 @@ def validate_session(row, observations):
                 last_video_bytes=v['bytesReceived'], last_audio_bytes=a['bytesReceived'],
                 last_decoded=v['framesDecoded'], last_dropped=v.get('framesDropped'),
                 last_freezes=v.get('freezeCount'), last_freeze_ms=v.get('freezeMs'),
-                last_concealed=a.get('concealedSamples'), **evidence, **stats)
+                last_concealed=a.get('concealedSamples'), **evidence, **stats, **connections)
 
 
 def read(folder, row):
