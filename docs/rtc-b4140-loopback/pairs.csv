@@ -1,0 +1,17 @@
+group,mode,first,last,state,fault,axis
+1,direct,C007,C010,incomplete,clean,decoded
+2,udp,C011,C014,incomplete,both,decoded
+3,tcp,C015,C018,incomplete,clean,decoded
+4,tcp,C019,C022,incomplete,both,decoded
+5,rate_only,C023,C026,incomplete,clean,decoded
+6,rate_only,C027,C030,incomplete,both,decoded
+7,weak,C031,C034,incomplete,clean,decoded
+8,weak,C035,C038,incomplete,both,decoded
+9,weak,C039,C042,incomplete,both,decoded
+10,weak,C043,C046,incomplete,clean,decoded
+11,rate_only,C047,C050,incomplete,both,decoded
+12,rate_only,C051,C054,incomplete,clean,decoded
+13,tcp,C055,C058,incomplete,both,decoded
+14,tcp,C059,C062,incomplete,clean,decoded
+15,udp,C063,C066,incomplete,both,decoded
+16,direct,C067,C070,incomplete,clean,decoded
