@@ -9,6 +9,10 @@ function assets(){
   ).replace(/\r\n/g,'\n'));
 }
 function plan(reselection=false){
+  if(reselection==='trace')return [
+    ...['checking','packet','decode','hang'].map(name=>['B','trace-'+name]),
+    ...[...'ABBABAAB'].map(arm=>[arm,'trace-health']),
+    ...Array.from({length:4},()=>['B','trace-health'])];
   if(reselection)return [['B','serial'],['B','late-serial'],
     ...[...'ABBA'].map(arm=>[arm,'recovery']),['B','late-serial'],['B','serial']];
   return [['B','short'],['B','initial-loss'],['B','late-loss'],['B','timeout'],
@@ -28,15 +32,37 @@ async function run([arm,scenario]){
   const valid=()=>q.ws===ws&&q.pc===pc;
   const same=()=>{const {session,avatarId}=q;return ()=>valid()&&q.session===session&&q.avatarId===avatarId;};
   let mask=null,reads=0,first=null,action=null,touched=0;
-  const events=[];
+  const events=[],trace=[],native=[];
+  const diagnostic=scenario.startsWith('trace-');
   const at=()=>Math.round(performance.now()-t);
-  const expire=()=>events.push(at());
+  const expire=()=>{
+    events.push(at());
+    if(diagnostic)native.push({connected:state()==='connected',
+      ice:['connected','completed'].includes(pc.iceConnectionState),frames:trialFrames.length-frames});
+  };
   Object.defineProperty(pc,'connectionState',{configurable:true,get:()=>mask||state()});
   pc.getStats=()=>{
     reads++;first??=at();
     if(action!==null&&scenario==='timeout')return new Promise(()=>{});
     // Leave the real connection and browser statistics untouched. Change
     // one field in a local snapshot, never data returned by the browser.
+    if(diagnostic){
+      if(scenario==='trace-health'||action===null)return read();
+      if(scenario==='trace-hang'){touched++;return new Promise(()=>{});}
+      return read().then(stats=>{
+        const view=new Map(stats);
+        for(const [id,s]of stats){
+          if(scenario==='trace-checking'&&s.type==='candidate-pair'&&s.nominated){
+            view.set(id,{...s,state:'in-progress'});touched++;
+          }else if(scenario==='trace-packet'&&s.type==='inbound-rtp'&&s.kind==='audio'){
+            view.set(id,{...s,packetsReceived:0});touched++;
+          }else if(scenario==='trace-decode'&&s.type==='inbound-rtp'&&s.kind==='video'){
+            view.set(id,{...s,framesDecoded:0});touched++;
+          }
+        }
+        return view;
+      });
+    }
     const late=scenario.startsWith('late-');
     const key=late?scenario.slice(5):scenario;
     if(!['ssrc','clock','serial'].includes(key)||(late?action===null:reads<2))return read();
@@ -59,7 +85,7 @@ async function run([arm,scenario]){
       return view;
     });
   };
-  const deadline=arm==='B' ? AvatarMediaGrace.bind(AvatarTransport,pc,valid,expire,()=>{},same,q,video,video.srcObject)
+  const deadline=arm==='B' ? AvatarMediaGrace.bind(AvatarTransport,pc,valid,expire,()=>{},same,q,video,video.srcObject,globalThis,diagnostic?trace:undefined)
                           : AvatarTransport.peerDeadline(pc,valid,expire,()=>{});
   deadline.observe();
   const frames=trialFrames.length;
@@ -70,21 +96,21 @@ async function run([arm,scenario]){
     if(scenario==='initial-loss'){
       video.srcObject.getAudioTracks()[0].enabled=false;
       action=at();
-    }else if(['late-loss','input','role','control','timeout','late-ssrc','late-clock','late-serial'].includes(scenario)){
+    }else if((diagnostic&&scenario!=='trace-health')||['late-loss','input','role','control','timeout','late-ssrc','late-clock','late-serial'].includes(scenario)){
       await delay(6400-at());action=at();
       if(scenario==='late-loss')video.srcObject.getVideoTracks()[0].stop();
       if(scenario==='input'){q.micDb=-20;deadline.input();}
       if(scenario==='role'){q.avatarId='b';deadline.changeOwner();}
       if(scenario==='control')ws.bufferedAmount=1;
     }
-    const duration=scenario==='short'?2200:scenario==='recovery'?10000:scenario==='hard-cap'?11850:7300;
+    const duration=scenario==='short'?2200:['recovery','trace-health'].includes(scenario)?10000:scenario==='hard-cap'?11850:7300;
     await delay(Math.max(0,duration-at()));
     mask=null;deadline.observe();
     await delay(200);
     const after=reads;
     deadline.close();
     await delay(440);
-    return {arm,scenario,first,reads,events,action,touched,frames:trialFrames.length-frames,live:state()==='connected',
+    return {arm,scenario,...(diagnostic?{trace,native}:{}),first,reads,events,action,touched,frames:trialFrames.length-frames,live:state()==='connected',
             stray:reads-after,micRequests:window.deviceRequests};
   }finally{deadline.close();delete pc.connectionState;}
 }
@@ -93,6 +119,31 @@ function evaluate(row){
   const issues=[];
   const probes=arm==='B'&&!['short','initial-loss'].includes(scenario);
   if(!live||stray||micRequests!==0)issues.push('isolation');
+  if(scenario.startsWith('trace-')){
+    const health=scenario==='trace-health';
+    const expected={'trace-checking':'checking','trace-packet':'audio_packets',
+      'trace-decode':'decode','trace-hang':'read_timeout'}[scenario];
+    const {trace,native}=row;
+    const failures=trace.filter(x=>x.event==='reject');
+    const samples=trace.filter(x=>x.event==='read');
+    if(row.touched!==Number(!health)||native.length!==events.length||native.some(e=>!e.connected||!e.ice))
+      issues.push('snapshot');
+    if(frames<25)issues.push('no motion');
+    if(arm==='A'){
+      if(reads||trace.length||events.length!==1||!(events[0]>=5990&&events[0]<=6200))issues.push('control');
+      return issues;
+    }
+    if(!(first>=4940&&first<5250&&reads>=3&&reads<=17&&trace.length<64&&
+       trace[0]?.event==='start'&&trace.filter(x=>x.event==='extended').length===1&&
+       trace.every((x,i)=>!i||x.at>=trace[i-1].at)))issues.push('trace');
+    if(health){
+      if(events.length||failures.length||trace.at(-1)?.event!=='restored'||
+          samples.length!==reads)issues.push('recovery');
+    }else if(!expected||failures.length!==1||failures[0].reason!==expected||
+        samples.length+1!==reads||events.length!==1||trace.at(-1)?.event!=='expire'||
+        !(action>=6300&&events[0]>=action&&events[0]-action<=650))issues.push('fault');
+    return issues;
+  }
   const early=['ssrc','clock','serial'].includes(scenario);
   const fault=early||['late-ssrc','late-clock','late-serial'].includes(scenario);
   if(row.touched!==Number(fault))issues.push('snapshot');
