@@ -151,11 +151,11 @@ async def receiver():
             raise RuntimeError('receiver_exit')
 
 
-def observe_sender(pc, video, arm):
+def observe_sender(pc, video, arm, *, budget=""):
     # The deployed diagnostics enable the clock only in the TCP slice trial.
     # Attach the same read-only probe explicitly in both local conditions.
     VideoPacer.install(pc,video,smooth=True,fine=True,slice_tcp=arm=='slice',
-                       coalesce=True,trace_sends=True)
+                       coalesce=True,trace_sends=True,repair_budget=budget)
     pacer = pc.video_pacer
     pacer.media_clock = PlayoutClock()
     pacer.media_clock.attach(pacer,pc,video)
@@ -203,7 +203,9 @@ async def release(pc, ice):
     return record
 
 
-async def run(args, debug):
+async def run(args, debug, *, repair=None):
+    if repair is not None:
+        repair.validate(args)
     mode, arm = args.mode, args.arm
     expected = 'tcp' if mode in SHAPED else mode
     gap=getattr(args,'gap',None)
@@ -242,7 +244,10 @@ async def run(args, debug):
     async with AsyncExitStack() as stack:
         relay = server = None
         if expected != 'direct':
-            relay = await stack.enter_async_context(GapRelay(gap) if gap else LabTurn(expected))
+            if repair is not None:
+                relay = await stack.enter_async_context(repair.create(expected))
+            else:
+                relay = await stack.enter_async_context(GapRelay(gap) if gap else LabTurn(expected))
             debug['relay'] = relay.counts
             port = None
             if mode in SHAPED:
@@ -284,7 +289,9 @@ async def run(args, debug):
                 if getattr(video,'_RTCRtpSender__encoder') is not None:
                     raise RuntimeError('busy_sender')
                 setattr(video,'_RTCRtpSender__encoder',encoder)
-            observe_sender(pc,video,arm)
+            if repair is not None:
+                repair.loss.bind(audio, video)
+            observe_sender(pc,video,arm,budget=repair.budget if repair is not None else "")
             with patch('aioice.ice.get_host_addresses',return_value=[LOOP]):
                 await pc.setLocalDescription(await pc.createAnswer())
             sdp = pc.localDescription.sdp
@@ -303,6 +310,8 @@ async def run(args, debug):
                 if 'result' in msg:
                     break
                 path = msg['path']
+                if repair is not None and not snapshots:
+                    repair.loss.begin(perf_counter())
                 if gap and relay and not snapshots:
                     relay.begin()
                 debug['sample'] = len(snapshots)
@@ -373,6 +382,8 @@ async def run(args, debug):
         result['turn'] = relay.counts
         if gap:
             result['holds'] = relay.queue.report()
+    if repair is not None:
+        result["repair"] = repair.report()
     if mode in SHAPED:
         flow, = flows
         result['link'] = flow.wire.snapshot(flow.pauses)
