@@ -39,23 +39,33 @@ def plan():
     return rows
 
 
-def register():
+def specification(study):
+    if study == 'budget':
+        return LOCK, FILES, plan
+    if study == 'history':
+        import rtc_history_lab as history
+        return (history.LOCK, FILES - {LOCK} | {history.LOCK, 'rtc_history_lab.py'}, history.plan)
+    raise ValueError('Unknown repair study')
+
+
+def register(study='budget'):
     buf = io.StringIO()
-    rows = plan()
+    rows = specification(study)[2]()
     writer = csv.DictWriter(buf, fieldnames=list(rows[0]), lineterminator='\n')
     writer.writeheader()
     writer.writerows(rows)
     return buf.getvalue()
 
 
-def pack(card, clip, dest):
+def pack(card, clip, dest, *, study='budget'):
+    lock, files, _ = specification(study)
     root = HERE.parents[2]
     gateway = root / 'avatar-2d/experiments/qwen-realtime-v2'
-    paths = {'card.mp4': card, 'year.pcm': clip, LOCK: root/'docs'/LOCK,
+    paths = {'card.mp4': card, 'year.pcm': clip, lock: root/'docs'/lock,
              'encoder50.py': gateway.parent/'presenter-50fps/encoder50.py'}
-    for name in FILES:
+    for name in files:
         paths.setdefault(name, (gateway if name in kit.GATEWAY else HERE)/name)
-    kit.check(paths[LOCK].read_text('utf8') == register(), 'Wrong plan')
+    kit.check(paths[lock].read_text('utf8') == register(study), 'Wrong plan')
     pins = {name: kit.fingerprint(paths[name]) for name in sorted(paths)}
     kit.check(kit.MEDIA.items() <= pins.items(), 'Unknown calibration file')
     with ZipFile(dest, 'x', ZIP_DEFLATED, compresslevel=6) as z:
@@ -65,10 +75,11 @@ def pack(card, clip, dest):
     return pins
 
 
-def verified(root=HERE):
+def verified(root=HERE, *, study='budget'):
+    lock, files, _ = specification(study)
     pins = json.loads((root/'pins.json').read_bytes())
-    kit.check(set(pins) == FILES and kit.MEDIA.items() <= pins.items(), 'Incomplete kit')
-    kit.check((root/LOCK).read_text('utf8') == register(), 'Unregistered plan')
+    kit.check(set(pins) == files and kit.MEDIA.items() <= pins.items(), 'Incomplete kit')
+    kit.check((root/lock).read_text('utf8') == register(study), 'Unregistered plan')
     for name in pins:
         kit.check((root/name).is_file() and not (root/name).is_symlink()
                   and kit.fingerprint(root/name) == pins[name], 'Changed component')
@@ -77,7 +88,11 @@ def verified(root=HERE):
 
 def worker(item):
     import rtc_lab
-    trial = RepairTrial(item['arm'], item['mode'], item['fault'])
+    if 'history' in item:
+        from rtc_history_lab import HistoryTrial
+        trial = HistoryTrial(item)
+    else:
+        trial = RepairTrial(item['arm'], item['mode'], item['fault'])
     args = SimpleNamespace(mode=item['mode'], arm=item['config'], duration=int(item['seconds']),
                            profile=None, fixture=None, variant=None, card=HERE/'card.mp4', clip=HERE/'year.pcm')
     debug = {}
@@ -95,13 +110,13 @@ def worker(item):
     return 0
 
 
-def execute(slot):
-    pins = verified()
-    item, = (p for p in plan() if p['slot'] == slot)
+def execute(slot, *, study='budget'):
+    pins = verified(study=study)
+    item, = (p for p in specification(study)[2]() if p['slot'] == slot)
     hardware = kit.gpu()
     start = time.time()
     try:
-        run = subprocess.run([sys.executable, '-B', '-X', 'utf8', __file__, 'worker', slot],
+        run = subprocess.run([sys.executable, '-B', '-X', 'utf8', __file__, '--study', study, 'worker', slot],
                              cwd=HERE, capture_output=True, timeout=90, stdin=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         data = json.loads(run.stdout)
@@ -118,25 +133,30 @@ def execute(slot):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--study', choices=['budget', 'history'], default='budget')
     subs = parser.add_subparsers(dest='action', required=True)
     packer = subs.add_parser('pack')
     for key in ('card', 'clip', 'dest'):
         packer.add_argument(key, type=Path)
     for op in ('worker', 'run'):
         sub = subs.add_parser(op)
-        sub.add_argument('slot', choices=[x['slot'] for x in plan()])
+        sub.add_argument('slot')
         if op == 'run':
             sub.add_argument('folder', type=Path)
     args = parser.parse_args()
     if args.action == 'pack':
-        pack(args.card, args.clip, args.dest)
+        pack(args.card, args.clip, args.dest, study=args.study)
         return 0
+    row = next((x for x in specification(args.study)[2]() if x['slot'] == args.slot), None)
+    if row is None:
+        parser.error('Unregistered slot for this study')
     if args.action == 'worker':
-        return worker(next(x for x in plan() if x['slot'] == args.slot))
+        verified(study=args.study)
+        return worker(row)
     path = args.folder/(args.slot+'.json')
     if path.exists():
         raise FileExistsError(path.name)
-    result = execute(args.slot)
+    result = execute(args.slot, study=args.study)
     with path.open('x', encoding='utf8') as f:
         json.dump(result, f, separators=(',', ':'), allow_nan=False)
     return result['rc']

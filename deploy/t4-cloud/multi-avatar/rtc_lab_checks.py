@@ -119,6 +119,56 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await pc.close()
 
+
+    async def test_loss_history_and_pacer_are_scoped_to_one_peer(self):
+        from time import perf_counter
+        from aiortc import (RTCPeerConnection, RTCConfiguration, RTCBundlePolicy,
+                            AudioStreamTrack, VideoStreamTrack, rtcrtpsender)
+        from aiortc.rtp import RtpPacket, RtcpRtpfbPacket, RTCP_RTPFB_NACK
+        from rtc_history_lab import HistoryTrial, plan
+        for item in (plan()[0], plan()[1], plan()[4]):
+            with patch.object(rtcrtpsender, 'RTP_HISTORY_SIZE', 512):
+                pc = RTCPeerConnection(RTCConfiguration(iceServers=[], bundlePolicy=RTCBundlePolicy.MAX_BUNDLE))
+                try:
+                    audio = pc.addTrack(AudioStreamTrack())
+                    video = pc.addTrack(VideoStreamTrack())
+                    delivered = []
+
+                    async def send(data):
+                        delivered.append(data)
+
+                    video.transport._send_rtp = send
+                    video._RTCRtpSender__rtx_payload_type = 102
+                    trial = HistoryTrial(item)
+                    trial.loss.bind(audio, video)
+                    trial.install(pc, video, observe_sender)
+                    self.assertEqual(rtcrtpsender.RTP_HISTORY_SIZE, trial.history)
+                    pc.video_pacer.observe_path({'route_id': 3})
+                    now = perf_counter()
+                    trial.loss.begin(now-2.01)
+                    h = video._RTCRtpSender__rtp_history
+                    for i in range(602):
+                        seq = (65535+i) % 65536
+                        p = RtpPacket(payload_type=101, sequence_number=seq, timestamp=0,
+                                      ssrc=video._ssrc, payload=b'X'*900)
+                        h[seq % trial.history] = p
+                        if not i:
+                            self.assertTrue(trial.loss.discard(now, p.serialize()))
+                    pc.video_pacer.last_seq = 600
+                    nack = RtcpRtpfbPacket(fmt=RTCP_RTPFB_NACK, ssrc=32, media_ssrc=video._ssrc, lost=[65535])
+                    await video._handle_rtcp_packet(nack)
+                    trial.end_sample()
+                    row, = trial.report()['trace']['packets']
+                    self.assertEqual((row['first_age'], row['extended']), (601, 1))
+                    self.assertEqual(row['first_hit'], int(trial.history == 1024))
+                    self.assertEqual(len(delivered), row['first_hit'])
+                    self.assertEqual(pc.video_pacer.snapshot()['history_misses'], 1-row['first_hit'])
+                    pc.video_pacer.detach(pc)
+                    self.assertNotIn('_retransmit', vars(video))
+                    self.assertIs(video.transport._send_rtp, send)
+                finally:
+                    await pc.close()
+
     async def test_pending_udp_close(self):
         class Peer(asyncio.DatagramProtocol):
             def __init__(self):

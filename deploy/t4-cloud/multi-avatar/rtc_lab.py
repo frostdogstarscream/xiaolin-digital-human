@@ -291,7 +291,9 @@ async def run(args, debug, *, repair=None):
                 setattr(video,'_RTCRtpSender__encoder',encoder)
             if repair is not None:
                 repair.loss.bind(audio, video)
-            observe_sender(pc,video,arm,budget=repair.budget if repair is not None else "")
+                repair.install(pc, video, observe_sender)
+            else:
+                observe_sender(pc,video,arm)
             with patch('aioice.ice.get_host_addresses',return_value=[LOOP]):
                 await pc.setLocalDescription(await pc.createAnswer())
             sdp = pc.localDescription.sdp
@@ -340,6 +342,8 @@ async def run(args, debug, *, repair=None):
                 if encoder:
                     snapshot.update(encoder.snapshot())
                 snapshots.append(snapshot)
+                if repair is not None and len(snapshots) == args.duration + 1:
+                    repair.end_sample()
                 debug['stage'] = 'media'
             result = msg['result']
             if profile:

@@ -74,7 +74,7 @@ def summary(data, item):
 RECIPE = '3f134aa90b01e6727dc89fe384370e456d578531b3677dfcf4a2e48288f221e7'
 
 
-def evidence(root, schedule, recipe=RECIPE):
+def evidence(root, schedule, recipe=RECIPE, *, components=FILES, reviewer=summary):
     expected = [r['slot'] + '.json' for r in schedule]
     files = sorted(root.iterdir())
     require([p.name for p in files] == expected[:len(files)], 'Missing or unexpected slot')
@@ -88,31 +88,33 @@ def evidence(root, schedule, recipe=RECIPE):
         require(r['item'] == item and r['slot'] == item['slot'], 'Wrong label')
         pins = r['files']
         digest = sha256(json.dumps(pins, sort_keys=True).encode()).hexdigest()
-        require(set(pins) == FILES and digest == recipe and kit.MEDIA.items() <= pins.items(),
+        require(set(pins) == components and digest == recipe and kit.MEDIA.items() <= pins.items(),
                 'Source or calibration mismatch')
         require(number(r['start']) and number(r['elapsed']) and r['elapsed'] > 0 and
                 (prior is None or r['start'] >= prior - .002), 'Concurrent or reordered runs')
         prior = r['start'] + r['elapsed']
         records[item['slot']] = r
-        runs.append(mark(item, r, (digest, sha256(raw).hexdigest()), reviewer=summary))
+        runs.append(mark(item, r, (digest, sha256(raw).hexdigest()), reviewer=reviewer))
     runs.extend(dict(r, state='missing') for r in schedule[len(runs):])
     return runs, records
 
 
-def contrasts(runs):
+def contrasts(runs, *, probe_count=len(PROBES), extra=()):
     from rtc_lab_audit import group_summary
-    main = runs[len(PROBES):]
+    main = runs[probe_count:]
     pairs = group_summary(main)
     for i, group in enumerate(pairs):
         block = main[4*i:4*i+4]
         fault, = {r['fault'] for r in block}
         group['fault'] = fault
+        if 'axis' in block[0]:
+            group['axis'], = {r['axis'] for r in block}
         if group['state'] != 'paired':
             continue
         for key in ('removed', 'nack_requests', 'history_misses', 'nack_coalesced',
                     'budget_first', 'budget_repeat', 'budget_tcp_repeat', 'budget_excess',
                     'budget_skipped', 'budget_excess_bytes', 'rtx_seen', 'tx_repairs',
-                    'retransmittedPacketsReceived', 'nackCount', 'pliCount', 'before_shaper_gaps'):
+                    'retransmittedPacketsReceived', 'nackCount', 'pliCount', 'before_shaper_gaps', *extra):
             if all(count(row.get(key)) for row in block):
                 a = median([block[0][key], block[3][key]])
                 b = median([block[1][key], block[2][key]])
@@ -139,13 +141,17 @@ def windows(item, data):
 
 
 def audit(root, dest):
+    runs, records = evidence(root, plan())
+    return export_tables(runs, records, dest)
+
+
+def export_tables(runs, records, dest, *, probe_count=len(PROBES), extra=()):
     from rtc_display_audit import measure as display
     from rtc_lab_audit import write_csv
     from rtc_lab_playout import export, display_table
-    runs, records = evidence(root, plan())
-    if len(records) > len(PROBES):
-        require(all(r['state'] == 'measured' for r in runs[:len(PROBES)]), 'Unverified probes')
-    pairs = contrasts(runs)
+    if len(records) > probe_count:
+        require(all(r['state'] == 'measured' for r in runs[:probe_count]), 'Unverified probes')
+    pairs = contrasts(runs, probe_count=probe_count, extra=extra)
     seconds, gaps, bursts = [], [], []
     for item in runs:
         if item['state'] in ('measured', 'partial'):

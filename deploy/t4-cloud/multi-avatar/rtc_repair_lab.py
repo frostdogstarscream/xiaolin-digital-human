@@ -174,6 +174,12 @@ class RepairTrial:
         self.proxy = relay(kind, self.loss)
         return self.proxy
 
+    def install(self, pc, video, attach):
+        attach(pc, video, 'slice', budget=self.budget)
+
+    def end_sample(self):
+        """Optional trace boundary, before releasing the peer."""
+
     def report(self):
         loss = self.loss
         return dict(budget=self.budget, fault=self.fault, video=loss.video, rtx=loss.rtx,
