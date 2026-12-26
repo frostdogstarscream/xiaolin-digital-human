@@ -61,7 +61,8 @@ async function start(){
   await wait(()=>window.trialFrames.length>5);
 }
 
-(async()=>{
+module.exports={start};
+if(require.main===module)(async()=>{
   const browser=await chromium.launch({channel:'msedge',headless:true,args:['--disable-background-networking','--no-first-run','--mute-audio','--autoplay-policy=no-user-gesture-required']});
   try{
     const page=await browser.newPage();
