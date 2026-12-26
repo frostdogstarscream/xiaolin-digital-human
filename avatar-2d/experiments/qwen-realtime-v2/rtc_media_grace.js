@@ -27,7 +27,14 @@ function capture(stats, video, at){
   const counts=[a.bytesReceived,a.packetsReceived,v.bytesReceived,v.packetsReceived,v.framesDecoded,
                 q.totalVideoFrames-q.droppedVideoFrames];
   if(!counts.every(value)||!Number.isFinite(at))return null;
-  return {at,path,counts};
+  // A retained RTCStats ID alone does not prove that the same media
+  // source is still live. Reject an SSRC change or cached report even
+  // when the JS polling clock and byte counters keep advancing.
+  const sources=[a,v];
+  if(!sources.every(x=>value(x.ssrc)&&x.ssrc<=0xffffffff&&
+      Number.isFinite(x.timestamp)&&x.timestamp>=0))return null;
+  return {at,path:[...path,...sources.map(x=>x.ssrc)],
+          counts:[...counts,...sources.map(x=>x.timestamp)]};
 }
 function progress(a,b){
   return !!a&&!!b&&b.at-a.at>=180&&b.at-a.at<=620&&

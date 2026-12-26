@@ -570,7 +570,8 @@ async function standby(options={}){
       {id:'t',type:'transport',dtlsState:'connected',selectedCandidatePairId:'pair'},
       {id:'pair',type:'candidate-pair',nominated:true,state:'succeeded',localCandidateId:'l',remoteCandidateId:'r'},
       ...tracks.map(({kind})=>({id:kind,kind,type:'inbound-rtp',transportId:'t',
-        bytesReceived:n*50,packetsReceived:n,framesDecoded:n}))
+        bytesReceived:n*50,packetsReceived:n,framesDecoded:n,
+        ssrc:kind==='audio'?1:2,timestamp:n*400}))
     ].map(r=>[r.id,r]));
   };
   return Object.assign(b,{pc,ws,video,tracks,reads:()=>n});
@@ -678,5 +679,38 @@ test('loss after extension exits once, even if a late event or a second owner fo
     await b.advance(1500);await b.ready();await b.advance(25000);
     assert.equal(b.signals.length,2);
     assert.equal(b.demo.pc.closed,0);
+  }
+});
+
+test('retained RTP statistics IDs cannot conceal replacement of a media source or old report',async()=>{
+  for(const key of ['audio','video'])for(const field of ['ssrc','timestamp']){
+    for(const early of [false,true]){
+      const b=await standby();
+      const original=b.pc.getStats;
+      let readings=0;
+      b.pc.getStats=async()=>{
+        const map=await original();
+        const row=map.get(key);
+        if(++readings>=(early?2:5))row[field]=field==='ssrc'?1234:0;
+        return map;
+      };
+      change(b,'disconnected');
+      await b.advance(early?5999:6300);assert.equal(b.pc.closed,0);
+      await b.advance(early?1:620);assert.equal(b.pc.closed,1,key+':'+field);
+    }
+  }
+});
+
+test('ambiguous source identity, timestamps and invalid receiver counters keep the six-second bound',async()=>{
+  for(const [key,value]of [['ssrc',null],['ssrc',-1],['ssrc',2**32],['ssrc','1'],['ssrc',NaN],
+    ['timestamp',NaN],['timestamp',-100],['timestamp',Infinity],['timestamp',null],['timestamp','5000'],
+    ['packetsReceived',-1],['framesDecoded',1.2]]){
+    const b=await standby(),read=b.pc.getStats;
+    b.pc.getStats=async()=>{
+      const map=await read();
+      map.get('video')[key]=value;
+      return map;
+    };
+    change(b,'disconnected');await b.advance(6000);assert.equal(b.pc.closed,1);
   }
 });

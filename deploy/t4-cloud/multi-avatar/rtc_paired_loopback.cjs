@@ -11,7 +11,8 @@ function assets(){
 function plan(){
   return [['B','short'],['B','initial-loss'],['B','late-loss'],['B','timeout'],
     ['B','input'],['B','role'],['B','control'],['B','hard-cap'],
-    ...[...'ABBA'].map(arm=>[arm,'recovery'])];
+    ...[...'ABBA'].map(arm=>[arm,'recovery']),
+    ...['ssrc','clock','late-ssrc','late-clock'].map(name=>['B',name])];
 }
 async function run([arm,scenario]){
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -24,7 +25,7 @@ async function run([arm,scenario]){
   const {ws}=q;
   const valid=()=>q.ws===ws&&q.pc===pc;
   const same=()=>{const {session,avatarId}=q;return ()=>valid()&&q.session===session&&q.avatarId===avatarId;};
-  let mask=null,reads=0,first=null,action=null;
+  let mask=null,reads=0,first=null,action=null,touched=0;
   const events=[];
   const at=()=>Math.round(performance.now()-t);
   const expire=()=>events.push(at());
@@ -32,7 +33,21 @@ async function run([arm,scenario]){
   pc.getStats=()=>{
     reads++;first??=at();
     if(action!==null&&scenario==='timeout')return new Promise(()=>{});
-    return read();
+    // Leave the real connection and browser statistics untouched. Change
+    // one field in a local snapshot, never data returned by the browser.
+    const late=scenario.startsWith('late-');
+    const key=late?scenario.slice(5):scenario;
+    if(!['ssrc','clock'].includes(key)||(late?action===null:reads<2))return read();
+    return read().then(stats=>{
+      const view=new Map(stats);
+      const kind=(key==='ssrc')!==late?'audio':'video';
+      for(const [id,sample]of stats){
+        if(sample.type!=='inbound-rtp'||sample.kind!==kind)continue;
+        const replacement=key==='ssrc'?{ssrc:(sample.ssrc+1)>>>0}:{timestamp:0};
+        view.set(id,{...sample,...replacement});touched++;
+      }
+      return view;
+    });
   };
   const deadline=arm==='B' ? AvatarMediaGrace.bind(AvatarTransport,pc,valid,expire,()=>{},same,q,video,video.srcObject)
                           : AvatarTransport.peerDeadline(pc,valid,expire,()=>{});
@@ -45,7 +60,7 @@ async function run([arm,scenario]){
     if(scenario==='initial-loss'){
       video.srcObject.getAudioTracks()[0].enabled=false;
       action=at();
-    }else if(['late-loss','input','role','control','timeout'].includes(scenario)){
+    }else if(['late-loss','input','role','control','timeout','late-ssrc','late-clock'].includes(scenario)){
       await delay(6400-at());action=at();
       if(scenario==='late-loss')video.srcObject.getVideoTracks()[0].stop();
       if(scenario==='input'){q.micDb=-20;deadline.input();}
@@ -59,7 +74,7 @@ async function run([arm,scenario]){
     const after=reads;
     deadline.close();
     await delay(440);
-    return {arm,scenario,first,reads,events,action,frames:trialFrames.length-frames,live:state()==='connected',
+    return {arm,scenario,first,reads,events,action,touched,frames:trialFrames.length-frames,live:state()==='connected',
             stray:reads-after,micRequests:window.deviceRequests};
   }finally{deadline.close();delete pc.connectionState;}
 }
@@ -68,14 +83,17 @@ function evaluate(row){
   const issues=[];
   const probes=arm==='B'&&!['short','initial-loss'].includes(scenario);
   if(!live||stray||micRequests!==0)issues.push('isolation');
-  if(probes ? !(first>=4940&&first<5250&&reads>=3&&reads<=17) : reads!==0)issues.push('probes');
+  const early=['ssrc','clock'].includes(scenario);
+  const fault=early||['late-ssrc','late-clock'].includes(scenario);
+  if(row.touched!==Number(fault))issues.push('snapshot');
+  if(probes ? !(first>=4940&&first<5250&&(early?reads===2:reads>=3&&reads<=17)) : reads!==0)issues.push('probes');
   if(frames<25)issues.push('no motion');
   const at=events[0];
   if(scenario==='short'||(arm==='B'&&scenario==='recovery')){
     if(events.length)issues.push('unexpected reconnect');
   }else{
     if(events.length!==1)issues.push('retry count');
-    if(arm==='A'||scenario==='initial-loss'){
+    if(arm==='A'||scenario==='initial-loss'||early){
       if(!(at>=5990&&at<=6200))issues.push('deadline');
     }else if(scenario==='hard-cap'){
       if(!(at>=11490&&at<=11700))issues.push('limit');
