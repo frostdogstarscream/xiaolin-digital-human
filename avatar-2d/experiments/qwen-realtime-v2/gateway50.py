@@ -2200,6 +2200,8 @@ class Gateway:
                     config['stallCooldown'] = True
                 if self.transport.peer_deadline:
                     config['peerDeadline'] = True
+                    if getattr(self.transport,'media_grace',False) and request.remote=='127.0.0.1':
+                        config['mediaGrace'] = True
                 if self.transport.standby_release:
                     config['standbyRelease'] = True
                 if self.transport.stats_timeout:
@@ -2354,6 +2356,8 @@ async def main(*,knowledge_backends=None,identity_resolver=None):
     async def gone(request):raise web.HTTPGone()
     # Load matching HTML and scripts once, so a reconnect cannot mix releases.
     scripts=('rtc_transport.js','performance_monitor.js','capture_session.js','demo.js')
+    if getattr(gateway.transport,'media_grace',False):
+        scripts=('rtc_media_grace.js',)+scripts
     if getattr(gateway,'path_proof',None):
         scripts=('rtc_path_proof.js',)+scripts
     script_bytes=b'\n'.join((HERE/name).read_bytes() for name in scripts)

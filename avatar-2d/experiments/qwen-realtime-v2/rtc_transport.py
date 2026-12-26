@@ -38,6 +38,7 @@ class TransportPolicy:
     send_time: str = ''
     repair_burst: str = ''
     peer_deadline: bool = False
+    media_grace: bool = False
     wake_delivery: bool = False
     rate_exposure: bool = False
     repair_budget: str = ''
@@ -77,6 +78,12 @@ class TransportPolicy:
         if deadline and (deadline!='1' or recovery!='1' or not bundle_host or watch or release
                          or env.get('AVATAR_RTC_PATH_PROOF')):
             raise ValueError('Isolate the media connection deadline trial')
+        grace = env.get('AVATAR_RTC_MEDIA_GRACE','') if trial=='b3' else ''
+        if grace and (grace!='1' or deadline!='1' or any(env.get('AVATAR_RTC_'+key) for key in (
+                'MAIN', 'RATE_METER', 'RATE_EXPOSURE', 'MEDIA_CLOCK', 'PLAYOUT_METER',
+                'FRAME_PAIRS', 'WAKE_DELIVERY', 'SEND_TIME', 'REPAIR_BURST', 'REPAIR_BUDGET',
+                'INITIAL_ROUTE', 'REPAIR_REFS', 'STALL_COOLDOWN', 'OPUS'))):
+            raise ValueError('Isolate the paired-media grace trial')
         cooldown = env.get('AVATAR_RTC_STALL_COOLDOWN','') if trial=='b3' else ''
         if cooldown and (cooldown!='1' or recovery!='1' or not bundle_host or watch or release
                          or deadline or env.get('AVATAR_RTC_PATH_PROOF')):
@@ -161,6 +168,7 @@ class TransportPolicy:
                    repair_meter=bool(meter),
                    relay_recovery=bool(recovery), stats_timeout=bool(watch), stall_cooldown=bool(cooldown),
                    standby_release=bool(release), verified_release=verified, peer_deadline=bool(deadline),
+                   media_grace=bool(grace),
                    main_trial=bool(main), rate_meter=bool(rates), media_clock=bool(clock),
                    rate_exposure=bool(exposure), repair_budget=budget, initial_route=initial, repair_refs=refs,
                    wake_delivery=bool(wake_delivery), playout_meter=bool(playout), frame_pairs=bool(pairs), send_time=send_time, repair_burst=burst,
@@ -196,6 +204,7 @@ class TransportPolicy:
                     **({'relay_recovery': True} if self.relay_recovery else {}),
                     **({'stats_timeout': True} if self.stats_timeout else {}),
                     **({'peer_deadline': True} if self.peer_deadline else {}),
+                    **({'media_grace': True} if self.media_grace else {}),
                     **({'stall_cooldown': True} if self.stall_cooldown else {}),
                     **({'standby_release': True} if self.standby_release else {}),
                     **({'verified_release': True} if self.verified_release else {}),

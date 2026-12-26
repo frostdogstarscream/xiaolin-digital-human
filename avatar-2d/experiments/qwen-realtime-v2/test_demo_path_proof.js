@@ -27,7 +27,7 @@ const mockSdp=['m=application 9 UDP/DTLS/SCTP webrtc-datachannel','a=mid:0','a=i
   'a=ice-pwd:'+'y'.repeat(24),'a=fingerprint:sha-256 '+'AC:'.repeat(31)+'AC',
   'a=candidate:1 1 udp 123 127.0.0.1 30303 typ host'].join('\r\n')+'\r\n';
 
-function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,module=true,pinned=false,deadline=false,playoutMeter=false}={}){
+function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,module=true,pinned=false,deadline=false,grace=false,playoutMeter=false}={}){
   const empty=()=>{},elements=new Map(),timers=new Map(),visible=new Set();
   const signals=[],streams=[],preflights=[],offers=[];
   let now=0,counter=0,nextTicket=0;
@@ -58,6 +58,7 @@ function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,modul
   const config={smartRouting:true,relayRecovery:recovery,retryConnectedMedia:true,
     iceServers:[{urls:['stun:127.0.0.1:31200','turn:127.0.0.1:31201?transport=udp','turn:127.0.0.1:31202?transport=tcp']}]};
   if(deadline)config.peerDeadline=deadline;
+  if(grace)config.mediaGrace=grace;
   if(proof)config.pathProof=true;
   if(playoutMeter)config.playoutMeter=playoutMeter;
   class Wire {
@@ -122,6 +123,7 @@ function browser({origin='https://127.0.0.1:6445',proof=true,recovery=true,modul
   context.window=context;
   vm.runInContext(read('rtc_transport.js'),context);
   if(module)vm.runInContext(read('rtc_path_proof.js'),context);
+  if(module&&grace)vm.runInContext(read('rtc_media_grace.js'),context);
   const net={direct:false,relay:true};
   context.AvatarTransport.probeUdp=async()=>net.direct;
   context.AvatarTransport.probeUdpRelay=async()=>net.relay;
@@ -546,4 +548,135 @@ test('a local role change also cancels verified-path evidence before the server 
   await b.reply(await b.begin());
   assert.equal(pc.closed,1);
   b.context.releaseMedia();
+});
+
+// Real page handlers with a deterministic two-track source. No camera or mic.
+async function standby(options={}){
+  const b=browser({proof:false,deadline:true,grace:true,...options});
+  const ws=await b.ready();
+  ws.bufferedAmount=0;
+  const pc=b.demo.pc,video=b.context.document.querySelector('#avatar');
+  assert(!('mediaGrace' in pc.policy));
+  const tracks=['audio','video'].map(kind=>({kind,readyState:'live',enabled:true,muted:false}));
+  let n=0;
+  Object.assign(video,{ownerDocument:b.context.document,paused:false,ended:false,readyState:4,
+    getVideoPlaybackQuality:()=>({totalVideoFrames:n,droppedVideoFrames:0})});
+  video.srcObject.getTracks=()=>tracks;
+  pc.getReceivers=()=>tracks.map(track=>({track}));
+  pc.iceConnectionState='completed';
+  pc.getStats=async()=>{
+    ++n;
+    return new Map([
+      {id:'t',type:'transport',dtlsState:'connected',selectedCandidatePairId:'pair'},
+      {id:'pair',type:'candidate-pair',nominated:true,state:'succeeded',localCandidateId:'l',remoteCandidateId:'r'},
+      ...tracks.map(({kind})=>({id:kind,kind,type:'inbound-rtp',transportId:'t',
+        bytesReceived:n*50,packetsReceived:n,framesDecoded:n}))
+    ].map(r=>[r.id,r]));
+  };
+  return Object.assign(b,{pc,ws,video,tracks,reads:()=>n});
+}
+
+test('only an explicit isolated paired-media trial may hold a playing peer beyond 6s',async()=>{
+  for(const options of [{grace:false},{grace:1},{module:false},{origin:'https://example.invalid'},
+                        {recovery:false},{deadline:false},{}]){
+    const b=await standby(options);
+    await b.advance(25000);
+    assert.equal(b.reads(),0);
+    change(b,'disconnected');
+    await b.advance(10000);
+    const active=!Object.keys(options).length;
+    assert.equal(b.pc.closed,+!active,JSON.stringify(options));
+    assert.equal(b.reads(),active?13:0);
+    if(active){
+      assert.equal(b.demo.ready,false);
+      change(b,'connected');await b.advance(30000);
+      assert.equal(b.demo.ready,true);
+      assert.equal(b.signals.length,1);
+      assert.equal(b.reads(),13);
+    }
+  }
+});
+
+test('a disabled track, bad candidate, non-idle state, or stalled sample keeps the original deadline',async()=>{
+  for(const damage of [
+    b=>{b.video.paused=true;}, b=>{b.tracks[0].muted=true;}, b=>{b.tracks[1].enabled=false;},
+    b=>{b.video.srcObject={};},b=>{b.demo.provider=true;},b=>{b.demo.wakeState='checking';},
+    b=>{b.demo.thinking=true;},b=>{b.demo.listening=false;}, b=>{b.ws.bufferedAmount=1;},
+    b=>{b.ws.readyState=3;},b=>{b.visibility(true);},b=>{b.pc.iceConnectionState='disconnected';},
+    b=>{b.pc.getStats=()=>new Promise(()=>{});},
+    b=>{b.pc.getStats=()=>Promise.reject(Error('unknown'));},
+    ...['audio','video','pair','t'].map(id=>b=>{
+      const read=b.pc.getStats;
+      b.pc.getStats=async()=>{const s=await read();s.delete(id);return s;};
+    })
+  ]){
+    const b=await standby();
+    change(b,'disconnected');await b.advance(5100);damage(b);
+    change(b,'connecting');await b.advance(899);assert.equal(b.pc.closed,0);
+    await b.advance(1);assert.equal(b.pc.closed,1,String(damage));
+  }
+});
+
+test('input and role changes revoke a grant; repeated role changes cannot postpone a pending deadline',async()=>{
+  for(const late of [false,true])for(const input of [false,true]){
+    const b=await standby();
+    asCharacter(b,'fixture-a');
+    await vm.runInContext('startMic()',b.context);
+    b.demo.listening=true;
+    change(b,'disconnected');await b.advance(late?7000:5300);
+    assert.equal(b.pc.closed,0);
+    if(input)b.context.capture.active.volume(-20);
+    else asCharacter(b,'fixture-b');
+    if(!late){
+      asCharacter(b,'fixture-a');
+      change(b,'connecting');await b.advance(699);assert.equal(b.pc.closed,0);
+      await b.advance(1);
+    }
+    assert.equal(b.pc.closed,1);
+    await b.advance(1500);await b.ready();await b.advance(25000);
+    assert.equal(b.signals.length,2);
+    assert.equal(b.demo.pc.closed,0);
+  }
+});
+
+test('a pending stat cannot grant time to another role on the same live peer',async()=>{
+  const b=await standby();
+  asCharacter(b,'fixture-a');
+  const read=b.pc.getStats;
+  let release;
+  b.pc.getStats=()=>new Promise(ok=>{release=async()=>ok(await read());});
+  change(b,'disconnected');await b.advance(5000);
+  asCharacter(b,'fixture-b');await release();await defer();
+  b.pc.getStats=read;
+  await b.advance(1000);
+  assert.equal(b.pc.closed,1);
+  assert.equal(b.reads(),1);
+});
+
+test('fresh checks after a new role and a second outage still have an 11.5s absolute cap',async()=>{
+  const b=await standby();
+  change(b,'disconnected');await b.advance(8000);change(b,'connected');
+  asCharacter(b,'fixture-b');
+  change(b,'disconnected');await b.advance(11499);
+  assert.equal(b.pc.closed,0);
+  await b.advance(1);assert.equal(b.pc.closed,1);
+  assert.equal(b.ws.closed,1);
+});
+
+test('loss after extension exits once, even if a late event or a second owner follows',async()=>{
+  for(const kind of ['failed','stall','hang','audio','pair','display']){
+    const b=await standby();
+    change(b,'disconnected');await b.advance(6300);
+    assert.equal(b.pc.closed,0);
+    if(kind==='failed')b.pc.fail();
+    if(kind==='stall')b.video.getVideoPlaybackQuality=()=>({totalVideoFrames:4,droppedVideoFrames:0});
+    if(kind==='hang')b.pc.getStats=()=>new Promise(()=>{});
+    if(kind==='audio')b.tracks[0].muted=true;
+    if(kind==='pair')b.pc.iceConnectionState='failed';
+    if(kind==='display')b.visibility(true);
+    await b.advance(620);assert.equal(b.pc.closed,1,kind);
+    await b.advance(1500);await b.ready();await b.advance(25000);
+    assert.equal(b.signals.length,2);
+    assert.equal(b.demo.pc.closed,0);
+  }
 });

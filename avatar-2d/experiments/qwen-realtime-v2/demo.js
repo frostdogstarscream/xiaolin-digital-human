@@ -270,6 +270,7 @@ function applyAvatarState(avatarId,avatarsCatalog,voice,firstEvent=null){
   const prevAid=demo.avatarId;
   if(aid!==prevAid)clearConversation(firstEvent);
   demo.avatarId=aid;
+  if(aid!==prevAid)demo.peerDeadline?.changeOwner?.();
   const info=(demo.avatarsCatalog||[]).find(a=>a.id===aid)||null;
   demo.activeAvatarInfo=info;
   const name=info?.name||(aid==='peizong'?'范晓晴':'小霖');
@@ -1014,7 +1015,7 @@ async function tryAutoEnterHolo(){
 async function connectRtc(prepareVideo=false){
   const owner=demo.ws;
   const responseConfig=await fetch('/api/rtc-config');if(!responseConfig.ok)throw Error('媒体配置读取失败：'+responseConfig.status);
-  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,playoutMeter,framePairs,wakeDelivery,standbyRelease,pathProof,peerDeadline,mainTrial,initialRoute,stallCooldown,...config}=await responseConfig.json();
+  const {playoutMs,retryConnectedMedia,preferUdpRelay,adaptivePlayout,smartRouting,tcpBuffer,relayRecovery,statsTimeout,playoutMeter,framePairs,wakeDelivery,standbyRelease,pathProof,peerDeadline,mediaGrace,mainTrial,initialRoute,stallCooldown,...config}=await responseConfig.json();
   if(owner!==demo.ws||leaving)return;
   $('#connect-banner')?.classList.remove('hidden');
   const route=new URLSearchParams(location.search).get('rtc_route');
@@ -1073,10 +1074,14 @@ async function connectRtc(prepareVideo=false){
   pc.ontrack=event=>{if(demo.pc!==pc)return;media.addTrack(event.track);
     AvatarTransport.bindReceiver(pc,event.receiver,playoutMs,adaptivePlayout,tcpBuffer);
     if(event.track.kind==='audio')attachReplyMeter(demo.mic);};
-  const deadline=smartRouting===true && relayRecovery===true && peerDeadline===true &&
-      location.origin==='https://127.0.0.1:6445' ? AvatarTransport.peerDeadline(pc,
-        ()=>!leaving && demo.pc===pc && demo.ws===owner,
-        ()=>reconnectMedia('媒体连接已断开'),()=>{reconnectAttempts=0;}) : null;
+  let deadline=null;
+  if(smartRouting===true&&relayRecovery===true&&peerDeadline===true&&location.origin==='https://127.0.0.1:6445'){
+    const retry=()=>reconnectMedia('媒体连接已断开'), stable=()=>{reconnectAttempts=0;};
+    deadline=mediaGrace===true&&window.AvatarMediaGrace
+      ? window.AvatarMediaGrace.bind(AvatarTransport,pc,()=>!leaving&&demo.pc===pc&&demo.ws===owner,
+          retry,stable,conversationOwner,demo,$('#avatar'),media)
+      : AvatarTransport.peerDeadline(pc,()=>!leaving&&demo.pc===pc&&demo.ws===owner,retry,stable);
+  }
   if(deadline)demo.peerDeadline=deadline;
   const initial=smartRouting&&initialRoute===true&&location.origin==='https://127.0.0.1:6445'
     ? AvatarTransport.initialReporter(pc,owner,demo.session,()=>demo.pc===pc&&demo.ws===owner&&!leaving)
@@ -1085,6 +1090,7 @@ async function connectRtc(prepareVideo=false){
     if(demo.pc!==pc)return;
     const isConn=pc.connectionState==='connected';
     deadline?.observe();
+    if(demo.pc!==pc)return;
     if(!isConn){demo.pathProof?.interrupt();initial?.interrupt();}
     const fpsLabel=demo.settings?.lipsync_backend==='musetalk'?'25fps MuseTalk':'50fps DiT-v2';
     $('#rtc').textContent=isConn?('1080×1920 · '+fpsLabel+' 已连接'):'音视频：'+pc.connectionState;
@@ -1167,6 +1173,7 @@ async function startMic({autoRestore=false}={}){
           floor:()=>demo.settings?.listen_db_threshold??-40,
           volume:db=>{
             demo.micDb=db;
+            if(demo.peerDeadline?.input&&db>=(demo.settings?.listen_db_threshold??-40))demo.peerDeadline.input();
             if(demo.pathProof&&db>=(demo.settings?.listen_db_threshold??-40))demo.pathProof.interrupt();
             refreshMicMeterUI();
           },
