@@ -206,8 +206,15 @@ test('the first complete snapshot is sufficient, even after a transient ICE stat
     assert.equal(r.results.length,1);
   }
 });
-test('zero counters cannot be combined across samples, even after exhausting every retry',async t=>{
+test('zero counters cannot be combined across samples and a reversal ends the probe',async t=>{
   const r=await sequence(t,i=>changed(['p',i%2?{bytesReceived:0}:{bytesSent:0}]));
+  assert.equal(await r.pending,false);
+  assert.equal(r.reads,2);
+  assert.equal(r.pc.closed,1);
+  assert.equal(r.sent.length,2);
+});
+test('one missing direction still exhausts the bounded retries',async t=>{
+  const r=await sequence(t,()=>changed(['p',{bytesReceived:0}]));
   assert.equal(await r.pending,false);
   assert.equal(r.reads,4);
   assert.equal(r.pc.closed,1);
@@ -261,4 +268,67 @@ test('a hung refresh shares the original full deadline, late success cannot vote
   assert.equal(r.results.length,1);
   assert.equal(r.sent.length,2);
   assert.ok(['timeout','ineligible'].includes(r.results[0].reason));
+});
+
+test('both directions must contain a valid integral byte count in one report',()=>{
+  for(const tier of [0,1]){
+    for(const field of ['bytesSent','bytesReceived']){
+      for(const bad of [true,'10',.5,Infinity,NaN,-1,Number.MAX_SAFE_INTEGER+1]){
+        const s=stats(tier);
+        s.get('p')[field]=bad;
+        assert.equal(proof.selected(s,tier,{address:'127.0.0.1',port:30111}),false);
+      }
+    }
+  }
+});
+
+test('a measurement contradicting its own key, record kind or transport is unusable',()=>{
+  for(const [key,values]of [
+    ['p',{id:'wrong'}],['p',{type:'transport'}],['l',{type:'remote-candidate'}],
+    ['r',{id:'wrong'}],['t',{id:'wrong'}],['p',{transportId:'other'}],
+    ['l',{transportId:'other'}],['r',{transportId:'other'}]
+  ]){
+    assert.equal(proof.selected(changed([key,values]),0,{address:'127.0.0.1',port:30111}),false);
+  }
+});
+
+test('an in-progress snapshot is copied before a reused report changes path',async t=>{
+  const same = changed(['p',{state:'in-progress'}]);
+  const result=await sequence(t,i=>{
+    if(i===2){
+      same.set('other',{...same.get('l')});
+      Object.assign(same.get('p'),{state:'succeeded',localCandidateId:'other'});
+    }
+    return same;
+  });
+  assert.equal(await result.pending,false);
+  assert.equal(result.reads,2);
+  assert.equal(result.pc.closed,1);
+});
+
+test('a later vote cannot borrow progress from another transport key or rolled-back counters',async t=>{
+  for(const variant of ['transport','incoming','outgoing','clock','stale','kind']){
+    const result=await sequence(t,i=>{
+      const s=changed(['p',{timestamp:i===1?72:146}]);
+      if(i===1){s.get('p').state='in-progress';return s;}
+      if(variant==='transport'){s.set('other',s.get('t'));s.delete('t');}
+      if(variant==='incoming')s.get('p').bytesReceived--;
+      if(variant==='outgoing')s.get('p').bytesSent--;
+      if(variant==='clock')s.get('p').timestamp=71;
+      if(variant==='stale')s.get('p').timestamp=72;
+      if(variant==='kind')s.get('l').candidateType='srflx';
+      return s;
+    });
+    assert.equal(await result.pending,false,variant);
+    assert.equal(result.reads,2);
+    assert.equal(result.pc.closed,1);
+  }
+});
+
+test('a real transient state with static positive counters may settle on a newer reading',async t=>{
+  const result=await sequence(t,i=>changed(['p',{timestamp:70*i,state:i===1?'in-progress':'succeeded'}]));
+  assert.equal(await result.pending,true);
+  assert.equal(result.reads,2);
+  assert.equal(result.pc.closed,1);
+  assert.equal(result.sent.length,2);
 });

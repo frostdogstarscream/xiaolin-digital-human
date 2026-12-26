@@ -29,27 +29,50 @@ function endpoint(sdp){
 
 // A read never borrows bytes, nomination or a candidate from another read.
 // Only the same connected transport and the same two endpoints can settle.
+const byteCount = n => Number.isSafeInteger(n) && n>=0;
+const key = s => typeof s==='string' && s.length>0;
+// Some adapters expose only the map key. If the record also names itself,
+// its identity must agree with the selected transport and the map.
+function belongs(row,id,type,transport){
+  return !!row && (row.id===undefined||row.id===id) &&
+    (row.type===undefined||row.type===type) &&
+    (row.transportId===undefined||row.transportId===transport);
+}
 function candidate(stats,tier,peer){
-  const transports=[...stats.values()].filter(t=>t.type==='transport'&&t.selectedCandidatePairId);
-  if(transports.length!==1||transports[0].dtlsState!=='connected')return;
-  const id=transports[0].selectedCandidatePairId;
-  const pair=stats.get(id);
-  if(!pair||pair.nominated!==true)return;
-  const local=stats.get(pair.localCandidateId),remote=stats.get(pair.remoteCandidateId);
-  if(local?.protocol!=='udp'||remote?.protocol!=='udp'||remote.address!==peer.address||
+  const transports=[...stats.entries()].filter(([,t])=>t?.type==='transport'&&t.selectedCandidatePairId);
+  if(transports.length!==1)return;
+  const [transport,t]=transports[0];
+  if(!belongs(t,transport,'transport',transport)||t.dtlsState!=='connected')return;
+  const id=t.selectedCandidatePairId,pair=stats.get(id);
+  if(!belongs(pair,id,'candidate-pair',transport)||pair.nominated!==true)return;
+  const {localCandidateId:l,remoteCandidateId:r,bytesSent,bytesReceived,timestamp}=pair;
+  const ids=[transport,id,l,r];
+  if(!ids.every(key)||new Set(ids).size!==ids.length||
+      !byteCount(bytesSent)||!byteCount(bytesReceived)||
+      timestamp!==undefined&&(!Number.isFinite(timestamp)||timestamp<0))return;
+  const local=stats.get(l),remote=stats.get(r);
+  if(!belongs(local,l,'local-candidate',transport)||!belongs(remote,r,'remote-candidate',transport)||
+      local.protocol!=='udp'||remote.protocol!=='udp'||remote.address!==peer.address||
       remote.port!==peer.port||remote.candidateType!=='host')return;
   const matches=tier===1?local.candidateType==='relay'&&local.relayProtocol==='udp':
       tier===0&&!local.relayProtocol&&['host','srflx','prflx'].includes(local.candidateType);
-  if(matches)return {id,pair,transport:transports[0].id};
+  // Never retain a mutable RTCStats entry. Only this probe sees its evidence.
+  if(matches)return {ids,kind:local.candidateType,state:pair.state,bytesSent,bytesReceived,timestamp};
 }
 
-function complete(pair){
-  return pair.state==='succeeded'&&pair.bytesSent>0&&pair.bytesReceived>0;
+function consistent(old,path){
+  return path.ids.every((v,i)=>v===old.ids[i])&&path.kind===old.kind&&
+    path.bytesSent>=old.bytesSent&&path.bytesReceived>=old.bytesReceived&&
+    (old.timestamp===undefined||path.timestamp>old.timestamp);
+}
+
+function complete(path){
+  return path.state==='succeeded'&&path.bytesSent>0&&path.bytesReceived>0;
 }
 
 function selected(stats,tier,peer){
   const path=candidate(stats,tier,peer);
-  return !!path&&complete(path.pair);
+  return !!path&&complete(path);
 }
 
 function policyFor(policy,tier){
@@ -131,16 +154,11 @@ function client(send,observe=()=>{},receipt=false,refresh=false){
               return finish(false,'unverified');
             if(!settle)return finish(selected(stats,tier,peer),'unverified');
             const path=candidate(stats,tier,peer);
-            if(!path||previous&&(path.id!==previous.id||path.transport!==previous.transport||
-              path.pair.localCandidateId!==previous.pair.localCandidateId||
-              path.pair.remoteCandidateId!==previous.pair.remoteCandidateId))
-              return finish(false,'unverified');
-            const {pair}=path;
-            if(complete(pair))return finish(true,'confirmed');
+            if(!path||previous&&!consistent(previous,path))return finish(false,'unverified');
+            if(complete(path))return finish(true,'confirmed');
             const delay=[60,80,120][attempt];
             if(!delay||performance.now()+delay>=deadline||
-                !['succeeded','in-progress'].includes(pair.state)||
-                ![pair.bytesSent,pair.bytesReceived].every(n=>Number.isFinite(n)&&n>=0))
+                !['succeeded','in-progress'].includes(path.state))
               return finish(false,'unverified');
             previous=path;
             recheck=setTimeout(()=>verify(attempt+1),delay);
