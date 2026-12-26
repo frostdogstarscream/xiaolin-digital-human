@@ -203,7 +203,7 @@ async def release(pc, ice):
     return record
 
 
-async def run(args, debug, *, repair=None, sample_observer=None):
+async def run(args, debug, *, repair=None, sample_observer=None, decoded=False):
     if repair is not None:
         repair.validate(args)
     mode, arm = args.mode, args.arm
@@ -229,6 +229,13 @@ async def run(args, debug, *, repair=None, sample_observer=None):
         raise ValueError("Trial out of range")
     debug['stage'] = 'material'
     sound = material(args.clip)
+    tap = False
+    if decoded:
+        from rtc_speech_lab import SpeechTrial
+        if type(repair) is not SpeechTrial or sample_observer is not None:
+            raise ValueError('Only registered speech trials')
+        sound = repair.prepare(sound)
+        tap = repair.observe
     grid = Grid(args.card) if args.card else Card(0)
     profile = None
     if args.profile:
@@ -256,6 +263,7 @@ async def run(args, debug, *, repair=None, sample_observer=None):
         node = await stack.enter_async_context(receiver())
         debug['stage'] = 'offer'
         await write(node,dict(server=server,duration=args.duration,
+                              **({'speech':True} if tap else {}),
                               fixture=str(args.fixture.resolve()) if profile else None,
                               gap=dict(schedule=gap,arm=condition,**({'meter':True} if meter else {})) if gap else None))
         if profile:
@@ -382,6 +390,11 @@ async def run(args, debug, *, repair=None, sample_observer=None):
                 grid.stop()
         result['release'] = closed
         await write(node,{})
+        if tap:
+            receipt = await read(node)
+            if set(receipt) != {'decoded'}:
+                raise ValueError('Missing speech evidence')
+            result['decoded'] = receipt['decoded']
     if direct:
         result['holds'],result['egress']=direct.report()
     if relay:

@@ -8,6 +8,9 @@ const emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
 
 function check(settings) {
   const {duration,server}=settings;
+  if(settings.speech !== undefined &&
+     (settings.speech !== true || duration !== 20 || settings.gap || settings.fixture))
+    throw Error('isolated speech trial only');
   if(!Number.isInteger(duration)||duration<2||duration>100)
     throw Error('duration');
   if(server && (typeof server.urls!=='string'|| !/^turn:127\.0\.0\.1:\d{4,5}\?transport=(tcp|udp)$/.test(server.urls) ||
@@ -71,6 +74,7 @@ async function trial(browser,settings,input) {
       if(settings.server||settings.duration!==18)throw Error('Direct lab only');
       await require('./rtc_meter_lab.cjs').install(page,settings.gap);
     }else if(settings.gap)await require('./rtc_gap_client.cjs').install(page,settings.gap);
+    if(settings.speech)await require('./rtc_speech_tap.cjs').install(page);
     await page.evaluate(observeDisplay);
     await page.addScriptTag({content:sampleClock.toString()});
     const offer=await page.evaluate(async s=>{
@@ -78,7 +82,11 @@ async function trial(browser,settings,input) {
         iceServers:s.server?[s.server]:[],
         iceTransportPolicy:s.server?'relay':'all',bundlePolicy:'max-bundle'});
       const v=document.querySelector('video'), stream=v.srcObject=new MediaStream();
-      pc.ontrack=e=>{stream.addTrack(e.track);window.gapLab?.attach(pc,e.receiver);};
+      pc.ontrack=e=>{
+        stream.addTrack(e.track);
+        window.gapLab?.attach(pc,e.receiver);
+        if(s.speech)window.speechTap.attach(e);
+      };
       for(const kind of ['audio','video'])pc.addTransceiver(kind,{direction:'recvonly'});
       sampleClock(()=>window.pc);
       const ready=new Promise(resolve=>pc.addEventListener('icegatheringstatechange',()=>{
@@ -133,10 +141,13 @@ async function trial(browser,settings,input) {
          errors:obs.errors,hidden:document.hidden};
       return data;
     });
+    if(settings.speech)await page.evaluate(()=>window.speechTap.freeze());
     if(diagnostic)result.codecSample=await diagnostic.readCodec(page);
     emit({result:{...result,scriptErrors,external,samples,browser:browser.version()}});
     await input.next();
     await page.evaluate(()=>{window.gapLab?.close?.();window.pc.close();});
+    // Perform the expensive comparison only after both peers close.
+    if(settings.speech)emit({decoded:await page.evaluate(()=>window.speechTap.finish())});
   }finally{await page.close();}
 }
 

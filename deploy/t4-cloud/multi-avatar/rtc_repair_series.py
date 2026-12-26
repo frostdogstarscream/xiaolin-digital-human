@@ -51,6 +51,11 @@ def specification(study):
             startup.LOCK, 'rtc_history_lab.py', 'rtc_first_interval.py', 'rtc_start_queue.py',
             'rtc_queue_card.py', 'rtc_encode_probe.py', 'rtc_efficiency_probe.py',
             'rtc_lab_guard.py'}, startup.plan)
+    if study == 'speech':
+        import rtc_speech_lab as speech
+        return (speech.LOCK, FILES - {LOCK} | {
+            speech.LOCK, 'rtc_history_lab.py', 'rtc_lab_guard.py', 'rtc_speech_lab.py',
+            'rtc_speech_tap.cjs', 'rtc_speech_score.cjs'}, speech.plan)
     raise ValueError('Unknown repair study')
 
 
@@ -116,23 +121,33 @@ def worker(item):
     return 0
 
 
-def startup_worker(item, debug):
-    """Strict worker for the isolated queue study only."""
+def guarded_worker(item, debug, study):
+    """Run one isolated probe. Never expose the browser payload on failure."""
     import traceback
     try:
         import rtc_lab
-        from rtc_start_queue import StartupTrial
-        trial = StartupTrial(item)
+        if study == 'speech':
+            from rtc_speech_lab import SpeechTrial
+            trial = SpeechTrial(item)
+        elif study == 'startup':
+            from rtc_start_queue import StartupTrial
+            trial = StartupTrial(item)
+        else:
+            raise ValueError('Unregistered guarded study')
         args = SimpleNamespace(mode=item['mode'], arm=item['config'], duration=int(item['seconds']),
                                profile=None, fixture=None, variant=None, card=HERE/'card.mp4',
                                clip=HERE/'year.pcm')
-        try:
-            value = asyncio.run(rtc_lab.run(args, debug, repair=trial,
-                                            sample_observer=trial.initial.sample))
-        finally:
-            trial.finish()
+        if study == 'speech':
+            value = asyncio.run(rtc_lab.run(args, debug, repair=trial, decoded=True))
+        else:
+            try:
+                value = asyncio.run(rtc_lab.run(args, debug, repair=trial,
+                                                sample_observer=trial.initial.sample))
+            finally:
+                trial.finish()
         debug['stage'] = 'released'
-        value['startup'] = trial.analyze(args.card)
+        if study == 'startup':
+            value['startup'] = trial.analyze(args.card)
         kit.screening(value)
         encoded = json.dumps(value, separators=(',', ':'), allow_nan=False)
     except Exception as exc:
@@ -152,7 +167,7 @@ def execute(slot, *, study='budget'):
     item, = (p for p in specification(study)[2]() if p['slot'] == slot)
     hardware = kit.gpu()
     start = time.time()
-    if study == 'startup':
+    if study in ('startup', 'speech'):
         from rtc_lab_guard import capture
         trail = capture([sys.executable, '-B', '-X', 'utf8', __file__, '--study', study,
                          'worker', slot], cwd=HERE, timeout=120)
@@ -178,7 +193,7 @@ def execute(slot, *, study='budget'):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--study', choices=['budget', 'history', 'startup'], default='budget')
+    parser.add_argument('--study', choices=['budget', 'history', 'startup', 'speech'], default='budget')
     subs = parser.add_subparsers(dest='action', required=True)
     packer = subs.add_parser('pack')
     for key in ('card', 'clip', 'dest'):
@@ -196,11 +211,11 @@ def main():
     if row is None:
         parser.error('Unregistered slot for this study')
     if args.action == 'worker':
-        if args.study == 'startup':
+        if args.study in ('startup', 'speech'):
             from rtc_lab_guard import start
             debug = start()
             verified(study=args.study)
-            return startup_worker(row, debug)
+            return guarded_worker(row, debug, args.study)
         verified(study=args.study)
         return worker(row)
     path = args.folder/(args.slot+'.json')

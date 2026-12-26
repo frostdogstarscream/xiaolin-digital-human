@@ -3,6 +3,13 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {check}=require('./rtc_lab_receiver.cjs');
 
+test('decoded speech requires an isolated 20 second window',()=>{
+  const ok={duration:20,speech:true};
+  check(ok);
+  for(const bad of [{duration:18},{gap:{}},{fixture:'x'},{speech:1},{speech:'true'}])
+    assert.throws(()=>check({...ok,...bad}));
+});
+
 test('only literal loopback, a high port and one transport',()=>{
   const server={username:'ephemeral',credential:'ephemeral',urls:'turn:127.0.0.1:15763?transport=tcp'};
   check({duration:2,server:null});
