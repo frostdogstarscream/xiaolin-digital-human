@@ -203,7 +203,7 @@ async def release(pc, ice):
     return record
 
 
-async def run(args, debug, *, repair=None, sample_observer=None, decoded=False):
+async def run(args, debug, *, repair=None, sample_observer=None, decoded=False, clock_review=False):
     if repair is not None:
         repair.validate(args)
     mode, arm = args.mode, args.arm
@@ -369,6 +369,10 @@ async def run(args, debug, *, repair=None, sample_observer=None, decoded=False):
                 result['metrics'] = metrics(result['joined'],len(frames))
             except ValueError as exc:
                 result['metrics'] = {'clock_result':'invalid','reason':str(exc)[:32]}
+            if clock_review:
+                # The ICE, playout and clock observations are already final.
+                from rtc_clock_readings import keep
+                result['clock_readings'] = keep(clock, phase)
             result['display'],_ = measure(result['trace'],frames)
             result.update(mode=mode,arm=arm,duration=args.duration,route=actual,
                           sender=snapshots,peer_loop=debug['peer_loop'],bound_loop=debug['bound_loop'],

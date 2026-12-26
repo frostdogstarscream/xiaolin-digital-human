@@ -51,6 +51,10 @@ def specification(study):
             startup.LOCK, 'rtc_history_lab.py', 'rtc_first_interval.py', 'rtc_start_queue.py',
             'rtc_queue_card.py', 'rtc_encode_probe.py', 'rtc_efficiency_probe.py',
             'rtc_lab_guard.py'}, startup.plan)
+    if study == 'readings':
+        import rtc_clock_readings as grid
+        prior, files, _ = specification('speech')
+        return grid.LOCK, (files - {prior}) | {grid.LOCK, 'rtc_clock_readings.py'}, grid.plan
     if study == 'speech':
         import rtc_speech_lab as speech
         return (speech.LOCK, FILES - {LOCK} | {
@@ -126,9 +130,13 @@ def guarded_worker(item, debug, study):
     import traceback
     try:
         import rtc_lab
-        if study == 'speech':
+        if study in ('speech', 'readings'):
             from rtc_speech_lab import SpeechTrial
-            trial = SpeechTrial(item)
+            if study == 'readings':
+                from rtc_clock_readings import source
+                trial = SpeechTrial(source(item))
+            else:
+                trial = SpeechTrial(item)
         elif study == 'startup':
             from rtc_start_queue import StartupTrial
             trial = StartupTrial(item)
@@ -137,8 +145,9 @@ def guarded_worker(item, debug, study):
         args = SimpleNamespace(mode=item['mode'], arm=item['config'], duration=int(item['seconds']),
                                profile=None, fixture=None, variant=None, card=HERE/'card.mp4',
                                clip=HERE/'year.pcm')
-        if study == 'speech':
-            value = asyncio.run(rtc_lab.run(args, debug, repair=trial, decoded=True))
+        if study in ('speech', 'readings'):
+            value = asyncio.run(rtc_lab.run(args, debug, repair=trial, decoded=True,
+                                            clock_review=study == 'readings'))
         else:
             try:
                 value = asyncio.run(rtc_lab.run(args, debug, repair=trial,
@@ -167,7 +176,7 @@ def execute(slot, *, study='budget'):
     item, = (p for p in specification(study)[2]() if p['slot'] == slot)
     hardware = kit.gpu()
     start = time.time()
-    if study in ('startup', 'speech'):
+    if study in ('startup', 'speech', 'readings'):
         from rtc_lab_guard import capture
         trail = capture([sys.executable, '-B', '-X', 'utf8', __file__, '--study', study,
                          'worker', slot], cwd=HERE, timeout=120)
@@ -193,7 +202,7 @@ def execute(slot, *, study='budget'):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--study', choices=['budget', 'history', 'startup', 'speech'], default='budget')
+    parser.add_argument('--study', choices=['budget', 'history', 'startup', 'speech', 'readings'], default='budget')
     subs = parser.add_subparsers(dest='action', required=True)
     packer = subs.add_parser('pack')
     for key in ('card', 'clip', 'dest'):
@@ -211,7 +220,7 @@ def main():
     if row is None:
         parser.error('Unregistered slot for this study')
     if args.action == 'worker':
-        if args.study in ('startup', 'speech'):
+        if args.study in ('startup', 'speech', 'readings'):
             from rtc_lab_guard import start
             debug = start()
             verified(study=args.study)
