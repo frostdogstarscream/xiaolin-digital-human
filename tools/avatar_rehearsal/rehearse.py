@@ -217,9 +217,13 @@ if __name__ == "__main__":
     cli = ArgumentParser(description=__doc__)
     cli.add_argument("project", type=Path)
     cli.add_argument("--workspace", type=Path)
-    cli.add_argument("--e6", action="store_true", help="Use the separately pinned E6f rehearsal")
+    versions = cli.add_mutually_exclusive_group()
+    versions.add_argument("--e6k", action="store_true", help="Rehearse the B4.137 / E6k adapter")
+    versions.add_argument("--e6", action="store_true", help="Use the separately pinned E6f rehearsal")
     args = cli.parse_args()
     extended = None
     if args.e6:
         import e6 as extended
+    if args.e6k:
+        import e6k as extended
     sys.exit(exercise(Path(__file__).resolve().parents[2], args.project.resolve(), args.workspace, recipe=extended))
