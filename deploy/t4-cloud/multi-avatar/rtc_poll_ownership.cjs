@@ -47,7 +47,9 @@ async function exercise(disposition){
     return {pc,video};
   }
   try{
-    const old=await source(),fresh=await source();
+    const old=await source();
+    if(disposition?.scenario)return await window.ownerProbe(old,wait,delay,clean,disposition.scenario);
+    const fresh=await source();
     const held=[];
     const raw=old.pc.getStats.bind(old.pc);
     const ticket=await raw();
@@ -115,7 +117,7 @@ async function probe(browser,original,directory){
   }finally{await page.close();}
 }
 
-module.exports={probe};
+module.exports={probe,exercise};
 if(require.main===module)(async()=>{
   const directory=path.resolve(__dirname,'../../../avatar-2d/experiments/qwen-realtime-v2');
   assert.equal(process.argv.length,3);

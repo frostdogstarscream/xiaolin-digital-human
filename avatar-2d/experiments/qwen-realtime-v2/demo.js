@@ -29,7 +29,7 @@ const hasConsoleParam=new URLSearchParams(location.search).get('console')==='1';
 // Keep both capture timestamps and monotonic delivery timestamps. The remote
 // meter observes decoded audio, not the sound leaving the speakers.
 if(window.AvatarPerformance&&$('#media-quality')){
-  window.AvatarPerformance.watch(demo,$('#avatar'),$('#media-quality'),()=>reconnectMedia('画面持续停滞'));
+  window.AvatarPerformance.watch(demo,$('#avatar'),$('#media-quality'),()=>reconnectMedia('画面持续停滞'),conversationOwner);
 }
 const capture=new window.AvatarCaptureSession();
 const latency=demo.latency=new window.AvatarCaptureSession.TurnLatency((row,stats)=>{

@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {watch,protectStall}=require('./performance_monitor.js');
 
-function monitor(t){
+function monitor(t,owner){
   let tick,change,now=0,frames=500,n=0,played=0;
   const retries=[],rows=[];
   t.mock.method(global,'setInterval',fn=>{tick=fn;return 57;});
@@ -25,7 +25,7 @@ function monitor(t){
     if(guard)protectStall(pc);
     return pc;
   }
-  const stop=watch(demo,video,{},()=>retries.push(now));
+  const stop=watch(demo,video,{},()=>retries.push(now),owner);
   t.after(()=>{stop();delete global.document;delete global.MediaStream;});
   return {demo,rows,bind,retries,stats,change,played:()=>played,
     async step(count=1,healthy=false){
@@ -98,6 +98,29 @@ test('an old read does not reconnect or send quality data after a role change on
   await m.step();
   assert.deepEqual(m.retries,[12000]);
 });
+
+for(const mode of ['role','session','generation']){
+  test('ordinary peer cannot apply stale stalls across a '+mode+' change',async t=>{
+    let generation=0;
+    const m=monitor(t,()=>{const n=generation;return ()=>n===generation;});
+    const pc=m.bind(false);
+    await m.step(5);
+    let done;
+    pc.getStats=()=>new Promise(resolve=>done=resolve);
+    const pending=m.step();
+    if(mode==='role')m.demo.avatarId='teal';
+    if(mode==='session')m.demo.session='second';
+    if(mode==='generation')generation++;
+    done(m.stats());await pending;
+    assert.equal(m.rows.length,4);
+    assert.deepEqual(m.retries,[]);
+    pc.getStats=m.stats;await m.step(5);
+    assert.deepEqual(m.retries,[]);
+    await m.step();
+    assert.deepEqual(m.retries,[12000]);
+    assert.ok(m.rows.every(row=>!('session' in row||'avatarId' in row||'generation' in row)));
+  });
+}
 
 test('recovery during the cooldown is not a pending reconnect',async t=>{
   const m=monitor(t);

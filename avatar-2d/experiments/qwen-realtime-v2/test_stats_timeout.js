@@ -181,6 +181,41 @@ test('suspending a peer does not multiply unguarded requests on that same peer',
   p.stop();
 });
 
+test('a stalled unguarded poll cannot own the next role or multiply on rapid switches',async t=>{
+  const p=setup(t,{protect:false}),a=deferred(),b=deferred();
+  p.demo.avatarId='amber';p.pc.queue.push(()=>a.promise,()=>b.promise);
+  const before=p.tick();
+  p.demo.avatarId='blue';
+  const after=p.tick();
+  assert.equal(p.pc.calls,2);
+  for(let i=0;i<12;i++){p.demo.avatarId='change'+i;await p.tick();}
+  assert.equal(p.pc.calls,2);
+  a.resolve(p.stat(5));await before;
+  await p.tick();
+  assert.equal(p.pc.calls,3);
+  await p.tick();
+  assert.equal(p.rows.length,1);
+  b.reject(Error('late'));await after;await p.tick();
+  assert.deepEqual(p.rows.map(x=>x.framesDecoded),[50,50]);
+  assert.equal(p.timers.size,0);
+  p.stop();
+});
+
+for(const protect of [false,true]){
+  test('a role change invalidates a successful poll even between ticks, timeout protection '+protect,async t=>{
+    const p=setup(t,{protect});
+    await p.tick();await p.tick();
+    p.demo.avatarId='blue';
+    await p.tick();
+    assert.equal(p.rows.length,1);
+    assert.equal(p.checks(),1);
+    await p.tick();
+    assert.deepEqual(p.rows.map(x=>x.framesDecoded),[50,50]);
+    assert.equal(p.checks(),2);
+    p.stop();
+  });
+}
+
 test('a control socket replacement invalidates the active sample and previous baseline',async t=>{
   const p=setup(t),read=deferred();
   await p.tick();

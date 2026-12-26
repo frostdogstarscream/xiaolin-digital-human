@@ -283,20 +283,26 @@
     return reading?'冻结后平均缓冲  视频 '+reading.video+' ms · 音频 '+reading.audio+' ms':'';
   }
 
-  function watch(demo,video,label,onStall){
-    // A browser stats promise may never settle. Suppress overlapping polls
-    // on that peer only. Visibility changes must not multiply stuck reads.
+  function watch(demo,video,label,onStall,conversationOwner){
+    // A browser stats promise may never settle. Permit a different
+    // conversation to start, with at most two unresolved reads per peer.
     const polls=new WeakMap();
-    let guarded=false,boundRole,priorRole,retryAfter=-Infinity;
-    const sameRole=()=>!guarded||demo.avatarId===boundRole;
+    let guarded=false,priorRole,retryAfter=-Infinity,sameOwner;
+    function captureOwner(){
+      const {ws,session,avatarId}=demo;
+      const current=conversationOwner?.();
+      return ()=>ws===demo.ws&&session===demo.session&&avatarId===demo.avatarId&&(!current||current());
+    }
     let last=null,active=null,channel=null,shown,cb,frames,display,epoch=0;
     let paired=null,recovery=recoveryPlan(),meter=false,meterSequence=0,freezeCheckpoint=null;
     let delayed=null,source,delayRole;
     function bind(pc){
-      const request=polls.get(active);
-      if(request?.cancel){
-        request.cancel();
-        polls.delete(active);
+      const pending=polls.get(active);
+      if(pending)for(const request of pending){
+        if(request.cancel){
+          request.cancel();
+          pending.delete(request);
+        }
       }
       if(cb!=null)video.cancelVideoFrameCallback?.(cb);
       const current=++epoch;
@@ -307,10 +313,11 @@
       frames=(typeof module==='object' && module.exports ? require('./rtc_transport.js') : root.AvatarTransport).frameStats();
       recovery=recoveryPlan(!!demo.checkRoute);
       guarded=stallPeers.has(pc);
-      boundRole=guarded?demo.avatarId:undefined;
+      sameOwner=pc?captureOwner():null;
       if(pc){
         // A null binding can be just a visibility change. Keep the deadline
         // through it, but never transfer one between roles or unnamed peers.
+        const boundRole=guarded?demo.avatarId:undefined;
         const named=typeof boundRole==='string'&&boundRole.length>0;
         if(!named||boundRole!==priorRole)retryAfter=-Infinity;
         priorRole=named?boundRole:undefined;
@@ -318,7 +325,7 @@
       display=displayWindow();
       label.textContent='';
       function frame(_,meta){
-        if(current!==epoch||active!==pc||demo.pc!==pc||demo.ws!==channel||!sameRole())return;
+        if(current!==epoch||active!==pc||demo.pc!==pc||demo.ws!==channel||!sameOwner())return;
         frames.observe(meta);
         if(paired){
           try{paired.observe(meta);}catch{paired.reset();}
@@ -338,14 +345,17 @@
         label.textContent='';
         return;
       }
-      if(pc!==active||demo.ws!==channel||!sameRole())bind(pc);
-      if(polls.has(pc))return;
-      const request={};
-      polls.set(pc,request);
+      if(pc!==active||demo.ws!==channel||!sameOwner())bind(pc);
+      let pending=polls.get(pc);
+      if(!pending)polls.set(pc,pending=new Set());
+      for(const previous of pending)if(previous.sameOwner())return;
+      if(pending.size>=2)return;
+      const request={sameOwner};
+      pending.add(request);
       if(meter)meterSequence++;
       const guard=protectedPeers.get(pc);
       const current=epoch;
-      const owned=()=>current===epoch&&demo.pc===pc&&pc===active&&demo.ws===channel&&sameRole()&&
+      const owned=()=>current===epoch&&demo.pc===pc&&pc===active&&demo.ws===channel&&sameOwner()&&
         !document.hidden&&pc.connectionState==='connected';
       try{
         const data=guard?await readStats(pc,guard,request):await pc.getStats();
@@ -424,7 +434,7 @@
           catch{freezeCheckpoint=null;}
         }
         if(writable)demo.ws.send(JSON.stringify({type:'media_metrics',metrics:row}));
-        if(row.recover_stream&&video.srcObject){
+        if(row.recover_stream&&video.srcObject&&owned()){
           // Keep the same tracks, peer, WebSocket and mic. Rebind the pair
           // together to restart presentation without changing playout delay.
           video.srcObject=new MediaStream(video.srcObject.getTracks());
@@ -438,7 +448,7 @@
       }catch{
         if(owned()){last=null;display.reset();paired?.reset();recovery.reset();label.textContent='';}
       }finally{
-        if(polls.get(pc)===request)polls.delete(pc);
+        pending.delete(request);
       }
     },1000);
     return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',suspend);bind(null);};

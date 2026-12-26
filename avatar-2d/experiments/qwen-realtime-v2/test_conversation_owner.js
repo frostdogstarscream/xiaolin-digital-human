@@ -17,7 +17,7 @@ const code=[
   section('async function activateHoloSession(', 'async function connectRtc('),
   section('async function askViaStage(',"$('#question').onsubmit"),
 ].join('\n');
-function setup(){
+function setup(AvatarPerformance){
   const sent=[],rows=[],mics=[],elements=new Map();
   let finish;
   const play=new Promise(resolve=>{finish=resolve;});
@@ -30,7 +30,7 @@ function setup(){
     }};
   const get=id=>document.querySelector('#'+id);
   const socket=()=>({readyState:1,send:s=>sent.push(JSON.parse(s)),close:empty});
-  const context=vm.createContext({document,URLSearchParams,WebSocket:{OPEN:1},location:{search:''},clearTimeout,setTimeout,
+  const context=vm.createContext({AvatarPerformance,document,URLSearchParams,WebSocket:{OPEN:1},location:{search:''},clearTimeout,setTimeout,
     latency:{reset:empty,history:[]},taskWrap:null,stopCaption:empty,stopMic:empty,updateControls:empty,
     primaryWakeWord:empty,bindWakePresetButtons:empty,renderHoloSamples:empty,seedVoice:()=>false,
     row:(role,q)=>rows.push(q),startMic:async()=>{mics.push(1);},cancelAnimationFrame:empty,
@@ -73,6 +73,20 @@ test('switching role and back cancels pending sends without replacing the peer',
   assert.deepEqual(b.sent,[]);
   assert.deepEqual(b.rows,[]);
 });
+test('the page binds media statistics to the same conversation generation as pending sends',()=>{
+  let capture;
+  const b=setup({watch(demo,video,label,reconnect,owner){capture=owner;}});
+  const previous=capture();
+  const peer=b.demo.pc;
+  b.context.applyAvatarState('amber',[{id:'amber',name:'Amber'}]);
+  assert.equal(previous(),true);
+  b.context.applyAvatarState('blue',[{id:'blue',name:'Blue'}]);
+  b.context.applyAvatarState('amber',[{id:'amber',name:'Amber'}]);
+  assert.equal(peer,b.demo.pc);
+  assert.equal(previous(),false);
+  assert.equal(capture()(),true);
+});
+
 test('a metadata refresh for the same role preserves the pending turn',async()=>{
   const b=setup();
   const ticket=b.context.askViaStage('same');
