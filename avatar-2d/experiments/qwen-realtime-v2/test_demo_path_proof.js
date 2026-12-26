@@ -448,3 +448,102 @@ test('detached state callbacks and expired timers cannot close a replacement',as
   assert.equal(replacement.closed,0);
   assert.equal(b.signals.length,2);
 });
+
+function asCharacter(b, role) {
+  const ctx=b.context;
+  if (!ctx.document.querySelectorAll) {
+    ctx.document.querySelectorAll=()=>[];
+    ctx.document.querySelector('#avatar-choice').options=[];
+    ctx.document.querySelector('#wake-presets-row').replaceChildren=()=>{};
+    for(const key of ['#poster-fallback','#workbench-drawer'])
+      ctx.document.querySelector(key).classList.contains=()=>true;
+    ctx.renderHoloSamples=ctx.bindWakePresetButtons=()=>{};
+    vm.runInContext(section('function applyAvatarState(', 'async function switchAvatar('),ctx);
+  }
+  ctx.applyAvatarState(role,[{id:'fixture-a'},{id:'fixture-b'}]);
+  assert.equal(b.demo.avatarId,role);
+}
+
+test('a reused peer requires two new ordinary route votes after changing roles',async()=>{
+  for (const direct of [true,false]) {
+    const b=browser({proof:false});
+    await b.tcp();
+    const pc=b.demo.pc;
+    b.net.direct=direct;
+    asCharacter(b,'fixture-a');
+    await (await b.begin()).request;
+    asCharacter(b,'fixture-b');
+    await (await b.begin()).request;
+    assert.equal(pc.closed,0,'vote from another role');
+    await (await b.begin()).request;
+    assert.equal(pc.closed,1,'fresh votes should still work');
+    b.context.releaseMedia();
+  }
+});
+
+test('pending direct and relay probes cannot vote after switching away and back',async()=>{
+  for (const method of ['probeUdp','probeUdpRelay']) {
+    const b=browser({proof:false});
+    await b.tcp();
+    const pc=b.demo.pc;
+    asCharacter(b,'fixture-a');
+    b.net.direct=method==='probeUdp';
+    await (await b.begin()).request;
+    const prior=b.context.AvatarTransport[method];
+    let done;
+    b.context.AvatarTransport[method]=()=>new Promise(resolve=>{done=resolve;});
+    const {request}=await b.begin();
+    asCharacter(b,'fixture-b');
+    asCharacter(b,'fixture-a');
+    done(true);
+    await request;
+    assert.equal(pc.closed,0,'old owner cannot close this peer');
+    b.context.AvatarTransport[method]=prior;
+    await (await b.begin()).request;
+    assert.equal(pc.closed,0,'pending vote cannot combine with a fresh vote');
+    await (await b.begin()).request;
+    assert.equal(pc.closed,1);
+    b.context.releaseMedia();
+  }
+});
+
+test('refreshing the same role keeps its valid votes',async()=>{
+  const b=browser({proof:false});
+  await b.tcp();
+  const pc=b.demo.pc;
+  asCharacter(b,'fixture-a');
+  await (await b.begin()).request;
+  asCharacter(b,'fixture-a');
+  await (await b.begin()).request;
+  assert.equal(pc.closed,1);
+  b.context.releaseMedia();
+});
+
+test('a late negative direct result after reuse cannot allocate a relay for the old request',async()=>{
+  const b=browser({proof:false});
+  await b.tcp();
+  asCharacter(b,'fixture-a');
+  let done, attempts=0;
+  b.context.AvatarTransport.probeUdp=()=>new Promise(resolve=>{done=resolve;});
+  b.context.AvatarTransport.probeUdpRelay=async()=>{attempts++;return true;};
+  const {request}=await b.begin();
+  asCharacter(b,'fixture-b');
+  done(false);
+  await request;
+  assert.equal(attempts,0);
+  b.context.releaseMedia();
+});
+
+test('a local role change also cancels verified-path evidence before the server notice',async()=>{
+  const b=browser();
+  await b.tcp();
+  const pc=b.demo.pc;
+  asCharacter(b,'fixture-a');
+  await b.reply(await b.begin());
+  asCharacter(b,'fixture-b');
+  await b.reply(await b.begin());
+  assert.equal(pc.closed,0);
+  await b.reply(await b.begin());
+  assert.equal(pc.closed,1);
+  b.context.releaseMedia();
+});

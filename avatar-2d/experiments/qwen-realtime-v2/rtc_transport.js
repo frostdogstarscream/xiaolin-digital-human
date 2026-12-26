@@ -86,7 +86,7 @@ function peerDeadline(pc,current,timeout,stable){
 
 function routeController(){
   let tier=0, peer=null, pinned=false, lastProbe=-Infinity, lastSwitch=-Infinity;
-  let successes=0, probing=false, lastTarget=null;
+  let successes=0, probing=false, lastTarget=null, generation=0;
   function choose(config,attempt,control,route,recoveredRelay=false){
     const policies=tiers(config);
     pinned=!!route;
@@ -100,24 +100,25 @@ function routeController(){
     return policies[tier];
   }
   function attach(pc,now){
-    peer=pc;successes=0;lastTarget=null;lastProbe=now;
+    generation++;peer=pc;successes=0;lastTarget=null;lastProbe=now;
   }
   async function check(pc,now,eligible,probe,upgrade,probeRelay=null){
     if(pc!==peer||pinned||!tier||probing||now-lastProbe<30000||
        now-lastSwitch<120000||!eligible())return;
     if(probeRelay && now-lastProbe>60000)successes=0;
+    const own=generation;
     lastProbe=now;probing=true;
     try{
       let next=null;
       try{if(await probe())next=0;}
       catch(error){if(!probeRelay)throw error;}
-      if(pc!==peer)return;
+      if(pc!==peer||own!==generation)return;
       if(!eligible()){if(probeRelay)successes=0;return;}
       // A binding response and a relay allocation are different signals.
       // Never use one vote of each to tear down the current connection.
       if(next===null && tier===2 && probeRelay){
         next=(await probeRelay())?1:null;
-        if(pc!==peer)return;
+        if(pc!==peer||own!==generation)return;
         if(!eligible()){successes=0;return;}
       }
       successes=next===null?0:next===lastTarget?successes+1:1;
@@ -125,7 +126,7 @@ function routeController(){
       if(successes>=2){
         successes=0;lastSwitch=now;upgrade(next);
       }
-    }catch{if(pc===peer)successes=0;}
+    }catch{if(pc===peer&&own===generation)successes=0;}
     finally{probing=false;}
   }
   return {choose,attach,check,get tier(){return tier;}};

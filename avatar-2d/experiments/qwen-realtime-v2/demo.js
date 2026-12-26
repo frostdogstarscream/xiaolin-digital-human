@@ -791,6 +791,10 @@ function conversationOwner(media=true){
 }
 function clearConversation(firstEvent=null){
   conversationGeneration++;
+  // A role can change without replacing either connection. Votes and
+  // outstanding probes belong to the previous conversation in that case.
+  if(demo.pathProof)demo.pathProof.interrupt();
+  else if(demo.pc&&demo.checkRoute)smartRoute.attach(demo.pc,performance.now());
   clearWorkbench();
   demo.events.length=0;
   if(firstEvent)demo.events.push(firstEvent);
