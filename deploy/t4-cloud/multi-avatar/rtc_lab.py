@@ -203,7 +203,7 @@ async def release(pc, ice):
     return record
 
 
-async def run(args, debug, *, repair=None, sample_observer=None, decoded=False, clock_review=False):
+async def run(args, debug, *, repair=None, sample_observer=None, decoded=False, clock_review=False, notice=None):
     if repair is not None:
         repair.validate(args)
     mode, arm = args.mode, args.arm
@@ -228,7 +228,14 @@ async def run(args, debug, *, repair=None, sample_observer=None, decoded=False, 
     if not 2 <= args.duration <= 100:
         raise ValueError("Trial out of range")
     debug['stage'] = 'material'
-    sound = material(args.clip)
+    if notice is not None:
+        from rtc_notice_lab import arguments
+        if (vars(args) != vars(arguments(notice)) or repair is not None
+                or sample_observer is not None or decoded or clock_review):
+            raise ValueError('Only the isolated silent notice trial')
+        sound = bytes(32000)
+    else:
+        sound = material(args.clip)
     tap = False
     if decoded:
         from rtc_speech_lab import SpeechTrial
@@ -263,6 +270,7 @@ async def run(args, debug, *, repair=None, sample_observer=None, decoded=False, 
         node = await stack.enter_async_context(receiver())
         debug['stage'] = 'offer'
         await write(node,dict(server=server,duration=args.duration,
+                              **({'notice':dict(arm=notice['arm'],delay=notice['delay'])} if notice else {}),
                               **({'speech':True} if tap else {}),
                               fixture=str(args.fixture.resolve()) if profile else None,
                               gap=dict(schedule=gap,arm=condition,**({'meter':True} if meter else {})) if gap else None))

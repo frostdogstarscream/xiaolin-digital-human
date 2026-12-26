@@ -8,6 +8,7 @@ const emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
 
 function check(settings) {
   const {duration,server}=settings;
+  if(settings.notice!==undefined)require('./rtc_notice_lab.cjs').check(settings);
   if(settings.speech !== undefined &&
      (settings.speech !== true || duration !== 20 || settings.gap || settings.fixture))
     throw Error('isolated speech trial only');
@@ -51,6 +52,7 @@ async function sampleStats(){
     local:local?.candidateType, protocol:local?.protocol, relay:local?.relayProtocol||null,
     rttMs:Number.isFinite(pair?.currentRoundTripTime)?Math.round(pair.currentRoundTripTime*1000):null,
     video:counters('video'),audio:counters('audio'),
+    ...(window.noticeRecord?{native:window.noticeRecord(all)}:{}),
     ...(window.gapLab?{gap:window.gapLab.read(all)}:{})};
 }
 
@@ -74,6 +76,7 @@ async function trial(browser,settings,input) {
       if(settings.server||settings.duration!==18)throw Error('Direct lab only');
       await require('./rtc_meter_lab.cjs').install(page,settings.gap);
     }else if(settings.gap)await require('./rtc_gap_client.cjs').install(page,settings.gap);
+    if(settings.notice)await require('./rtc_notice_lab.cjs').install(page);
     if(settings.speech)await require('./rtc_speech_tap.cjs').install(page);
     await page.evaluate(observeDisplay);
     await page.addScriptTag({content:sampleClock.toString()});
@@ -123,6 +126,7 @@ async function trial(browser,settings,input) {
       await window.pc.setRemoteDescription(ans);
     },answer);
     await page.waitForFunction('window.obs.first!==null',null,{timeout:12000});
+    if(settings.notice)await page.evaluate(n=>window.beginNotice(n),settings.notice);
     const samples=[await page.evaluate(sampleStats)];
     emit({path:samples[0]});
     for(let i=1;i<=settings.duration;i++){
@@ -139,6 +143,7 @@ async function trial(browser,settings,input) {
       const data={trace,clock:window.mediaClock,frames:obs.frames,status,
          totalVideoFrames,droppedVideoFrames,firstMs:Math.round(obs.first-obs.start),
          errors:obs.errors,hidden:document.hidden};
+      if(window.finishNotice)data.notice=window.finishNotice();
       return data;
     });
     if(settings.speech)await page.evaluate(()=>window.speechTap.freeze());
