@@ -5,6 +5,7 @@ import threading
 import unittest
 
 from rtc_control_forward import ControlForward, attach
+from rtc_trial_listener import serving
 
 
 class Endpoint:
@@ -116,22 +117,16 @@ class ControlTests(unittest.TestCase):
         client = Client()
         scope = dict(c=client)
         control = attach(scope)
-        with socketserver.ThreadingTCPServer(("127.0.0.1", 0), scope["Forward"]) as srv:
-            thread = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
-            thread.start()
-            try:
-                for _ in range(16):
-                    with socket.create_connection(srv.server_address, timeout=5) as c:
-                        c.sendall(b"probe")
-                # TCP connect can return while the last connection is still
-                # queued in the OS. Do not stop accept() before all clients
-                # have reached open_channel. No handler is held open here.
-                with client.opened:
-                    self.assertTrue(client.opened.wait_for(lambda: len(client.pairs) >= 16, timeout=5),
-                                    "control server did not accept every client")
-            finally:
-                srv.shutdown()
-                thread.join(timeout=3)
+        with serving(socketserver.ThreadingTCPServer(("127.0.0.1", 0), scope["Forward"])) as srv:
+            for _ in range(16):
+                with socket.create_connection(srv.server_address, timeout=5) as c:
+                    c.sendall(b"probe")
+            # TCP connect can return while the last connection is still
+            # queued in the OS. Do not stop accept() before all clients
+            # have reached open_channel. No handler is held open here.
+            with client.opened:
+                self.assertTrue(client.opened.wait_for(lambda: len(client.pairs) >= 16, timeout=5),
+                                "control server did not accept every client")
         self.assertEqual(len(client.pairs), 16)
         for ep, peer in client.pairs:
             with peer:
