@@ -60,17 +60,46 @@ def send(channel, **data):
     channel.flush()
 
 
+def limit_ort(model, vendor):
+    """Single isolated worker only. Reopen the verified model before any input."""
+    import onnxruntime as ort
+
+    def interface(session):
+        return tuple((v.name, v.type, tuple(v.shape))
+                     for v in (*session.get_inputs(), *session.get_outputs()))
+
+    if (model.audio2mouth_model.get_providers() != ['CPUExecutionProvider']
+            or model.audio2mouth_model.get_session_options().intra_op_num_threads != 0):
+        raise ValueError("Unexpected original CPU session")
+    expected = interface(model.audio2mouth_model)
+    # Drop the vendor default before constructing the alternate CPU pool.
+    # The existing model path was verified by load() in this same child.
+    model.audio2mouth_model = None
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 4
+    session = ort.InferenceSession(str(vendor / 'weights' / 'model_1.onnx'),
+                                   sess_options=options, providers=['CPUExecutionProvider'])
+    if (session.get_providers() != ['CPUExecutionProvider'] or interface(session) != expected
+            or session.get_session_options().intra_op_num_threads != 4):
+        raise ValueError("Unexpected replacement CPU session")
+    model.audio2mouth_model = session
+
+
 def main():
     started = time.perf_counter()
     channel = sys.stdout
     with contextlib.redirect_stdout(sys.stderr):
-        if sys.argv[2:] not in ([], ["2"], ["4"]):
+        if sys.argv[2:] not in ([], ["2"], ["4"], ["2", "ort4"]):
             raise ValueError("Expected a registered CPU setting")
-        model = load(Path(sys.argv[1]).resolve(strict=True), int(sys.argv[2]) if len(sys.argv) > 2 else 2)
+        vendor = Path(sys.argv[1]).resolve(strict=True)
+        model = load(vendor, int(sys.argv[2]) if len(sys.argv) > 2 else 2)
+        if len(sys.argv) == 4:
+            limit_ort(model, vendor)
         import numpy as np
         import torch
         send(channel, ready=True, fps=30, threads=torch.get_num_threads(),
              loaded_ms=round((time.perf_counter()-started)*1000),
+             ort_threads=model.audio2mouth_model.get_session_options().intra_op_num_threads,
              device=model.audio2mouth_model.get_providers()[0])
         while prefix := sys.stdin.buffer.read(4):
             samples = int.from_bytes(prefix, "big")
