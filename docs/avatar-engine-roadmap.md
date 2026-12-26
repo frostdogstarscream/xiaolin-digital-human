@@ -1,6 +1,6 @@
 # 数字人通用核心引擎重构与小霖迁移
 
-**当前优先级**　[12 月 26 日 4090 实测与验收进度](avatar-engine-4090-progress-1226.md)。只做开发机与 4090 离线验证，等用户通知后再恢复千问。B4 仍未通过。独立分支已用虚构角色开发到 E6k，尚未开始小霖真实迁移和正式发布。另见[上一阶段快照](avatar-engine-offline-progress-1225.md)、[原始计划](avatar-engine-next-plan.md)和[拟定对照场次](avatar-engine-next-trials.csv)。
+**当前优先级**　[12 月 26 日 4090 实测与验收进度](avatar-engine-4090-progress-1226.md)。已恢复 94 与 4090 的隔离媒体测试，开发机与 4090 同时保留离线复核。等用户通知后再恢复千问。B4 仍未通过。独立分支已用虚构角色开发到 E6k，尚未开始小霖真实迁移和正式发布。另见[上一阶段快照](avatar-engine-offline-progress-1225.md)、[原始计划](avatar-engine-next-plan.md)和[拟定对照场次](avatar-engine-next-trials.csv)。
 
 **2026-12-24 · 用户确认范晓晴 D 版通过真人验收。** 已启动迁移准备，先提取通用引擎，范晓晴重新回归通过后再接入小霖。见[基线与评审](avatar-engine-baseline.md)及[验收与回滚记录表](avatar-engine-acceptance.md)。
 
