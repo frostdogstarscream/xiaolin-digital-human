@@ -203,7 +203,7 @@ async def release(pc, ice):
     return record
 
 
-async def run(args, debug, *, repair=None):
+async def run(args, debug, *, repair=None, sample_observer=None):
     if repair is not None:
         repair.validate(args)
     mode, arm = args.mode, args.arm
@@ -342,6 +342,8 @@ async def run(args, debug, *, repair=None):
                 if encoder:
                     snapshot.update(encoder.snapshot())
                 snapshots.append(snapshot)
+                if sample_observer is not None:
+                    sample_observer(path, snapshot, encoder)
                 if repair is not None and len(snapshots) == args.duration + 1:
                     repair.end_sample()
                 debug['stage'] = 'media'

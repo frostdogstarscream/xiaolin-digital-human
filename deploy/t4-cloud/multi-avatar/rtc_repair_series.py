@@ -45,6 +45,12 @@ def specification(study):
     if study == 'history':
         import rtc_history_lab as history
         return (history.LOCK, FILES - {LOCK} | {history.LOCK, 'rtc_history_lab.py'}, history.plan)
+    if study == 'startup':
+        import rtc_start_queue as startup
+        return (startup.LOCK, FILES - {LOCK} | {
+            startup.LOCK, 'rtc_history_lab.py', 'rtc_first_interval.py', 'rtc_start_queue.py',
+            'rtc_queue_card.py', 'rtc_encode_probe.py', 'rtc_efficiency_probe.py',
+            'rtc_lab_guard.py'}, startup.plan)
     raise ValueError('Unknown repair study')
 
 
@@ -110,11 +116,50 @@ def worker(item):
     return 0
 
 
+def startup_worker(item, debug):
+    """Strict worker for the isolated queue study only."""
+    import traceback
+    try:
+        import rtc_lab
+        from rtc_start_queue import StartupTrial
+        trial = StartupTrial(item)
+        args = SimpleNamespace(mode=item['mode'], arm=item['config'], duration=int(item['seconds']),
+                               profile=None, fixture=None, variant=None, card=HERE/'card.mp4',
+                               clip=HERE/'year.pcm')
+        try:
+            value = asyncio.run(rtc_lab.run(args, debug, repair=trial,
+                                            sample_observer=trial.initial.sample))
+        finally:
+            trial.finish()
+        debug['stage'] = 'released'
+        value['startup'] = trial.analyze(args.card)
+        kit.screening(value)
+        encoded = json.dumps(value, separators=(',', ':'), allow_nan=False)
+    except Exception as exc:
+        status = dict(stage=debug['stage'], error=type(exc).__name__,
+                      where=[f'{Path(f.filename).name}#{f.lineno}'
+                             for f in traceback.extract_tb(exc.__traceback__)[-5:]])
+        kit.screening(status)
+        print(json.dumps(status, allow_nan=False), flush=True)
+        return 1
+    print(encoded, flush=True)
+    debug['stage'] = 'written'
+    return 0
+
+
 def execute(slot, *, study='budget'):
     pins = verified(study=study)
     item, = (p for p in specification(study)[2]() if p['slot'] == slot)
     hardware = kit.gpu()
     start = time.time()
+    if study == 'startup':
+        from rtc_lab_guard import capture
+        trail = capture([sys.executable, '-B', '-X', 'utf8', __file__, '--study', study,
+                         'worker', slot], cwd=HERE, timeout=120)
+        result = dict(slot=slot, gpu=hardware, start=round(start, 3), elapsed=round(time.time()-start, 3),
+                      files=pins, item=item, **trail)
+        kit.screening(result)
+        return result
     try:
         run = subprocess.run([sys.executable, '-B', '-X', 'utf8', __file__, '--study', study, 'worker', slot],
                              cwd=HERE, capture_output=True, timeout=90, stdin=subprocess.DEVNULL,
@@ -133,7 +178,7 @@ def execute(slot, *, study='budget'):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--study', choices=['budget', 'history'], default='budget')
+    parser.add_argument('--study', choices=['budget', 'history', 'startup'], default='budget')
     subs = parser.add_subparsers(dest='action', required=True)
     packer = subs.add_parser('pack')
     for key in ('card', 'clip', 'dest'):
@@ -151,6 +196,11 @@ def main():
     if row is None:
         parser.error('Unregistered slot for this study')
     if args.action == 'worker':
+        if args.study == 'startup':
+            from rtc_lab_guard import start
+            debug = start()
+            verified(study=args.study)
+            return startup_worker(row, debug)
         verified(study=args.study)
         return worker(row)
     path = args.folder/(args.slot+'.json')
