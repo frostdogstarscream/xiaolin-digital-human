@@ -1,0 +1,8 @@
+group,cycle,center_ms,slots,windows,cycles,covered_centers,observed_seconds,burst_cycles,burst_windows,gaps_140ms,missing_gap,missing_freeze,missing_duration,video_lost,audio_lost,freezeCount,freeze_ms,video_lost_per_min,audio_lost_per_min
+near,392,1798242254335,O05,17,1,1,17.001,0,0,0,0,0,0,0,0,0,0,0.0,0.0
+near,394,1798242855735,O15,20,1,1,20.001,0,0,0,0,0,0,0,0,0,0,0.0,0.0
+near,395,1798243156435,O18,7,1,0,7.0,0,0,0,0,0,0,0,0,0,0,0.0,0.0
+other,391,1798241953635,O00 O02 O03,117,1,0,116.999,0,0,1,0,0,0,0,0,1,230,0.0,0.0
+other,392,1798242254335,O03 O04 O05,132,1,0,131.998,0,0,9,0,0,0,2,2,1,214,0.909,0.909
+other,394,1798242855735,O14 O15 O16 O17,144,1,0,144.001,0,0,0,0,0,0,5,0,0,0,2.083,0.0
+other,395,1798243156435,O17 O18 O19,146,1,0,145.999,0,0,9,0,0,0,1,1,2,1478,0.411,0.411
