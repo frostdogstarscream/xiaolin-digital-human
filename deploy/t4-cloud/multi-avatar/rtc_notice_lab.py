@@ -15,8 +15,15 @@ HERE = Path(__file__).resolve().parent
 MODES = ('direct','udp','tcp','weak')
 
 
-def plan():
+def plan(recheck=False):
     rows = []
+    if recheck:
+        for series,delay,order in [('pilot',300,'AB'),('early1',300,'ABBA'),('late1',2400,'BAAB'),
+                                   ('early2',300,'BAAB'),('late2',2400,'ABBA')]:
+            for policy in order:
+                rows.append(dict(slot=f'RR{len(rows):02}',series=series,mode='weak',
+                                 arm='B',delay=delay,policy=policy))
+        return rows
     for series, delay, order in [('pilot',300,'AB'),('early',300,'ABBA'),('late',2400,'BAAB')]:
         for mode in MODES:
             for arm in order:
@@ -24,20 +31,21 @@ def plan():
     return rows
 
 
-def names():
-    return sorted(kit.BASE - {'year.pcm'} | {'rtc_lab_series.py','rtc_lab_guard.py',
+def names(recheck=False):
+    extra = {'rtc_notice_recheck.cjs'} if recheck else set()
+    return sorted(kit.BASE - {'year.pcm'} | extra | {'rtc_lab_series.py','rtc_lab_guard.py',
                   'rtc_notice_lab.py','rtc_notice_lab.cjs','rtc_media_grace.js','rtc_snapshot_diagnostics.cjs'})
 
 
 def arguments(item):
-    require(item in plan(),'Unregistered notice trial')
+    require(item in plan()+plan(True),'Unregistered notice trial')
     return SimpleNamespace(clip=None,card=HERE/'card.mp4',mode=item['mode'],arm='slice',
                            duration=14,profile=None,fixture=None,variant=None)
 
 
-def verify():
+def verify(recheck=False):
     pins = json.loads((HERE/'pins.json').read_bytes())
-    require(sorted(pins)==names(),'Trial inventory')
+    require(sorted(pins)==names(recheck),'Trial inventory')
     require(pins['card.mp4']==kit.MEDIA['card.mp4'],'Card')
     require(all(hashlib.sha256((HERE/name).read_bytes()).hexdigest()==pin
                 for name,pin in pins.items()),'File digest')
@@ -47,7 +55,7 @@ def verify():
 def worker(item):
     debug = start()
     try:
-        verify()
+        verify('policy' in item)
         from rtc_lab import run
         record = asyncio.run(run(arguments(item),debug,notice=item))
         debug['stage'] = 'released'
@@ -65,7 +73,7 @@ def worker(item):
 
 def execute(item):
     arguments(item)
-    pins = verify()
+    pins = verify('policy' in item)
     gpu = kit.gpu()
     begin = time.time()
     data = capture([sys.executable,'-B','-X','utf8',__file__,item['slot']],cwd=HERE,timeout=60)
@@ -142,10 +150,13 @@ def review(item,r):
         require(not pending or outcome['reason']=='read_timeout','Pending')
     except (TypeError,KeyError,IndexError) as exc:
         raise ValueError('Malformed evidence') from exc
+    require(n.get('policy')==item.get('policy'),'Probe policy')
+    if 'policy' not in item or item['policy']=='A':
+        require('probe' not in n,'Unexpected recheck')
     return dict(**item,**outcome,native_flags=incomplete,read_flags=suspect,pending_reads=pending,
                 **metrics)
 
 
 if __name__=='__main__':
-    selected, = [row for row in plan() if [row['slot']]==sys.argv[1:]]
+    selected, = [row for row in plan()+plan(True) if [row['slot']]==sys.argv[1:]]
     worker(selected)

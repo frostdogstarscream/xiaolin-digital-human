@@ -76,7 +76,7 @@ async function trial(browser,settings,input) {
       if(settings.server||settings.duration!==18)throw Error('Direct lab only');
       await require('./rtc_meter_lab.cjs').install(page,settings.gap);
     }else if(settings.gap)await require('./rtc_gap_client.cjs').install(page,settings.gap);
-    if(settings.notice)await require('./rtc_notice_lab.cjs').install(page);
+    if(settings.notice)await require('./rtc_notice_lab.cjs').install(page,settings.notice);
     if(settings.speech)await require('./rtc_speech_tap.cjs').install(page);
     await page.evaluate(observeDisplay);
     await page.addScriptTag({content:sampleClock.toString()});

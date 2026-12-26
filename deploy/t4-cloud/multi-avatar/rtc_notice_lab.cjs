@@ -3,8 +3,11 @@
 // No model socket, no actual hangup. Never persist candidate or source IDs.
 const {detail,causes}=require('./rtc_snapshot_diagnostics.cjs');
 
-function check({notice:n,duration,speech,fixture,gap}){
-  if(!n||typeof n!=='object'||Object.keys(n).length!==2||!['A','B'].includes(n.arm)||
+function check({notice:n,duration,speech,fixture,gap,server}){
+  const experiment=n?.policy!==undefined;
+  if(experiment&&(!['A','B'].includes(n.policy)||n.arm!=='B'||
+     typeof server?.urls!=='string'||!server.urls.endsWith('?transport=tcp')))throw Error('notice route');
+  if(!n||typeof n!=='object'||Object.keys(n).length!==(experiment?3:2)||!['A','B'].includes(n.arm)||
      ![300,2400].includes(n.delay)||duration!==14||speech!==undefined||fixture||gap)
     throw Error('isolated notice trial only');
 }
@@ -22,7 +25,7 @@ function evidence(rows,pc,detail,causes){
 
 function record(rows){return evidence(rows,window.pc,detail,causes);}
 
-function start({arm,delay}){
+function start({arm,delay,policy}){
   const {pc,obs}=window,video=document.querySelector('video'),stream=video.srcObject;
   const now=()=>performance.now();
   const after=(t,fn)=>setTimeout(fn,Math.max(0,t-now()));
@@ -44,7 +47,23 @@ function start({arm,delay}){
       return stats;
     }
   };
+  let open=true;
+  if(policy)result.policy=policy;
+  if(policy==='B'){
+    const tracks=stream.getTracks();
+    shadow.getStats=window.verifiedReader({
+      api:AvatarMediaGrace,video,result,report:window.noticeRecord,get:()=>pc.getStats(),now,readAt:at,
+      wait:ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+      live:()=>open&&!!mask&&video.srcObject===stream&&!document.hidden&&
+        !video.paused&&!video.ended&&video.readyState>=2&&pc.connectionState==='connected'&&
+        ['connected','completed'].includes(pc.iceConnectionState)&&
+        tracks.length===2&&stream.getTracks().length===2&&tracks.every(t=>
+          t.readyState==='live'&&t.enabled&&!t.muted&&stream.getTracks().includes(t)&&
+          pc.getReceivers().some(r=>r.track===t))
+    });
+  }
   function expire(){
+    open=false;
     events.push({at:at(),...state(),frames:obs.frames.length,
       lastFrame:obs.frames.length?Math.round(now()-obs.frames.at(-1)[5]):null});
   }
@@ -63,14 +82,14 @@ function start({arm,delay}){
     after(origin+1700,()=>{result.changed=at();mask='connecting';deadline.observe();});
     after(origin+10000,()=>{
       result.duration=at();
-      mask=null;deadline.observe();
+      open=false;mask=null;deadline.observe();
       result.restored=pc.connectionState==='connected';
       result.finalReads=reads.length;
       deadline.close();
     });
   });
   window.finishNotice=()=>{
-    clearTimeout(begin);
+    open=false;clearTimeout(begin);
     pc.removeEventListener('connectionstatechange',change);
     pc.removeEventListener('iceconnectionstatechange',change);
     deadline?.close();
@@ -79,7 +98,9 @@ function start({arm,delay}){
   };
 }
 
-async function install(page){
+async function install(page,notice){
+  if(notice?.policy==='B')
+    await page.addScriptTag({content:require('./rtc_notice_recheck.cjs').code()});
   const fs=require('node:fs'),path=require('node:path');
   const local=fs.existsSync(path.join(__dirname,'rtc_media_grace.js'))?
     __dirname:path.resolve(__dirname,'../../../avatar-2d/experiments/qwen-realtime-v2');

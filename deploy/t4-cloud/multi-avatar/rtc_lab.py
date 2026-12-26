@@ -270,7 +270,8 @@ async def run(args, debug, *, repair=None, sample_observer=None, decoded=False, 
         node = await stack.enter_async_context(receiver())
         debug['stage'] = 'offer'
         await write(node,dict(server=server,duration=args.duration,
-                              **({'notice':dict(arm=notice['arm'],delay=notice['delay'])} if notice else {}),
+                              **({'notice':{k:notice[k] for k in ('arm','delay','policy') if k in notice}}
+                                 if notice else {}),
                               **({'speech':True} if tap else {}),
                               fixture=str(args.fixture.resolve()) if profile else None,
                               gap=dict(schedule=gap,arm=condition,**({'meter':True} if meter else {})) if gap else None))
