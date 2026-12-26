@@ -252,6 +252,37 @@
     return '提交 '+rate(sample?.submitted)+' fps · 回调 '+rate(sample?.callbacks)+' fps';
   }
 
+  // Local diagnostics only. These are means over emitted samples, never
+  // estimates of lip sync or a reason to rebind, reconnect or skip audio.
+  function residualDelay(){
+    let armed=false,route=0,count=0,duration=0,last=0;
+    function reset(){armed=false;route=0;count=duration=last=0;}
+    const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e10;
+    function observe(row,sequence){
+      if(!row||!valid(sequence)||!sequence||![1,2,3].includes(row.route_id)||
+         !valid(row.window_ms)||row.window_ms<500||row.window_ms>1800||
+         !valid(row.freezeCount)||!valid(row.freeze_ms)){reset();return;}
+      if(sequence!==last+1||row.route_id!==route)reset();
+      last=sequence;
+      route=row.route_id;
+      if(row.freezeCount||row.freeze_ms){
+        armed=true;count=duration=0;return;
+      }
+      if(!armed)return;
+      const {video_buffer_ms:video,audio_buffer_ms:audio}=row;
+      if(!valid(video)||!valid(audio)||!valid(row.framesDecoded)||!row.framesDecoded||video<240){
+        reset();return;
+      }
+      count++;duration+=row.window_ms;
+      if(count>=3&&duration>=2500)return {video,audio,duration};
+    }
+    return {reset,observe};
+  }
+
+  function residualLabel(reading){
+    return reading?'冻结后平均缓冲  视频 '+reading.video+' ms · 音频 '+reading.audio+' ms':'';
+  }
+
   function watch(demo,video,label,onStall){
     // A browser stats promise may never settle. Suppress overlapping polls
     // on that peer only. Visibility changes must not multiply stuck reads.
@@ -260,6 +291,7 @@
     const sameRole=()=>!guarded||demo.avatarId===boundRole;
     let last=null,active=null,channel=null,shown,cb,frames,display,epoch=0;
     let paired=null,recovery=recoveryPlan(),meter=false,meterSequence=0,freezeCheckpoint=null;
+    let delayed=null,source,delayRole;
     function bind(pc){
       const request=polls.get(active);
       if(request?.cancel){
@@ -271,6 +303,7 @@
       last=null;active=pc;channel=pc?demo.ws:null;shown=undefined;
       paired=pairPeers.has(pc)?framePairs():null;
       meter=playoutPeers.has(pc);meterSequence=0;freezeCheckpoint=null;
+      delayed=meter?residualDelay():null;source=undefined;delayRole=undefined;
       frames=(typeof module==='object' && module.exports ? require('./rtc_transport.js') : root.AvatarTransport).frameStats();
       recovery=recoveryPlan(!!demo.checkRoute);
       guarded=stallPeers.has(pc);
@@ -363,10 +396,22 @@
           demo.checkRoute();
           if(!owned())return;
         }
+        // Only the isolated playout meter has this local state. The
+        // observation must never change the WebSocket payload or recovery.
+        let delayLabel='';
+        if(delayed){
+          try{
+            const same=playing&&delayRole===demo.avatarId&&source===video.srcObject&&prior.route_id===snap.route_id&&
+              ['audio','video'].every(k=>prior[k]?.id&&prior[k].id===snap[k]?.id&&
+                Number.isSafeInteger(prior[k].ssrc)&&prior[k].ssrc>=0&&prior[k].ssrc===snap[k].ssrc);
+            source=video.srcObject;delayRole=demo.avatarId;
+            delayLabel=residualLabel(delayed.observe(same?row:null,meterSequence));
+          }catch{delayed.reset();}
+        }
         if(!row){label.textContent='';return;}
         const videoStatus=row.framesDecoded===0?(row.video_received?'收到包但未解码':'未收到视频'):'';
         label.textContent=['解码 '+(row.decoded_fps??'—')+' fps',displayLabel(rates),
-          '往返 '+(row.rtt_ms??'—')+' ms','丢包 '+(row.video_lost??'—'),videoStatus].filter(Boolean).join(' · ');
+          '往返 '+(row.rtt_ms??'—')+' ms','丢包 '+(row.video_lost??'—'),videoStatus,delayLabel].filter(Boolean).join(' · ');
         if(demo.checkRoute){
           const path=['探测中','UDP 直连','TURN/UDP','TURN/TCP'][row.route_id||0];
           label.textContent=path+' · '+label.textContent+' · 接收间隔 '+row.receive_gap_ms+
@@ -424,6 +469,6 @@
       if(bad>=2)restore();
     }};
   }
-  if(typeof module==='object'&&module.exports)module.exports={displayWindow,displayLabel,framePairs,measure,snapshot,trialBuffer,recoveryPlan,idle,watch,protectStats,protectStall,tracePlayout,playoutWindow};
+  if(typeof module==='object'&&module.exports)module.exports={displayWindow,displayLabel,residualDelay,residualLabel,framePairs,measure,snapshot,trialBuffer,recoveryPlan,idle,watch,protectStats,protectStall,tracePlayout,playoutWindow};
   else root.AvatarPerformance={watch,trialBuffer,measure,snapshot,protectStats,protectStall,tracePlayout};
 })(globalThis);
