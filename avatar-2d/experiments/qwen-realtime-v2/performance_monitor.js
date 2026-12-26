@@ -30,7 +30,7 @@
       }
       const ms=Math.round(y.timestamp-x.timestamp);
       if(ms<250||ms>4000)return null;
-      const diff=k=>y[k]-x[k];
+      const diff=k=>Number.isFinite(y[k])&&Number.isFinite(x[k])?y[k]-x[k]:NaN;
       const put=(name,val)=>{if(Number.isFinite(val)&&val>=0)out[name]=Math.round(val);};
       put(kind+'_received',diff('packetsReceived'));
       put(kind+'_lost',Math.max(0,diff('packetsLost')));
@@ -283,6 +283,14 @@
     return reading?'冻结后平均缓冲  视频 '+reading.video+' ms · 音频 '+reading.audio+' ms':'';
   }
 
+  // For the local label only. Use the counters from this poll without
+  // changing the media_metrics schema, recovery conditions or sampling rate.
+  function concealmentLabel({audio_clock_hz:hz,audio_concealed:samples}){
+    if(hz==null||samples==null)return '—';
+    if(samples>0&&samples*1000<hz)return '<1';
+    return String(Math.round(1000*samples/hz));
+  }
+
   function watch(demo,video,label,onStall,conversationOwner){
     // A browser stats promise may never settle. Permit a different
     // conversation to start, with at most two unresolved reads per peer.
@@ -375,6 +383,7 @@
           row.stats_timeouts=guard.timeouts;
           row.stats_skips=guard.skips;
         }
+        const hasReceiveGap=frames.hasReceiveGap;
         const timing=frames.read();
         if(row)Object.assign(row,timing);
         const prior=last;
@@ -419,13 +428,17 @@
           }catch{delayed.reset();}
         }
         if(!row){label.textContent='';return;}
-        const videoStatus=row.framesDecoded===0?(row.video_received?'收到包但未解码':'未收到视频'):'';
+        const videoStatus=row.framesDecoded===0?(row.video_received==null?'未解码':row.video_received?'收到包但未解码':'未收到视频'):'';
         label.textContent=['解码 '+(row.decoded_fps??'—')+' fps',displayLabel(rates),
-          '往返 '+(row.rtt_ms??'—')+' ms','丢包 '+(row.video_lost??'—'),videoStatus,delayLabel].filter(Boolean).join(' · ');
+          '往返 '+(row.rtt_ms??'—')+' ms','视频丢包 '+(row.video_lost??'—'),videoStatus,delayLabel].filter(Boolean).join(' · ');
         if(demo.checkRoute){
           const path=['探测中','UDP 直连','TURN/UDP','TURN/TCP'][row.route_id||0];
-          label.textContent=path+' · '+label.textContent+' · 接收间隔 '+row.receive_gap_ms+
-            ' ms · 冻结 '+(row.freeze_ms??0)+' ms · 音频丢包 '+(row.audio_lost??0);
+          let concealed='—';
+          try{concealed=concealmentLabel(meter?row:playoutWindow(prior,snap,data));}catch{}
+          const arrival=hasReceiveGap?row.receive_gap_ms:'—';
+          label.textContent=path+' · '+label.textContent+' · 实收视频 '+(row.video_kbps??'—')+
+            ' kbps · 接收间隔 '+arrival+' ms · 视频冻结 '+(row.freeze_ms??'—')+
+            ' ms · 音频丢包 '+(row.audio_lost??'—')+' · 音频补偿 '+concealed+' ms';
         }
         const writable=demo.ws?.readyState===1&&demo.ws.bufferedAmount<16384;
         if(meter){

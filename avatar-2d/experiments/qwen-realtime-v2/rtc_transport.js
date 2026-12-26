@@ -391,22 +391,26 @@ function observeBuffer(pc,row,quiet,graded=false,udpBurst=false){
   row.playout_target_ms=pair.target;
 }
 function frameStats(){
-  let present,receive,number,peak=0,network=0,decode=0,skipped=0;
+  let present,receive,number,peak=0,network=0,decode=0,skipped=0,hasArrival=false;
   return {
     observe(meta){
       const {presentedFrames:n,presentationTime:p,receiveTime:r,processingDuration:d}=meta;
       if(n>number){
         skipped+=n-number-1;
         if(Number.isFinite(p-present))peak=Math.max(peak,p-present);
-        if(Number.isFinite(r-receive))network=Math.max(network,r-receive);
+        if(Number.isFinite(receive)&&receive>=0&&Number.isFinite(r)&&r>=receive){
+          hasArrival=true;
+          network=Math.max(network,r-receive);
+        }
       }
       if(Number.isFinite(d))decode=Math.max(decode,d*1000);
       number=n;present=p;receive=r;
     },
+    get hasReceiveGap(){return hasArrival;},
     read(){
       const out={callback_skips:skipped,present_gap_ms:Math.round(peak),
         receive_gap_ms:Math.round(network),decode_peak_ms:Math.round(decode)};
-      peak=network=decode=skipped=0;
+      peak=network=decode=skipped=0;hasArrival=false;
       return out;
     }
   };

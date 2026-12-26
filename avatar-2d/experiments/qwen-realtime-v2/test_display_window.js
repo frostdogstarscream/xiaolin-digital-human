@@ -104,3 +104,106 @@ test('replay preserves zero windows and excludes both the initial anchor and the
     assert.throws(()=>replay(bad));
   }
 });
+
+async function readout(t) {
+  let tick,cb,reads=0,callbacks=0,mode='unknown';
+  t.mock.method(global,'setInterval',fn=>{tick=fn;return 0;});
+  global.document={hidden:false,addEventListener(){},removeEventListener(){}};
+  const label={},rows=[],video={
+    requestVideoFrameCallback(f){cb=f;return ++callbacks;},cancelVideoFrameCallback(){}
+  };
+  const pc={connectionState:'connected',getStats(){
+    const i=++reads;
+    const video={type:'inbound-rtp',kind:'video',id:'v',ssrc:1,
+      timestamp:i*1000,framesDecoded:i*50,bytesReceived:60000*i};
+    const audio={type:'inbound-rtp',kind:'audio',id:'a',ssrc:2,
+      timestamp:i*1000,bytesReceived:8000*i,codecId:'opus'};
+    if(mode!=='unknown') {
+      Object.assign(video,{totalFreezesDuration:mode==='frozen'?0.15:0,packetsLost:0});
+      Object.assign(audio,{packetsLost:0,concealedSamples:mode==='lost'?2880:0});
+    }
+    if(mode==='nulls'){
+      video.totalFreezesDuration=video.bytesReceived=audio.packetsLost=audio.concealedSamples=null;
+    }
+    if(mode==='unit')audio.concealedSamples=1;
+    if(mode.startsWith('narrow')){
+      audio.codecId='narrow';
+      if(mode==='narrowlost')audio.concealedSamples=960;
+    }
+    return new Map([['v',video],['a',audio],['opus',{type:'codec',clockRate:mode==='noclock'?null:48000}],
+      ['narrow',{type:'codec',clockRate:16000}],
+      ['t',{type:'transport',selectedCandidatePairId:'p'}],
+      ['p',{localCandidateId:'l'}],['l',{candidateType:'relay',relayProtocol:'tcp'}]]);
+  }};
+  const demo={pc,checkRoute(){},ws:{readyState:1,bufferedAmount:0,send:s=>rows.push(JSON.parse(s).metrics)}};
+  const stop=monitor.watch(demo,video,label);
+  t.after(()=>{stop();delete global.document;});
+  let n=0;
+  return async(kind,rx=[])=>{
+    mode=kind;
+    for(const receiveTime of rx)cb(0,{presentedFrames:++n,presentationTime:n*20,receiveTime});
+    const count=reads;
+    await tick();
+    assert.equal(reads,count+1);
+    assert.equal(callbacks,n+1);
+    return {text:label.textContent,feedback:rows.at(-1)};
+  };
+}
+
+test('no counter or no receive timestamps must not be displayed as a perfect window',async t=>{
+  const tick=await readout(t);
+  await tick('unknown');
+  const {text,feedback}=await tick('unknown',[undefined,undefined]);
+  assert.match(text,/视频冻结 — ms/);
+  assert.match(text,/接收间隔 — ms/);
+  assert.match(text,/音频丢包 —/);
+  assert.match(text,/实收视频 480 kbps/);
+  assert.equal(feedback.freeze_ms,undefined);
+  assert.equal(feedback.receive_gap_ms,0);
+  assert.equal(feedback.audio_lost,undefined);
+});
+
+test('real zero, missing arrivals, video freezes and audio concealment remain distinct',async t=>{
+  const tick=await readout(t);
+  await tick('normal');
+  const zero=await tick('normal',[12,12]);
+  assert.match(zero.text,/接收间隔 0 ms/);
+  assert.match(zero.text,/视频冻结 0 ms/);
+  assert.match(zero.text,/音频丢包 0/);
+  assert.match(zero.text,/音频补偿 0 ms/);
+  const a=await tick('lost',[32,53]);
+  assert.match(a.text,/视频冻结 0 ms/);
+  assert.match(a.text,/音频补偿 60 ms/);
+  assert.match(a.text,/接收间隔 21 ms/);
+  assert.equal(a.feedback.freeze_ms,0);
+  assert.equal(a.feedback.audio_concealed,undefined);
+  assert.equal(a.feedback.audio_clock_hz,undefined);
+  const b=await tick('frozen');
+  assert.match(b.text,/视频冻结 150 ms/);
+  assert.match(b.text,/接收间隔 — ms/);
+  assert.match(b.text,/音频补偿 — ms/);
+  assert.equal(b.feedback.freeze_ms,150);
+});
+
+test('only comparable arrival timestamps count even when another callback has null metadata',async t=>{
+  const tick=await readout(t);
+  await tick('normal');
+  const {text,feedback}=await tick('normal',[null,1210,1230]);
+  assert.match(text,/接收间隔 20 ms/);
+  assert.equal(feedback.receive_gap_ms,20);
+});
+
+test('different audio clocks, missing stats and counter resets cannot claim zero concealment',async t=>{
+  const tick=await readout(t);
+  await tick('normal');
+  assert.match((await tick('unit')).text,/音频补偿 <1 ms/);
+  assert.match((await tick('normal')).text,/音频补偿 — ms/);
+  assert.match((await tick('noclock')).text,/音频补偿 — ms/);
+  assert.match((await tick('narrow')).text,/音频补偿 — ms/);
+  assert.match((await tick('narrowlost')).text,/音频补偿 60 ms/);
+  const {text}=await tick('nulls');
+  assert.match(text,/视频冻结 — ms/);
+  assert.match(text,/音频丢包 —/);
+  assert.match(text,/实收视频 — kbps/);
+  assert.match(text,/音频补偿 — ms/);
+});
