@@ -25,6 +25,7 @@ class RelayOnly(unittest.TestCase):
     def fixture(self, **changes):
         env = dict(AVATAR_STANDBY_FIXTURE='feed12345678', MULTI_AVATAR_RELEASE_ID='feed12345678',
                    AVATAR_RTC_TRIAL='b3', QWEN_DEMO_PORT='8792', PEIZONG_LOCAL_TURN='1',
+                   XIAOLIN_TURN_PORT='3478', AVATAR_MEDIA_RELAY_PORT='3478',
                    XIAOLIN_TURN_HOST=HOST, AVATAR_MEDIA_RELAY_ONLY=HOST)
         env.update(changes)
         hooks = []
@@ -60,9 +61,17 @@ class RelayOnly(unittest.TestCase):
         self.assertEqual(ns['_trial_media'], dict(turn=0))
         self.assertEqual(ns['_standby_counts']['external'], 3)
 
+    def test_non_default(self):
+        ice, endpoint, ns = self.fixture(XIAOLIN_TURN_PORT='5742', AVATAR_MEDIA_RELAY_PORT='5742')
+        ice(HOST, 5742)
+        self.assertEqual(ns['_trial_media']['turn'], 1)
+        with self.assertRaises(PermissionError):
+            ice()
+
     def test_wrong_deployment(self):
         for env in (dict(AVATAR_MEDIA_RELAY_ONLY=''), dict(PEIZONG_LOCAL_TURN='0'),
-                    dict(XIAOLIN_TURN_PORT='443'), dict(QWEN_DEMO_PORT='9000'),
+                    dict(XIAOLIN_TURN_PORT='443', AVATAR_MEDIA_RELAY_PORT='443'),
+                    dict(XIAOLIN_TURN_PORT='5742'), dict(AVATAR_MEDIA_RELAY_PORT=''), dict(QWEN_DEMO_PORT='9000'),
                     dict(AVATAR_MEDIA_RELAY_ONLY='localhost', XIAOLIN_TURN_HOST='localhost')):
             with self.assertRaises((RuntimeError, ValueError)):
                 self.fixture(**env)
@@ -78,7 +87,7 @@ class RelayOnly(unittest.TestCase):
         def record(n):
             return dict(relay_pin=True, relay_dials=n)
         for key, fixture in PINNED.items():
-            start = dict(fixture=fixture, turn_mode='media-only')
+            start = dict(fixture=fixture, turn_mode='media-only-v2')
             self.assertEqual(confirm(start, record(0), record(2), key, "old"), dict(turn_tcp_attempts=2))
             for ident, a, b in ((start, 1, 1), (start, 0, True), (start, 0, -1),
                                 (dict(fixture=fixture), 0, 1), (dict(fixture='old'), 0, 1),

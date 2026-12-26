@@ -5,10 +5,12 @@ from hashlib import sha256
 RELAY = '''
 import ipaddress as _trial_ip
 _trial_endpoint = os.environ["XIAOLIN_TURN_HOST"]
-_trial_port = int(os.environ.get("XIAOLIN_TURN_PORT", "3478"))
+_trial_port = int(os.environ["XIAOLIN_TURN_PORT"])
 if (os.environ.get("AVATAR_MEDIA_RELAY_ONLY") != _trial_endpoint or
         str(_trial_ip.IPv4Address(_trial_endpoint)) != _trial_endpoint or
-        not _trial_ip.IPv4Address(_trial_endpoint).is_global or _trial_port != 3478 or
+        not _trial_ip.IPv4Address(_trial_endpoint).is_global or
+        not 1024 <= _trial_port <= 65535 or
+        os.environ.get("AVATAR_MEDIA_RELAY_PORT") != str(_trial_port) or
         os.environ.get("PEIZONG_LOCAL_TURN") != "1"):
     raise RuntimeError("Expected the pinned, existing media relay")
 _trial_media = {"turn": 0}
@@ -64,10 +66,10 @@ def seal(fixture, digest):
 # Digests of the four independent media fixtures. The original series
 # retains its own manifest and cannot use these receipts.
 PINNED = {
-    "N": "e43e792be58dc8d54524d3b0a7f50cd98c70518c098f307f4b737d4d1da667bb",
-    "G": "b3bc695526c115851710f841e1ab60e81cedba9594e232546cb08de78c0a7b93",
-    "A": "9703484d05d01b10224410da10ee88c05c722c616de4d5f046a5c1898df95c98",
-    "B": "a13349a6dd86ec18abd591e53bf4aaee6de1382071ef0aa80ebfd78a4db71538",
+    "N": "fd44dd231e9a72318cc720d4b2b44d39a5f1ff4beefb9d2ffcc361baac782f6e",
+    "G": "82d8a27c634aa92c5a1e41716aaeb5388caffa125ec6cfd29895fd912101f989",
+    "A": "f24c8f434b31d636f3632c9d37c62010d3bb6fb9e772efac0a71b8514177c96b",
+    "B": "dd426eac6c661fc44f58c6c5ab76b3a6102e6ec77c7e01740500b99de477741e",
 }
 
 
@@ -77,7 +79,7 @@ def confirm(start, pre, post, variant, legacy):
                 any('relay_dials' in s or 'relay_pin' in s for s in (pre, post))):
             raise ValueError('fixture')
         return {}
-    if (start['turn_mode'] != 'media-only' or start['fixture'] != PINNED[variant]
+    if (start['turn_mode'] != 'media-only-v2' or start['fixture'] != PINNED[variant]
             or not all(s['relay_pin'] is True and type(s['relay_dials']) is int for s in (pre, post))
             or pre['relay_dials'] != 0 or not 0 <= post['relay_dials'] <= 64):
         raise ValueError('fixture')
