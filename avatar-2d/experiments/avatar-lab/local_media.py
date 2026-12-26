@@ -30,7 +30,9 @@ class PoseWorker:
         self.sent = 0
 
     @classmethod
-    async def start(cls, root):
+    async def start(cls, root, *, cpu_threads=2):
+        if type(cpu_threads) is not int or cpu_threads not in (2, 4):
+            raise ValueError("Choose a registered CPU thread count")
         lab = Path(__file__).resolve().parent
         folder = Path(root).resolve(strict=True) / "lite-avatar"
         binary = folder / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
@@ -38,12 +40,14 @@ class PoseWorker:
         worker = cls()
         worker.process = await asyncio.create_subprocess_exec(
             str(binary), "-B", "-X", "utf8", str(lab / "lite_pose_worker.py"), str(vendor),
+            str(cpu_threads),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, limit=1024*1024,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             info = await worker._read(120)
-            if not info.get("ready") or info["fps"] != LITE.fps or info["device"] != "CPUExecutionProvider":
+            if (not info.get("ready") or info["fps"] != LITE.fps
+                    or info["device"] != "CPUExecutionProvider" or info.get("threads") != cpu_threads):
                 raise RuntimeError("Unexpected worker capabilities")
             worker.info = info
             return worker

@@ -33,7 +33,7 @@ def analysis_samples(count):
     raise ValueError("Insufficient inference context")
 
 
-def load(vendor):
+def load(vendor, threads=2):
     for name, expected in EXPECTED.items():
         digest = sha256()
         with (vendor / "weights" / name).open("rb") as stream:
@@ -50,7 +50,7 @@ def load(vendor):
     prepare_runtime()
     import setuptools  # Python 3.12 distutils compatibility for the vendor modules
     import torch
-    torch.set_num_threads(2)
+    torch.set_num_threads(threads)
     from audio2mouth_cpu import Audio2Mouth
     return Audio2Mouth(False)
 
@@ -64,10 +64,13 @@ def main():
     started = time.perf_counter()
     channel = sys.stdout
     with contextlib.redirect_stdout(sys.stderr):
-        model = load(Path(sys.argv[1]).resolve(strict=True))
+        if sys.argv[2:] not in ([], ["2"], ["4"]):
+            raise ValueError("Expected a registered CPU setting")
+        model = load(Path(sys.argv[1]).resolve(strict=True), int(sys.argv[2]) if len(sys.argv) > 2 else 2)
         import numpy as np
         import torch
-        send(channel, ready=True, fps=30, loaded_ms=round((time.perf_counter()-started)*1000),
+        send(channel, ready=True, fps=30, threads=torch.get_num_threads(),
+             loaded_ms=round((time.perf_counter()-started)*1000),
              device=model.audio2mouth_model.get_providers()[0])
         while prefix := sys.stdin.buffer.read(4):
             samples = int.from_bytes(prefix, "big")
