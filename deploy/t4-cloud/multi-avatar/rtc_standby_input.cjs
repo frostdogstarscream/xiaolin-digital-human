@@ -34,10 +34,50 @@ function guard(progress,pc,q,video,owns,now=()=>performance.now()){
     return qualified&&Number.isFinite(t)&&t>=baseline.at&&t-baseline.at<=620&&
       (!pending||t-pending.at<=180);
   }
+  // Optional cold-entry lab. One connected reading is not a grant. Wait for
+  // an advancing reading on the same tracks and a quiet packet boundary.
+  // No audio is retained; the worklet clock, level and packet length suffice.
+  let entry=null;
+  const quiet=db=>Number.isFinite(db)&&db>=-100&&db<=-60;
+  function defer(ms,previous){
+    const t=now();
+    if(!valid()||!abnormal()||start!==null||pending||qualified||
+        !Number.isFinite(t)||!baseline||baseline.state!=='connected'||
+        t<baseline.at||t-baseline.at>350||ws.bufferedAmount!==0||
+        ![20,40,100].includes(ms)||!quiet(previous?.db)||
+        !Number.isFinite(previous.at)||previous.at<0||!Number.isFinite(previous.seen)||
+        previous.seen>t||t-previous.seen>ms+40)return stop();
+    start=t;until=t+6000;
+    entry={ms,at:previous.at,seen:previous.seen,quiet:0,open:false};
+    return true;
+  }
+  function observing(t){
+    if(!entry)return allowed();
+    return valid()&&abnormal()&&Number.isFinite(t)&&t>=start&&t<until&&
+      ws.bufferedAmount===0&&t>=entry.seen&&t-entry.seen<=entry.ms+90&&
+      t>=baseline.at&&t-baseline.at<=620&&(!pending||(t>=pending.at&&t-pending.at<=180))&&
+      (entry.open?fresh(t):t-start<=620);
+  }
+  function packet(db,at){
+    const t=now();
+    if(!entry||!observing(t)||!Number.isFinite(at)||!Number.isFinite(db)||
+       db< -100||db>0||Math.abs(at-entry.at-entry.ms)>.5)return stop();
+    entry.at=at;entry.seen=t;
+    if(!entry.open){
+      // An onset that happened before qualification must never reappear
+      // as a cropped tail. Close the whole candidate on this notification.
+      if(!quiet(db))return stop();
+      entry.quiet++;
+      if(!fresh(t)||entry.quiet<2)return false;
+      entry.open=true;
+    }
+    return true;
+  }
   function change(){
     if(!valid())return false;
     const t=now();
     if(!abnormal())return stop();
+    if(entry){if(!observing(t))stop();return false;}
     if(start===null){
       if(!fresh(t)||baseline.state!=='connected')return stop();
       start=t;until=t+6000;
@@ -45,7 +85,7 @@ function guard(progress,pc,q,video,owns,now=()=>performance.now()){
     return allowed();
   }
   function allowed(){
-    if(!valid()||start===null)return false;
+    if(entry||!valid()||start===null)return false;
     const t=now();
     return (abnormal()&&t>=start&&t<until&&fresh(t))||stop();
   }
@@ -54,14 +94,14 @@ function guard(progress,pc,q,video,owns,now=()=>performance.now()){
   function begin(){
     if(!valid())return null;
     const at=now(), state=pc.connectionState;
-    if(!Number.isFinite(at)||pending||(start===null?state!=='connected':!allowed())){
+    if(!Number.isFinite(at)||pending||(start===null?state!=='connected':!observing(at))){
       stop();return null;
     }
     const read=pending={at};
     return stats=>{
       if(!valid()||pending!==read)return stop();
       const t=now();
-      if(!Number.isFinite(t)||t<at||t-at>180||(start===null?pc.connectionState!=='connected':!allowed()))
+      if(!Number.isFinite(t)||t<at||t-at>180||(start===null?pc.connectionState!=='connected':!observing(t)))
         return stop();
       pending=null;
       try{
@@ -81,7 +121,7 @@ function guard(progress,pc,q,video,owns,now=()=>performance.now()){
       }catch{return stop();}
     };
   }
-  return {begin,change,allowed,stop};
+  return {begin,change,allowed,stop,defer,packet};
 }
 if(typeof module==='object'&&module.exports)module.exports={guard};
 else root.AvatarStandbyInput={guard};
