@@ -1,0 +1,6 @@
+mode,scheduled,eligible,ordinary,closed,open,ever_returned,returned_then_high,confirmed_ms,median_peak,median_packet_s,low_windows,low_audio,low_video,still_high_audio,still_high_video
+direct,8,8,8,0,0,0,0,,1.0,0.0,160,160,160,0,0
+rate_only,8,8,0,1,7,3,3,19000,43.0,244.536,6,6,6,6,6
+tcp,40,40,40,0,0,0,0,,1.0,0.0,800,800,800,0,0
+udp,8,8,8,0,0,0,0,,1.0,0.0,160,160,160,0,0
+weak,16,15,0,15,0,15,15,10998,48,236.0395,90,90,90,90,90
