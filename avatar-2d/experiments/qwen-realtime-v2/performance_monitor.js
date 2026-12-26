@@ -1,11 +1,25 @@
 // One receiver per kind in this app. Compare only the same SSRC and track.
 (function(root){
+  // Same SSRC and relay protocol do not imply the same selected ICE pair.
+  // Keep identifiers off the serialized snapshot and the feedback channel.
+  const selections=new WeakMap();
+  function sameSelection(a,b){
+    const x=selections.get(a),y=selections.get(b);
+    if(x===null||y===null||a?.route_id!==b?.route_id)return false;
+    return !x||!y?x===y:x.every((v,i)=>v===y[i]);
+  }
   function snapshot(stats, presented){
     const row={presented};
     for(const v of stats.values()){
       if(v.type==='transport' && v.selectedCandidatePairId){
         const pair=stats.get(v.selectedCandidatePairId);
         const local=pair?.localCandidateId&&stats.get(pair.localCandidateId);
+        const changed=v.selectedCandidatePairChanges;
+        const ambiguous=selections.has(row)||!pair||
+          (pair.id!=null&&pair.id!==v.selectedCandidatePairId)||
+          (changed!=null&&(!Number.isSafeInteger(changed)||changed<0));
+        selections.set(row,ambiguous?null:[v.id,v.selectedCandidatePairId,
+          pair?.localCandidateId,pair?.remoteCandidateId,changed]);
         if(local?.candidateType==='relay'){
           if(local.relayProtocol==='udp')row.route_id=2;
           if(['tcp','tls'].includes(local.relayProtocol))row.route_id=3;
@@ -20,7 +34,7 @@
 
   function measure(a,b){
     const out={};
-    if(!a||!b?.video)return null;
+    if(!a||!b?.video||!sameSelection(a,b))return null;
     if(b.rtt_ms!=null)out.rtt_ms=b.rtt_ms;
     for(const kind of ['video','audio']){
       const x=a[kind],y=b[kind];
@@ -310,6 +324,7 @@
     let paired=null,recovery=recoveryPlan(),meter=false,meterSequence=0,freezeCheckpoint=null;
     let delayed=null,source,delayRole;
     function bind(pc){
+      if(active)observeBuffer(active,null,false);
       const pending=polls.get(active);
       if(pending)for(const request of pending){
         if(request.cancel){
@@ -349,6 +364,11 @@
       }
       if(pc)cb=video.requestVideoFrameCallback?.(frame);
     }
+    function discard(pc){
+      last=null;frames.reset();display.reset();paired?.reset();delayed?.reset();
+      freezeCheckpoint=null;recovery.reset();label.textContent='';
+      observeBuffer(pc,null,false);
+    }
     function suspend(){bind(null);}
     document.addEventListener('visibilitychange',suspend);
     const timer=setInterval(async()=>{
@@ -377,11 +397,12 @@
           // Discard the incomplete window, including frame-gap samples.
           // Missing telemetry is not a decode stall. After two stuck reads,
           // keep the independent standby route check alive without a new read.
-          frames.read();display.reset();paired?.reset();last=null;recovery.reset();label.textContent='';
+          discard(pc);
           if(guard && guard.pending>=2)demo.checkRoute?.();
           return;
         }
         const snap=snapshot(data,shown);
+        if(last&&!sameSelection(last,snap))discard(pc);
         const rates=display.read(snap,performance.now(),!(video.paused||video.ended),video.srcObject);
         const row=measure(last,snap);
         if(guard && row){
@@ -464,7 +485,7 @@
           onStall();
         }
       }catch{
-        if(owned()){last=null;display.reset();paired?.reset();recovery.reset();label.textContent='';}
+        if(owned())discard(pc);
       }finally{
         pending.delete(request);
       }

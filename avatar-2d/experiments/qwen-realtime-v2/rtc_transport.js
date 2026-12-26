@@ -330,8 +330,10 @@ function receiverHint(pc){
 }
 function observeBuffer(pc,row,quiet,graded=false,udpBurst=false){
   const pair=pairs.get(pc);
-  if(!pair?.active||!row)return;
-  if(!Number.isFinite(row.window_ms)||row.window_ms<500||row.window_ms>1800||!(row.framesDecoded>0)){
+  if(!pair?.active)return;
+  // Missing observations, rebinding, and track changes break both streaks.
+  // Leave the negotiated targets and any external override untouched.
+  if(!row||!Number.isFinite(row.window_ms)||row.window_ms<500||row.window_ms>1800||!(row.framesDecoded>0)){
     pair.high=pair.quiet=pair.relief=pair.slowTcp=0;
     return;
   }
@@ -408,6 +410,10 @@ function frameStats(){
       number=n;present=p;receive=r;
     },
     get hasReceiveGap(){return hasArrival;},
+    reset(){
+      present=receive=number=undefined;
+      peak=network=decode=skipped=0;hasArrival=false;
+    },
     read(){
       const out={callback_skips:skipped,present_gap_ms:Math.round(peak),
         receive_gap_ms:Math.round(network),decode_peak_ms:Math.round(decode)};
