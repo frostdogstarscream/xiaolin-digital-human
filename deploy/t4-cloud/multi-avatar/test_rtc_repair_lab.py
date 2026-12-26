@@ -115,3 +115,69 @@ class DelayTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(q.overflow, 1)
             q.close()
             self.assertEqual(q.report()['remaining'], limit)
+
+
+class AuditTests(unittest.TestCase):
+    def setUp(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from rtc_repair_series import FILES, kit
+        self.root = TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.folder = Path(self.root.name)
+        self.pins = dict.fromkeys(FILES, 'a'*64)
+        self.pins.update(kit.MEDIA)
+
+    def put(self, i, **extra):
+        import json
+        item = plan()[i]
+        name = item['slot']
+        r = dict(item=item, slot=name, start=100+30*i, elapsed=21,
+                 rc=1, files=self.pins, data=dict(stage='ice'))
+        r.update(extra)
+        (self.folder/(name+'.json')).write_text(json.dumps(r), encoding='utf8')
+
+    def read(self):
+        from hashlib import sha256
+        import json
+        from rtc_repair_audit import evidence
+        recipe = sha256(json.dumps(self.pins, sort_keys=True).encode()).hexdigest()
+        rows, _ = evidence(self.folder, plan(), recipe)
+        return rows
+
+    def test_record_failures_and_missing_slots(self):
+        from rtc_repair_audit import contrasts
+        self.put(0)
+        rows = self.read()
+        self.assertEqual(rows[0]['state'], 'failed')
+        self.assertEqual(rows[1]['state'], 'missing')
+        pairs = contrasts(rows)
+        self.assertEqual(len(pairs), 20)
+        self.assertTrue(all(p['state'] == 'incomplete' for p in pairs))
+
+    def test_missing_attempt(self):
+        self.put(1)
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_overlapping_records(self):
+        self.put(0)
+        self.put(1, start=120)
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_changed_pin(self):
+        self.put(0, files=dict(self.pins, **{'rtc_transport.py':'b'*64}))
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_wrong_fault(self):
+        self.put(1, item=dict(plan()[1], fault='light'))
+        self.put(0)
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_private_data(self):
+        self.put(0, data={'sdp': 'fixture'})
+        with self.assertRaises(ValueError):
+            self.read()
