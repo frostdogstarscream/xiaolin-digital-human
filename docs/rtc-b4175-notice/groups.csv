@@ -1,0 +1,9 @@
+series,mode,slots,order,a_requests,b_retained,b_extended,b_reasons,incomplete_seconds,incomplete_reads,freezes,frozen_ms,min_submit_hz,peak_audio_ms
+early,direct,W08 W09 W10 W11,ABBA,2,2,2,,0,0,0,0,49.861,20.0
+early,udp,W12 W13 W14 W15,ABBA,2,2,2,,0,0,0,0,49.916,30.0
+early,tcp,W16 W17 W18 W19,ABBA,2,2,2,,0,0,0,0,49.876,40.0
+early,weak,W20 W21 W22 W23,ABBA,2,0,0,checking checking,14,2,0,0,40.433,1767.5
+late,direct,W24 W25 W26 W27,BAAB,2,2,2,,0,0,0,0,49.847,20.0
+late,udp,W28 W29 W30 W31,BAAB,2,2,2,,0,0,0,0,49.861,30.0
+late,tcp,W32 W33 W34 W35,BAAB,2,2,2,,0,0,0,0,49.856,30.0
+late,weak,W36 W37 W38 W39,BAAB,2,0,1,checking checking,11,2,0,0,40.838,1637.5
