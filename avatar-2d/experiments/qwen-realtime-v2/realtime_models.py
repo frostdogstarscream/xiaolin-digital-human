@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from adaptive_endpoint import SeedEndpoint
-from provider import QwenConnection
+from provider import ProviderAccountError, QwenConnection
 from role_profiles import MODEL, SEED_MODEL, voice_for
 from seeduplex import SeedConnection
 
@@ -80,6 +80,8 @@ class ModelBinding:
     async def connect(self, provider, *, preflight=False):
         try:
             session = await provider.connect()
+        except ProviderAccountError:
+            raise
         except Exception:
             # Only a failed borrowed handshake can be retried before any user input.
             if preflight or not getattr(provider, 'preconnected', False):

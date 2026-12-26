@@ -49,6 +49,18 @@ def api_key():
 
 class ProviderError(RuntimeError): pass
 
+
+class ProviderAccountError(ProviderError):
+    """A terminal account failure, independent of transport and tool schemas."""
+
+    error_code = 'Arrearage'
+
+    def __init__(self):
+        # Do not store the account, provider message, request ID or credentials.
+        super().__init__('实时对话服务暂不可用，请联系管理员检查模型账户。')
+        self.raw_error = {'code': self.error_code}
+
+
 class QwenConnection:
     BENIGN_CLEANUP_TYPES=('response.cancel','input_audio_buffer.clear','conversation.item.truncate')
     def __init__(self,model=MODEL,instructions='',tools=None,coordinated=False,vad_threshold=0.65,vad_silence_ms=900,speech_rate=None,voice=None,turn_mode='server_vad'):
@@ -78,9 +90,17 @@ class QwenConnection:
         await self.ws.send(json.dumps(dict(type=kind,event_id=event_id,**data),ensure_ascii=False))
     async def receive(self):
         event=await read_event(self.ws)
-        if event.get('type')=='input_audio_buffer.speech_started':
+        kind=event.get('type')
+        if kind=='input_audio_buffer.speech_started':
             self.speech_count=getattr(self,'speech_count',0)+1
-        if event.get('type')=='error':
+        # A successful session.created may be followed by a flat rejection
+        # with no event type. Do not wait for the subsequent socket close.
+        if kind is None or kind=='error':
+            nested=event.get('error')
+            if (str(event.get('code','')).casefold()=='arrearage'
+                    or (isinstance(nested,dict) and str(nested.get('code','')).casefold()=='arrearage')):
+                raise ProviderAccountError()
+        if kind=='error':
             raw_err=event.get('error',{}) if isinstance(event.get('error'),dict) else {}
             key_val=self.key or '<unset>'
             sanitized={k:(str(v).replace(key_val,'[redacted]') if isinstance(v,str) else v) for k,v in raw_err.items()}
@@ -114,6 +134,9 @@ class QwenConnection:
             if created.get('type')!='session.created':raise ProviderError('Missing session.created')
             self.opened_at=time.monotonic()
             self.speech_count=0
+        except ProviderAccountError:
+            await self._close_rejected()
+            raise
         except (Exception, asyncio.CancelledError):
             await self.close();raise
 
@@ -128,9 +151,10 @@ class QwenConnection:
         return True
 
     async def connect(self):
+        self.preconnected=self.ws is not None
+        # open_link owns cleanup until it has returned a created session.
+        if not self.preconnected:await self.open_link()
         try:
-            self.preconnected=self.ws is not None
-            if not self.preconnected:await self.open_link()
             session_cfg=dict(modalities=['text','audio'],voice=self.voice,
                 instructions=self.instructions,tools=self.tools,
                 input_audio_format='pcm',output_audio_format='pcm',
@@ -150,8 +174,30 @@ class QwenConnection:
                     if getattr(self,'test_disable_thinking',False) and event['session'].get('enable_thinking') is not False:
                         raise ProviderError('Unconfirmed validation mode')
                     return event['session']
+        except ProviderAccountError:
+            await self._close_rejected()
+            raise
         except (Exception, asyncio.CancelledError):
             await self.close();raise
+
+    async def _close_rejected(self):
+        # The peer may stop replying after denying admission. A broken close
+        # must not turn a terminal refusal into a retry on a borrowed socket.
+        ws, self.ws = self.ws, None
+        if ws is None:
+            return
+        try:
+            await asyncio.wait_for(ws.close(), timeout=0.5)
+        except (Exception, asyncio.CancelledError) as failure:
+            transport = getattr(ws, 'transport', None)
+            if transport is not None:
+                try:
+                    transport.abort()
+                except Exception:
+                    pass
+            if isinstance(failure, asyncio.CancelledError):
+                raise
+
     async def close(self):
         if self.ws:await self.ws.close();self.ws=None
         self.key=None

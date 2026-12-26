@@ -4,7 +4,7 @@ from collections import deque
 from pathlib import Path
 import numpy as np
 from aiohttp import web,WSMsgType
-from provider import QwenConnection,ProviderError,MODEL,VOICE
+from provider import QwenConnection,ProviderError,ProviderAccountError,MODEL,VOICE
 from capabilities import Settings,Router,COORDINATOR,instruction,credentials,beijing_date_str
 from dialogue_logger import DialogueLogger
 from human_turn_helpers import (
@@ -100,6 +100,8 @@ class Session:
             try:await self.provider.update_vad(cfg.get('vad_threshold',0.65),cfg.get('vad_silence_ms',900))
             except Exception as exc:await self.report_error('vad_update','同步语音断点参数失败：'+str(exc)[:180],exc=exc,level='warn')
     async def report_error(self,stage,message,exc=None,error_code='',level='error',**detail):
+        if isinstance(exc,ProviderAccountError):
+            message,error_code=str(exc),exc.error_code
         turn_id=detail.pop('turn_id',None)
         if turn_id is None:
             turn_id=self.turn['id'] if (self.turn and not self.turn.get('completed') and not self.turn.get('welcome_only')) else ''
@@ -256,6 +258,8 @@ class Session:
                 tools=tools,coordinated=self.gateway.settings.active(),
                 vad_threshold=cfg.get('vad_threshold',0.65),vad_silence_ms=cfg.get('vad_silence_ms',900))
             try:session=await provider.connect()
+            except ProviderAccountError:
+                raise
             except ProviderError as error:
                 if self.direct_tools_ok and self.gateway.settings.enabled('mcp') and self.gateway.mcp_catalog:
                     logging.getLogger('qwen').warning('Direct MCP schemas rejected (%s); falling back to coordinator routing',str(error)[:120])
@@ -266,6 +270,8 @@ class Session:
                         coordinated=self.gateway.settings.active(),
                         vad_threshold=cfg.get('vad_threshold',0.65),vad_silence_ms=cfg.get('vad_silence_ms',900))
                     try:session=await provider.connect()
+                    except ProviderAccountError:
+                        raise
                     except Exception as inner_error:raise RuntimeError('实时模型连接失败：'+str(inner_error)) from None
                 else:
                     raise RuntimeError('实时模型连接失败：'+str(error)) from None

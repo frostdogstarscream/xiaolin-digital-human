@@ -397,6 +397,124 @@ class WakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.sent)
         self.assertIsNone(self.s.provider)
 
+    async def test_flat_account_rejection_keeps_tool_routing_and_exits_checking(self):
+        import json
+        import provider
+
+        self.s.pc = SimpleNamespace(connectionState='connected')
+        self.s.active_tools = Mock(return_value=[])
+        self.s.current_instruction = Mock(return_value='fixture')
+        self.s.refresh_lookups = AsyncMock()
+        self.gateway.settings.value.update(model=gw.MODEL, dialogue_mode='qwen_realtime')
+        self.gateway.mcp_catalog = {'fixture': True}
+        sock = SimpleNamespace(response_headers={}, send=AsyncMock(), close=AsyncMock(),
+                               recv=AsyncMock(side_effect=[json.dumps({'type': 'session.created'}),
+                                   json.dumps({'code': 'Arrearage', 'message': 'private-example'}), EOFError()]))
+        del self.s.start
+        real_enabled = self.gateway.settings.enabled
+        with patch.object(self.gateway.settings, 'enabled', side_effect=lambda k: k=='mcp' or real_enabled(k)), \
+                patch.object(provider, 'api_key', return_value='test'), \
+                patch.object(provider, 'ws_connect', new=AsyncMock(return_value=sock)) as dial:
+            await self.trigger()
+            self.recognized.set_result(True)
+            await self.s.wake_task
+            dial.assert_awaited_once()
+        sock.close.assert_awaited_once()
+        self.assertTrue(self.s.direct_tools_ok)
+        self.assertFalse(self.s.awake or self.s.playback_active or self.s.collecting_wake)
+        self.assertFalse(self.s.wake_pending.data)
+        self.assertIsNone(self.s.provider)
+        self.assertEqual([e['state'] for e in self.events if e['type']=='wake_state'], ['checking','waiting'])
+        errors = [e for e in self.events if e['type']=='error']
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0]['error_code'], 'Arrearage')
+        self.assertNotIn('再说一次', errors[0]['message'])
+        self.assertNotIn('private-example', str(self.events))
+        self.assertFalse(any(e['type']=='provider_ready' for e in self.events))
+
+    async def test_wake_question_does_not_announce_a_provider_before_connect(self):
+        self.transcript = '小霖小霖，现在可以说话吗'
+        self.s.start = AsyncMock(side_effect=RuntimeError('offline'))
+        await self.trigger()
+        self.recognized.set_result(True)
+        await self.s.wake_task
+        self.assertTrue(any(e.get('has_question') for e in self.events))
+        self.assertEqual([e['state'] for e in self.events if e['type']=='wake_state'], ['checking','waiting'])
+        self.assertEqual(len([e for e in self.events if e.get('stage')=='wake']), 1)
+
+    async def test_retiring_wake_does_not_report_to_a_new_owner(self):
+        self.s.start = AsyncMock(side_effect=RuntimeError('offline'))
+        original = self.s.stop_provider
+        async def replace(reason):
+            await original(reason)
+            self.s.wake_epoch += 1
+        self.s.stop_provider = replace
+        await self.trigger()
+        self.recognized.set_result(True)
+        await self.s.wake_task
+        self.assertFalse(any(e.get('stage')=='wake' for e in self.events))
+
+    async def test_handshake_failure_while_warming_does_not_dial_after_asr(self):
+        import provider
+        self.s.pc = SimpleNamespace(connectionState='connected')
+        self.s.active_tools = Mock(return_value=[])
+        self.s.refresh_lookups = AsyncMock()
+        self.gateway.settings.value.update(model=gw.MODEL, dialogue_mode='qwen_realtime')
+        self.gateway.transport = SimpleNamespace(trial='b3')
+        self.s.acceptance = True
+        del self.s.start
+        link = SimpleNamespace(open_link=AsyncMock(side_effect=provider.ProviderAccountError()),
+                               model=gw.MODEL,close=AsyncMock())
+        with patch.object(gw, 'QwenConnection', return_value=link) as create, \
+                patch.object(gw.ModelBinding, 'create') as second:
+            await self.trigger()
+            await asyncio.sleep(0)
+            self.recognized.set_result(True)
+            await self.s.wake_task
+        create.assert_called_once()
+        second.assert_not_called()
+        link.open_link.assert_awaited_once()
+        link.close.assert_awaited_once()
+        self.assertEqual([e.get('error_code') for e in self.events if e['type']=='error'], ['Arrearage'])
+        self.assertIsNone(self.s._warm)
+
+    async def test_new_wake_after_rejection_keeps_only_the_new_audio(self):
+        import provider
+        self.s.start = AsyncMock(side_effect=provider.ProviderAccountError())
+        await self.trigger()
+        await self.s.audio(packet(2400))
+        self.recognized.set_result(True)
+        await self.s.wake_task
+        self.assertFalse(self.s.awake)
+        self.assertFalse(self.s.wake_pending.data)
+        self.assertFalse(self.sent)
+
+        async def connected():
+            self.s.provider = self.provider
+        self.s.start = connected
+        self.recognized = asyncio.Future()
+        await self.trigger()
+        await self.s.audio(packet(2600))
+        self.recognized.set_result(True)
+        await self.s.wake_task
+        self.assertEqual(self.sent, [packet(2600)])
+        self.assertEqual([e.get('state') for e in self.events if e['type']=='wake_state'],
+                         ['checking','waiting','checking','awake'])
+
+    async def test_question_retired_mid_connect_is_never_sent(self):
+        self.transcript = '小霖小霖，现在可以说话吗'
+        self.provider.send = AsyncMock()
+        async def retire():
+            self.s.wake_epoch += 1
+            self.s.provider = self.provider
+        self.s.start = retire
+        await self.trigger()
+        self.recognized.set_result(True)
+        await self.s.wake_task
+        self.assertTrue(any(e.get('has_question') for e in self.events))
+        self.provider.send.assert_not_awaited()
+        self.assertFalse(any(e.get('state')=='awake' for e in self.events))
+
     async def test_failed_connect_clears_greeting(self):
         self.s.start = AsyncMock(side_effect=RuntimeError('offline'))
         await self.trigger()

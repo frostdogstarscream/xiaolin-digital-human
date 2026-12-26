@@ -5,7 +5,7 @@ import threading
 import weakref
 import numpy as np
 from aiohttp import web,WSMsgType
-from provider import QwenConnection,ProviderError,MODEL,VOICE,voice_for,SEED_MODEL
+from provider import QwenConnection,ProviderError,ProviderAccountError,MODEL,VOICE,voice_for,SEED_MODEL
 from seeduplex import SeedConnection, seed_available
 from reply_trace import ReplyTrace, stamp, drain, write_playback, timing_writer_status
 from role_profiles import fay_profile
@@ -266,6 +266,8 @@ class Session(VoiceInteraction):
             try:await self.provider.update_vad(cfg.get('vad_threshold',0.65),cfg.get('vad_silence_ms',DEFAULT_VAD_MS))
             except Exception as exc:await self.report_error('vad_update','同步语音断点参数失败：'+str(exc)[:180],exc=exc,level='warn')
     async def report_error(self,stage,message,exc=None,error_code='',level='error',**detail):
+        if isinstance(exc,ProviderAccountError):
+            message,error_code=str(exc),exc.error_code
         origin=detail.pop('origin_turn',None)
         turn_id=detail.pop('turn_id',None)
         if turn_id is None:
@@ -667,19 +669,26 @@ class Session(VoiceInteraction):
             if self._warm and self._warm[0] is asyncio.current_task():
                 _,link,task=self._warm
                 # Never wait on the speculative handshake.
-                if task.done() and not task.cancelled() and task.exception() is None:
-                    warm=link
+                if task.done() and not task.cancelled():
+                    failure=task.exception()
+                    if isinstance(failure,ProviderAccountError) and link.model==binding.model:
+                        raise failure
+                    if failure is None:warm=link
                 elif self.stability_trial() and not task.done():
                     task.cancel()
             provider=make_provider(tools,warm)
             try:
                 session=await binding.connect(provider)
+            except ProviderAccountError:
+                raise
             except ProviderError as error:
                 if binding.supports_direct_tools and self.direct_tools_ok and self.gateway.settings.enabled('mcp') and self.gateway.mcp_catalog:
                     logging.getLogger('qwen').warning('Direct MCP schemas rejected (%s); falling back to coordinator routing',str(error)[:120])
                     self.direct_tools_ok=False
                     provider=make_provider(self.active_tools(aid))
                     try:session=await binding.connect(provider)
+                    except ProviderAccountError:
+                        raise
                     except Exception as inner_error:raise RuntimeError('实时模型连接失败：'+str(inner_error)) from None
                 else:
                     raise RuntimeError('实时模型连接失败：'+str(error)) from None
@@ -831,9 +840,18 @@ class Session(VoiceInteraction):
             await self._cancel_wake_check()
             self.wake_epoch+=1
         self.awake=True;self.wake_activity=time.monotonic()
-        if self.wake_listening:await self.emit('wake_state',state='awake',word=self.current_wake_word(),listening=True)
+        # A wake with an inline question must not announce readiness before
+        # the provider has accepted the session. detect_wake owns that event.
+        if self.wake_listening and not from_wake:
+            await self.emit('wake_state',state='awake',word=self.current_wake_word(),listening=True)
+        epoch=self.wake_epoch
         await self.gateway.refresh_fay_state(max_age=5.0)
-        await self.start();await self.interrupt(source='new_input');self.begin_turn(value,source=source or ('wake_question' if from_wake else 'text'))
+        if from_wake and not self._wake_current(epoch):return
+        await self.start()
+        if from_wake and not self._wake_current(epoch):return
+        await self.interrupt(source='new_input')
+        if from_wake and not self._wake_current(epoch):return
+        self.begin_turn(value,source=source or ('wake_question' if from_wake else 'text'))
         if from_wake:self.turn['wake_first']=True
         if wake_check_at is not None:self.turn['wake_check_at']=wake_check_at
         self.last_input_at=time.monotonic()

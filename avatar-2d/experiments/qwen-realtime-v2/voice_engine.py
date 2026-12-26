@@ -648,8 +648,12 @@ class VoiceInteraction:
             self.collecting_wake = False
             await self.emit('wake_state', state='awake', word=wake_word, listening=True)
         except Exception as error:
-            if self._wake_current(epoch):
+            if self._wake_current(epoch) and avatar_id == self.current_avatar_id():
                 await self.sleep_voice()
+                # Releasing the provider can yield to a newer listen or role.
+                if (not self._wake_current(epoch + 1) or self.awake
+                        or avatar_id != self.current_avatar_id()):
+                    return
                 await self.report_error(
                     'wake', f'唤醒未完成，请再说一次“{wake_word}”：' + type(error).__name__, exc=error
                 )
