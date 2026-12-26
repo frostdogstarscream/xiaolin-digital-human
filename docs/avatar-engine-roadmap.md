@@ -1,6 +1,6 @@
 # 数字人通用核心引擎重构与小霖迁移
 
-**当前优先级**　独立分支已用虚构角色验证 [E6c 整句](avatar-engine-e6c.md)和 [E6d 分段](avatar-engine-e6d.md)的非 LiveTalking 媒体接口，补充了 [E6e 独立合成信号对照](avatar-engine-e6e.md)。已验证[口型排队与打断](avatar-engine-e6f.md)、[分段上下文](avatar-engine-e6g.md)、[CPU 线程](avatar-engine-e6h.md)及[ONNX 线程](avatar-engine-e6j.md)，分别登记 [E6i](avatar-engine-e6i-plan.md) 和 [E6k](avatar-engine-e6k-plan.md) 双角色试验。保持离线。B4 仍需完成实际网络、语音和真人验证，详见核心分支的回归记录。未切入小霖、未发布。参见[原始计划](avatar-engine-next-plan.md)与[先期场次](avatar-engine-next-trials.csv)。
+**当前优先级**　独立分支已用虚构角色验证 [E6c 整句](avatar-engine-e6c.md)和 [E6d 分段](avatar-engine-e6d.md)的非 LiveTalking 媒体接口，补充了 [E6e 独立合成信号对照](avatar-engine-e6e.md)。已验证[口型排队与打断](avatar-engine-e6f.md)、[分段上下文](avatar-engine-e6g.md)、[CPU 线程](avatar-engine-e6h.md)及[ONNX 线程](avatar-engine-e6j.md)，[E6i 双角色](avatar-engine-e6i.md)在短输入上出现更多迟到，[E6k 双角色](avatar-engine-e6k.md)有一个位置提前退出。两次均未通过两地筛选，继续离线验证，保留原有线程配置。B4 仍需完成实际网络、语音和真人验证，详见核心分支的回归记录。未切入小霖、未发布。参见[原始计划](avatar-engine-next-plan.md)与[先期场次](avatar-engine-next-trials.csv)。
 
 **2026-12-24 · 用户确认范晓晴 D 版通过真人验收。** 已启动迁移准备，先提取通用引擎，范晓晴重新回归通过后再接入小霖。见[基线与评审](avatar-engine-baseline.md)及[验收与回滚记录表](avatar-engine-acceptance.md)。
 
