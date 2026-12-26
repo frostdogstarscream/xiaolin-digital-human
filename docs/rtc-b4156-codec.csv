@@ -1,0 +1,8 @@
+case,packets,expected,observed,matched,unmatched,unknown,markers,min_permille,reasons,passed
+original,937,p111111,p111111,300,0,0,7,936,scored scored scored scored scored scored,1
+delay,1014,p111?1?,p111?1?,200,0,100,6,939,scored scored scored span scored boundary,1
+silent,937,p110111,p110111,250,50,0,7,936,scored scored scored scored scored scored,1
+missing,937,p1??111,p1??111,200,0,100,6,936,scored boundary boundary scored scored scored,1
+duplicate,937,p1??111,p1??111,200,0,100,6,936,scored boundary boundary scored scored scored,1
+swapped,937,p??????,p??????,0,0,300,7,936,order order order order order order,1
+gap,980,p?11111,p?11111,250,0,50,7,936,span scored scored scored scored scored,1
